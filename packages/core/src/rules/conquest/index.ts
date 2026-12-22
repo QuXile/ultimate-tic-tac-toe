@@ -1,4 +1,4 @@
-import { withAIs, standardMinimaxAi } from '../../ai';
+import { withAIs } from '../../ai';
 import { MAX_CELLS } from '../../grid';
 import type { SettingDef } from '../../types';
 import { ownership, type StandardState } from '../standard';
@@ -32,4 +32,4 @@ export const conquestRule = withAIs<StandardState>({
     const n = Number(values['target'] ?? 0);
     return ownership.describeSettings(values) + (n ? ` · 抢 ${n} 宫` : ' · 抢占过半宫数');
   },
-}, standardMinimaxAi);
+});

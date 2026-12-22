@@ -63,11 +63,20 @@ it('位图模拟与规则逐步执行的结果一致，包含跨宫计分、非�
           if (moves.length > 1) decisions.add(rule.current(s));
           const state = s as StandardState | ScoringState;
           const local = !('crossLines' in state && state.crossLines) || k < Math.max(rows, cols);
-          if (mcts && local && state.nextBoard !== null) {
-            const wins = (p: Player) => moves.filter(m => hasLineThrough(state.cells, grid, m.board, m.cell, p));
+          if (mcts && local) {
+            const wins = (p: Player) => moves.filter(m => state.owners?.[m.board] == null &&
+              hasLineThrough(state.cells, grid, m.board, m.cell, p));
             const take = wins(state.current);
-            const preferred = take.length ? take : wins(other(state.current));
-            if (preferred.length) moves = preferred;
+            if (state.nextBoard !== null) {
+              const preferred = take.length ? take : wins(other(state.current));
+              if (preferred.length) moves = preferred;
+            } else if (state.owners && take.length) {
+              const ends = take.filter(m => (rule.apply(s, grid, m) as StandardState).winner === state.current);
+              const options = ends.length ? ends : take;
+              const boards = [...new Set(options.map(m => m.board))];
+              const board = boards[roll.int(boards.length)];
+              moves = options.filter(m => m.board === board);
+            }
           }
           s = rule.apply(s, grid, moves[roll.int(moves.length)]!);
           plies++;

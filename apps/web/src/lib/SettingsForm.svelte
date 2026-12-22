@@ -43,8 +43,8 @@
 
   function input(def: SettingDef, field: HTMLInputElement, settled: boolean) {
     if (field.value === '') {
-      if (settled) field.value = String(complete[def.key]);
-      return;
+      if (!settled) return;
+      field.value = String(complete[def.key]);
     }
     const value = field.valueAsNumber;
     update(def, value, settled);

@@ -17,7 +17,8 @@ import {
   symmetryMask,
 } from '../../mechanics';
 import type { LockedState, MechState } from '../../mechanics';
-import { withAIs, minimaxAi } from '../../ai';
+import { rankOf, TIE_BREAK_MODES, type TieBreak } from '../result';
+import { withAIs } from '../../ai';
 import type {
   GridLine,
   Mark,
@@ -48,9 +49,6 @@ const CROSS_LINES_SETTING: SettingDef = {
   default: false,
   description: '开启后，跨宫连线也得分。封宫条件始终只看宫内连线。',
 };
-
-const TIE_BREAK_MODES = ['moves', 'first', 'second', 'none'] as const;
-type TieBreak = (typeof TIE_BREAK_MODES)[number];
 
 const TIE_BREAK_SETTING: SettingDef = {
   key: 'tieBreak',
@@ -93,22 +91,6 @@ export interface ScoringState extends MechState {
   readonly current: Player;
   readonly crossLines: boolean;
   readonly tieBreak: TieBreak;
-}
-
-function rankOf(
-  scores: readonly [number, number],
-  moveCounts: readonly [number, number],
-  tieBreak: TieBreak,
-): Outcome {
-  const [s0, s1] = scores;
-  if (s0 !== s1) return { kind: 'win', winner: s0 > s1 ? 0 : 1 };
-  if (tieBreak === 'first') return { kind: 'win', winner: 0 };
-  if (tieBreak === 'second') return { kind: 'win', winner: 1 };
-  if (tieBreak === 'none') return { kind: 'draw' };
-
-  const [m0, m1] = moveCounts;
-  if (m0 !== m1) return { kind: 'win', winner: m0 < m1 ? 0 : 1 };
-  return { kind: 'draw' };
 }
 
 function scoringOutcome(state: ScoringState, grid: Grid): Outcome | null {
@@ -230,4 +212,4 @@ export const scoringRule = withAIs<ScoringState>({
     return MECHANICS.describe(values, '积分制', ...(cross ? ['跨宫连线'] : []),
       ...TIE_BREAK_SUMMARY[tieBreakOf(values['tieBreak'])]);
   },
-}, minimaxAi, '模拟多种走法直到结算，按积分和同分判定统计胜负。');
+}, '模拟多种走法直到结算，按积分和同分判定统计胜负。');

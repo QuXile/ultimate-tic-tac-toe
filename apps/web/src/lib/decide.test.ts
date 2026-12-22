@@ -91,11 +91,13 @@ it('棋谱与图表使用相同的胜率、积分、每手和累计用时，导�
 it('同一批样本在图表、棋谱提示和公平性评估中按同一精度舍入', () => {
   const { play, snap } = game();
   play(1);
-  const sample = { ...snap().rates[1]!, playouts: 2000, wins: [3, 5] as const, draws: 1992 };
+  const sample = { playouts: 2000, wins: [3, 5] as const, draws: 1992, plies: 10000,
+    elapsedMs: 1, truncated: false, decided: false };
   const s = { ...snap(), rates: [undefined, sample] };
-  const fair = fairnessViewOf({ ...sample, state: 'running', error: null, collapsed: false, busyMs: 1 });
+  const fair = fairnessViewOf({ points: [{ tally: sample, checks: [], tolerance: Infinity }],
+    groups: [[0]], symmetry: [], covered: 1, settled: 0, state: 'running', elapsedMs: 1, error: null });
   const point = rateSeries(s)[1]!;
   expect(point.p0).toBe(0.2);
-  expect(fair.rows[0]!.text).toBe('0.2%');
-  expect(historyRows(s)[0]!.rate.title).toContain(fair.rows[0]!.text);
+  expect(fair.reading?.p0).toBe(point.p0);
+  expect(historyRows(s)[0]!.rate.title).toContain('0.2%');
 });

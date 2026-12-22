@@ -5,13 +5,15 @@ import { createRooms } from './middleware';
 import { listener, tlsFiles } from './listener';
 import { adapters } from './adapters';
 import { address, DesktopLan, desktopOwner, localRequest } from './network';
+import { models } from '../models/catalog';
+import { modelFiles, serveModel } from '../models/assets';
 
 function serve(): void {
   const desktop = process.env['UTTT_DESKTOP'] === '1';
   const localOnly = desktop || process.env['UTTT_LOCAL_ONLY'] === '1';
   const port = Number(process.env['UTTT_PORT'] ?? (desktop ? 47823 : 5173));
 
-  // 只允许访问本次构建的文件。静态资源在启动时读取，游戏期间无需同步读盘。
+  // 常规页面在启动时读取，模型和推理库按需发送。
   const files = new Map<string, { type: string; data: Buffer }>();
   const add = (name: string, type: string): void => {
     files.set('/' + name, { type, data: readFileSync('dist/' + name) });
@@ -28,12 +30,17 @@ function serve(): void {
     if (name.endsWith('.js')) add('assets/' + name, 'text/javascript');
     if (name.endsWith('.css')) add('assets/' + name, 'text/css');
   }
+  const assets = modelFiles(models);
   const servePage: RequestListener = (req, res) => {
     if (!localRequest(req, network.hostname)) {
       return res.writeHead(403).end();
     }
     const path = req.url?.split('?')[0] ?? '';
     if (path === '/room') return rooms.handle(req, res);
+    if (path.startsWith('/models/') && req.method === 'GET') {
+      const file = assets.get(path.slice('/models/'.length));
+      if (file) return serveModel(file, res);
+    }
     const file = path === '/' || path === '/index.html' ? (desktopOwner(req) ? owner : index) : files.get(path);
     if (req.method !== 'GET' || !file) return res.writeHead(404).end();
     res.writeHead(200, { 'Content-Type': file.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });

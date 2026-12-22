@@ -1,4 +1,7 @@
 import { randomInt } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Server } from 'node:net';
 import { promisify } from 'node:util';
@@ -11,6 +14,10 @@ import { adapters } from './adapters';
 import { address, DesktopLan, desktopOwner, gameOrigin, sameOrigin, type Upgrade } from './network';
 import { HOST, packRoom, type Command, type RoomView, type Setup } from './protocol';
 import { Room } from './room';
+import { modelLoader } from '../models/loader';
+
+declare const __MODEL_PATH__: string;
+declare const __ORT_PATH__: string;
 
 const compress = promisify(gzip);
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -42,7 +49,8 @@ if (!isMainThread && workerData === SEARCH_THREAD) {
   runAIWorker({
     postMessage: message => port.postMessage(message),
     addEventListener: (_type, listen) => { port.on('message', data => listen({ data })); },
-  }, ruleById);
+  }, ruleById, modelLoader(pathToFileURL(resolve(__ORT_PATH__, 'ort.wasm.min.mjs')),
+    id => readFile(resolve(__MODEL_PATH__, id + '.onnx'))));
 }
 
 function createChannel(): WorkerChannel {

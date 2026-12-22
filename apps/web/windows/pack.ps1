@@ -56,7 +56,11 @@ if ($Release) {
     $dest = (New-Item -ItemType Directory -Force -Path "../../release/v$version").FullName
     $app = [IO.Path]::GetFileName($exe)
     Copy-Item -LiteralPath $exe -Destination $dest -Force
-    $readme = @{ 'README.md' = '../../README.md'; 'docs/preview.png' = '../../docs/preview.png' }
+    $readme = @{
+        'README.md' = '../../README.md'
+        'docs/preview.png' = '../../docs/preview.png'
+        'docs/gnn-plan.md' = '../../docs/gnn-plan.md'
+    }
     New-GameArchive "$dest/uttt-windows.zip" ($readme + @{
         $app = $exe
         'Node-LICENSE.txt' = $license

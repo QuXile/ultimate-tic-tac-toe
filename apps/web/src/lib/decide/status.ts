@@ -29,11 +29,11 @@ export function currentSeat(snap: Snap): Seat | undefined {
 }
 
 function stoppedSpeech(reason: string | null): string {
-  return `对局中断。${(reason ?? '未知原因').replace(/。+$/u, '')}。请确认进度已保存，再刷新页面重试。`;
+  return `对局中断。${(reason ?? '未知原因').replace(/。+$/u, '')}。可继续重试或更换棋手。`;
 }
 
 export function primaryAction(snap: Snap): PrimaryAction {
-  if (snap.error !== null || snap.outcome !== null) return { kind: 'restart', label: '重新开始' };
+  if (snap.outcome !== null) return { kind: 'restart', label: '重新开始' };
   if (snap.run === 'playing') return { kind: 'pause', label: '暂停' };
   if (notStarted(snap.run)) return { kind: 'start', label: '开始' };
   return { kind: 'resume', label: '继续' };

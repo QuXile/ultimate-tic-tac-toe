@@ -27,7 +27,7 @@ interface Reason {
   readonly detail?: string;
 }
 
-const STOPPED_TEXT = '对局中断。请确认进度已保存，再刷新页面重试。';
+const STOPPED_TEXT = '对局中断。可按「继续」重试或更换棋手。';
 
 export function blockedIn(snap: Snap, trial: boolean): Reason | null {
   const { archive } = snap;

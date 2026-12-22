@@ -59,19 +59,19 @@ export class EstimateScheduler {
   }
 
   setBudget(budget: WinRateBudget): void {
-    const prev = this.#budget;
-    if (budget.playouts === prev.playouts && budget.timeLimitMs === prev.timeLimitMs
-      && budget.movePlayouts === prev.movePlayouts) return;
+    if (JSON.stringify(this.#budget) === JSON.stringify(budget)) return;
+    if (budgetIsOff(budget) || this.#budget.neural?.model !== budget.neural?.model) this.dispose();
+    else {
+      this.#inFlight?.handle.cancel();
+      this.#inFlight = null;
+    }
     this.#cache.clear();
     this.#budget = budget;
-    this.#inFlight?.handle.cancel();
-    this.#inFlight = null;
     this.drop();
   }
 
   drop(): void {
-    this.#rates = [];
-    this.#walls = [];
+    this.#rates.length = this.#walls.length = 0;
     this.#levels = undefined;
     this.#moves = [];
     this.#keys = [];
@@ -155,10 +155,10 @@ export class EstimateScheduler {
         if (estimate) {
           let wall = Date.now() - startedAt;
           let rate = estimate;
-          if (duel && !estimate.decided) {
+          if (duel && !estimate.decided && !('probabilities' in estimate)) {
             const previous = this.#cache.get(key);
             if (previous) wall += previous.wall;
-            const tally = previous ? addTally(previous.rate, estimate) : estimate;
+            const tally = previous && !('probabilities' in previous.rate) ? addTally(previous.rate, estimate) : estimate;
             rate = { ...estimate, ...tally, targetGames: this.#budget.playouts };
           }
           this.#store(target, key, rate, wall);

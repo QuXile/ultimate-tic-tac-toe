@@ -13,10 +13,10 @@ function cases(b) {
     }
   }
   let seed = 0;
-  for (const [rule, label, search] of [
-    [b.scoringRule, '积分', b.minimaxSearch],
-    [b.standardRule, '标准', b.standardSearch],
-    [b.conquestRule, '抢宫', b.standardSearch],
+  for (const [rule, label] of [
+    [b.scoringRule, '积分'],
+    [b.standardRule, '标准'],
+    [b.conquestRule, '抢宫'],
   ]) {
     for (const side of [3, 4]) {
       const repeats = side === 3 ? 2 : rule === b.scoringRule ? 18 : 1;
@@ -24,10 +24,12 @@ function cases(b) {
       const states = (side === 3 ? [0, 6, 12] : [0]).map(
         step => advance(b, rule, settings, step, 0x5eed0000 + ++seed * 101),
       );
-      const options = { maxDepth: side === 3 ? 6 : 4, temperature: 0, timeLimitMs: 0 };
+      const ai = rule.ais.find(a => a.id === 'minimax').create({
+        budget: 'work', depth: side === 3 ? 6 : 4, temperature: 0,
+      }, undefined, b.createRng(312));
       tests.set(`Minimax ${label} ${side}×${side} / ${states.length * repeats} 次`, () => {
         for (let i = 0; i < repeats; i++) {
-          for (const state of states) search(rule, state, state.current, options, b.createRng(312));
+          for (const state of states) ai.selectMove(state, state.current);
         }
       });
     }
@@ -90,7 +92,7 @@ for (const path of [process.argv[2], '.'].filter(Boolean)) {
   for (const rule of b.RULES) {
     const state = rule.create(rule.defaults());
     const { tree } = b.growMctsTree(rule, state, {
-      iterations: 100_000, rng: b.createRng(13), exploration: 1.414,
+      iterations: 100_000, rng: b.createRng(13), ...b.MCTS_TUNING_DEFAULTS,
     });
     console.log(path, rule.meta.name, tree.size, '节点，搜索树缓冲区', (tree.byteLength / 1048576).toFixed(2), 'MiB');
   }

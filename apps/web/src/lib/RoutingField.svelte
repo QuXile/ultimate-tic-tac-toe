@@ -6,8 +6,10 @@
   import RouteMap from './RouteMap.svelte';
   import PatternSelect from './PatternSelect.svelte';
   import { unfold } from './motion';
+  import { params } from './params.svelte';
 
-  let { settings, error, reading = false, onchange }: {
+  let { ruleId, settings, error, reading = false, onchange }: {
+    ruleId: string;
     settings: Settings;
     reading?: boolean;
     error?: string;
@@ -24,15 +26,17 @@
   })));
   const targets = $derived(grid && !error ? routingOf(grid, raw) : []);
 
-  let expanded = $state(false);
+  $effect(() => {
+    if ((!grid || error) && params.detail?.name === 'routing') params.detail = null;
+  });
+
   let pick = $state<number>();
   const mapping = $derived(targets.map(n => n + 1).join(' '));
-  let editing = $state<string>();
-  const bulk = $derived(editing === mapping);
-  let sequence = $state('');
+  let editing = $state<{ ruleId: string; mapping: string; text: string }>();
+  const bulk = $derived(editing?.ruleId === ruleId && editing.mapping === mapping ? editing : null);
   const parsed = $derived.by(() => {
     if (!bulk || !grid) return null;
-    try { return customRouting(grid, sequence); } catch { return null; }
+    try { return customRouting(grid, bulk.text); } catch { return null; }
   });
 
   function change(value: string) {
@@ -45,45 +49,45 @@
     if (!grid || board === targets[cell]) return;
     const next: number[] = [...targets];
     next[cell] = board;
-    if (bulk) editing = sequence = next.map(n => n + 1).join(' ');
+    if (bulk) bulk.mapping = bulk.text = next.map(n => n + 1).join(' ');
     onchange(customRouting(grid, next));
   }
 </script>
 
 <div class="routing">
-  <PatternSelect title="落子映射" value={mode} custom="自定义映射" {options}
+  <PatternSelect name="routing" title="落子映射" value={mode} custom="自定义映射" {options}
     repair={{ value: 'same', label: '恢复同号指引' }}
-    {reading} disabled={!grid} error={error && (mode === 'custom' ? '请重设映射或恢复尺寸。' : '仅正方形可旋转 90°。')} bind:expanded onchange={change}
-    summary={targets.length ? `第 1 格 → 第 ${targets[0]! + 1} 宫` : ''}/>
-  {#key reading}
-    {#if !error && grid && (expanded || reading)}
-      <div class="pattern-detail" transition:unfold>
-        <p class="tone-note">{reading ? '点击左图中的格子，查看对方下一手的目标宫。' : '先在左图选格，再在右图选目标宫。多个格子可指向同一宫。'}</p>
-        {#if reading}
-          <RouteMap {grid} routing={raw} />
-        {:else}
-          <RouteMap {grid} routing={raw} bind:pick onassign={assign} />
-          <div class="summary">
-            <span>各格对应的目标宫</span>
-            <button class="minor" aria-expanded={bulk} onclick={() => {
-              if (bulk) editing = undefined;
-              else editing = sequence = mapping;
-            }}>{bulk ? '取消填写' : '批量填写'}</button>
-          </div>
-        {/if}
-        <span class="sequence num">{reading ? '目标宫 · ' : ''}{targets.map(n => n + 1).join(' · ')}</span>
-        {#if !reading && bulk}
-          <div class="bulk" transition:unfold>
-            <textarea rows={grid.cells > 16 ? 3 : 2} aria-label="按格号填写目标宫号" aria-invalid={!parsed} bind:value={sequence}></textarea>
+    {reading} disabled={!grid} error={error && (mode === 'custom' ? '请重设映射或恢复尺寸。' : '仅正方形可旋转 90°。')} onchange={change}
+    summary={targets.length ? `第 1 格 → 第 ${targets[0]! + 1} 宫` : ''}>
+    {#key reading}
+      {#if !error && grid}
+        <div class="pattern-detail">
+          <p class="tone-note">{reading ? '点击左图中的格子，查看对方下一手的目标宫。' : '先在左图选格，再在右图选目标宫。多个格子可指向同一宫。'}</p>
+          {#if reading}
+            <RouteMap {grid} routing={raw} />
+          {:else}
+            <RouteMap {grid} routing={raw} bind:pick onassign={assign} />
             <div class="summary">
-              <span class={{ invalid: !parsed }}>按格号顺序输入 {grid.cells} 个宫号（1 至 {grid.cells}），用空格或逗号分隔。</span>
-              <button class="minor" disabled={!parsed} onclick={() => { if (parsed) change(parsed); }}>更新映射</button>
+              <span>各格对应的目标宫</span>
+              <button class="minor" aria-expanded={!!bulk} onclick={() => {
+                editing = bulk ? undefined : { ruleId, mapping, text: mapping };
+              }}>{bulk ? '取消填写' : '批量填写'}</button>
             </div>
-          </div>
-        {/if}
-      </div>
-    {/if}
-  {/key}
+          {/if}
+          <span class="sequence num">{reading ? '目标宫 · ' : ''}{targets.map(n => n + 1).join(' · ')}</span>
+          {#if !reading && bulk}
+            <div class="bulk" transition:unfold>
+              <textarea rows={grid.cells > 16 ? 3 : 2} aria-label="按格号填写目标宫号" aria-invalid={!parsed} bind:value={bulk.text}></textarea>
+              <div class="summary">
+                <span class={{ invalid: !parsed }}>按格号顺序输入 {grid.cells} 个宫号（1 至 {grid.cells}），用空格或逗号分隔。</span>
+                <button class="minor" disabled={!parsed} onclick={() => { if (parsed) change(parsed); }}>更新映射</button>
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    {/key}
+  </PatternSelect>
 </div>
 
 <style>

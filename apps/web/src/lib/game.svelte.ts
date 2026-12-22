@@ -1,5 +1,5 @@
 import {
-  RATE_SETTINGS,
+  EVALUATIONS,
   RULES,
   ROOT_BRANCH,
   activeOf,
@@ -12,6 +12,7 @@ import {
   saveArchive,
   ruleById,
   suggestedFileName,
+  validateConfig,
   type ActionResult,
   type Archive,
   type MatchConfig,
@@ -37,6 +38,7 @@ import {
 } from './decide';
 import { RoomClient } from './room.svelte';
 import { PrivateRoom } from '../../lan/match';
+import { matchIssue, modelsFor, seatIssue, selectSeatModel } from '../../models/catalog';
 import { historyDecision, positionOf, type Command, type GameCommand, type HistoryCommand } from '../../lan/protocol';
 import { tableFrame, sameRound, rememberRound, type TableFrame } from './table';
 import { TableModel } from './table-model.svelte';
@@ -103,7 +105,11 @@ class Game {
           this.#cursor = null;
         }
         if (previous.options.allowRates !== view.options.allowRates) this.#model.updateOptions();
-        if (params.panel === 'rates' && !this.room.ratesAllowed) params.closePanel();
+        if (!this.room.ratesAllowed) {
+          if (params.evaluation) params.back();
+          if (params.detail?.name === 'fairness') params.detail = null;
+          params.ruleTools.mapRequested = false;
+        }
       }
       const closed = previous?.requests.find(r => r.from === this.room.id && !view.requests.some(next => next.id === r.id));
       if (closed && previous && !nextRound) {
@@ -135,7 +141,7 @@ class Game {
         params.notice(view.game.run === 'idle' ? '棋盘已重置。' : view.game.run === 'paused' ? '已载入存档，对局已暂停。'
           : previous.places.some((id, p) => id !== view.places[p]) ? '已换边开局。' : '新局已开始。');
       } else if (previous && was !== this.room.mine) {
-        if (this.room.mine !== null) params.notice(`你现在执 ${this.room.mine === 0 ? 'X' : 'O'}。`);
+        if (this.room.mine !== null) params.seatNotice(this.room.mine);
         else if (was !== null) {
           const replacement = view.game.archive.config.seats[was];
           params.notice(replacement.kind === 'ai' ? `${this.seatLabel(was, replacement.aiId)} 已接手，你已回到观战席。` : '已回到观战席。');
@@ -186,7 +192,7 @@ class Game {
 
   get shared(): boolean { return this.room.view !== null; }
   get canControl(): boolean {
-    return !this.room.locked && (!this.room.waiting || this.room.trial) && (!this.room.guest || this.room.canPause);
+    return !this.modelBlock && !this.room.locked && (!this.room.waiting || this.room.trial) && (!this.room.guest || this.room.canPause);
   }
 
   async enterRoom(input: string | boolean, name: string) {
@@ -219,6 +225,20 @@ class Game {
   }
 
   get hintSeat() { return prefs.hintsByRule[this.config.ruleId]!; }
+  readonly hintModels = $derived(modelsFor(this.config.ruleId, this.config.settings));
+  readonly fairnessConfig = $derived(this.room.guest || params.inspectRules ? this.config : prefs.draft.config);
+  readonly fairnessModels = $derived(this.fairnessConfig
+    ? modelsFor(this.fairnessConfig.ruleId, this.fairnessConfig.settings) : this.hintModels);
+  readonly heatmapConfig = $derived.by(() => {
+    const live = this.room.guest || params.inspectRules;
+    const settings = live ? this.config.settings : prefs.settings;
+    return validateConfig(live ? this.rule : prefs.rule, { ...settings, firstCells: '*' },
+      live ? this.config.seats : prefs.seats).config;
+  });
+  readonly heatmapModels = $derived(this.heatmapConfig
+    ? modelsFor(this.heatmapConfig.ruleId, this.heatmapConfig.settings) : this.hintModels);
+  readonly seatModels = $derived(this.room.view?.models ?? this.hintModels);
+  modelsFor(target: SeatTarget) { return target === 'hint' ? this.hintModels : this.seatModels; }
 
   readonly hintUnavailable = $derived.by(() => {
     const { room, projection: snap } = this;
@@ -236,7 +256,7 @@ class Game {
     if (!this.reviewing && !this.speculating && snap.archive.config.seats[snap.current].kind === 'ai') {
       return '当前由 AI 落子';
     }
-    return null;
+    return seatIssue(this.hintSeat, this.hintModels);
   });
 
   seatFor(target: SeatTarget): Seat {
@@ -284,12 +304,16 @@ class Game {
   readonly track = $derived(progress(this.projection));
   readonly status = $derived(statusLine(this.projection));
   readonly primaryAction = $derived(primaryAction(this.projection));
+  readonly modelBlock = $derived(this.liveTrial || this.primaryAction.kind === 'pause' ? null
+    : matchIssue(this.liveArchive.config.seats, this.seatModels));
   readonly seats = $derived(seatRows(this.projection));
   get seatsEditable(): boolean {
     return seatsEditable(this.projection);
   }
 
   readonly winRate = $derived(winRateView(this.projection));
+  get rateIssue() { return this.#model.rateIssue; }
+  retryRates() { this.#model.updateOptions(); }
   get winRateOff(): boolean {
     return this.#model.winRateOff;
   }
@@ -541,7 +565,10 @@ class Game {
   chooseSeat(target: SeatTarget, id: string): void {
     if (id === 'human') return this.setSeat(target, { kind: 'human' });
     const ai = this.rule.ais.find(item => item.id === id);
-    if (ai) this.setSeat(target, prefs.aiSeat(this.config.ruleId, target, ai));
+    if (!ai) return;
+    const seat = prefs.aiSeat(this.config.ruleId, target, ai);
+    this.setSeat(target, ai.id === 'gnn'
+      ? { ...seat, settings: selectSeatModel(seat.settings, this.modelsFor(target)) } : seat);
   }
 
   setSeat(target: SeatTarget, seat: Seat): void {
@@ -550,6 +577,8 @@ class Game {
       return;
     }
     if (this.seatAccess(target).disabled) return;
+    const issue = seatIssue(seat, this.modelsFor(target));
+    if (issue) return params.warn(issue + '。');
     if (target === 'hint') {
       if (seat.kind === 'ai') prefs.setHint(this.config.ruleId, seat);
     } else {
@@ -558,7 +587,8 @@ class Game {
       if (seat.kind !== 'ai') return;
       const who = holder.id === this.room.id ? '你' : `「${holder.name}」`;
       params.ask({
-        title: `由 ${this.seatLabel(target, seat.aiId)} 接手 ${target === 0 ? 'X' : 'O'} 方？`,
+        player: target,
+        title: `由 ${this.seatLabel(target, seat.aiId)} 接手这个座位？`,
         message: `${who}将转到观战席。对局会暂停，棋盘和棋谱保留。`,
         confirmLabel: '切换为 AI',
         run: () => void this.#act({ action: 'seat', player: target, seat, replace: holder.id }),
@@ -716,7 +746,7 @@ class Game {
     }
     prefs.setAppSettings(changes);
     if (changes['showNoteBanner'] === false) params.clearNoteBanner();
-    if (RATE_SETTINGS.some(def => def.key in changes)) this.#model.updateOptions();
+    if (EVALUATIONS.rates.all.some(def => def.key in changes)) this.#model.updateOptions();
     return true;
   }
 

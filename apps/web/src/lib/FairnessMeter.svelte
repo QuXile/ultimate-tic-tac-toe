@@ -1,131 +1,104 @@
 <script lang="ts">
-  import { formatCount, type AnyRule, type Settings } from '@uttt/core';
-  import { fairnessViewOf } from './decide';
-  import { FAIRNESS_BATCH, fairness } from './fairness';
-  import { params } from './params.svelte';
+  import { formatCount, type WinRateBudget } from '@uttt/core';
+  import { fairnessViewOf, percentages } from './decide/rate';
   import { prefs } from './prefs.svelte';
+  import type { AnalysisSnapshot } from './fairness';
+  import AnalysisPanel from './AnalysisPanel.svelte';
   import { game } from './game.svelte';
-  import { unfold } from './motion';
+  import SideDetail from './SideDetail.svelte';
   import Icon from './Icon.svelte';
   import Mark from './Mark.svelte';
-
-  let { rule, settings, invalid }: { rule: AnyRule; settings: Settings; invalid: boolean } = $props();
-
-  let snapshot = $state(fairness.snapshot());
-  const perMove = $derived(prefs.options.winRateBudget.movePlayouts);
-  let visibility = $state<DocumentVisibilityState>();
-
-  $effect(() => {
-    const unsubscribe = fairness.subscribe(next => (snapshot = next));
-    return () => { unsubscribe(); fairness.stop(); };
-  });
-
-  $effect(() => {
-    if (invalid) {
-      fairness.markInvalid();
-      return;
-    }
-    if (visibility !== 'visible') return;
-    fairness.watch(rule, settings, perMove);
-    return () => fairness.pause();
-  });
-
-  let reported: string | null = null;
-  $effect(() => {
-    if (snapshot.error === null) {
-      reported = null;
-      return;
-    }
-    if (snapshot.error === reported) return;
-    reported = snapshot.error;
-    params.warn('公平性评估失败。', snapshot.error);
-  });
-
-  const view = $derived(fairnessViewOf(snapshot, perMove));
-  const placeholders = ([0, 1, null] as const).map(player => ({
-    key: player === null ? 'draw' : 'p' + player, player, bar: 0, text: '—', count: '—', pillTip: undefined,
-  }));
+  import RateBar from './RateBar.svelte';
+  const description = $props.id();
 </script>
 
-<svelte:document bind:visibilityState={visibility}/>
-<section class="fairness num">
-  <button class="toggle" aria-expanded={!snapshot.collapsed}
-    title={snapshot.collapsed ? '展开公平性评估' : '收起公平性评估'}
-    onclick={() => fairness.toggleCollapsed()}>
-    <span class="meter-title"><Icon name="chart" size={16}/><strong>公平性评估</strong></span>
-    {#if snapshot.collapsed && snapshot.playouts < 30}
-      <span class="muted values">{snapshot.playouts ? `已对弈 ${snapshot.playouts} 局` : view.statusText}</span>
-    {:else if snapshot.collapsed && view.rows.length}
-      <span class="values rates">
-        {#each view.rows as row (row.key)}
-          <span title={row.pillTip} class={row.key}>
-            {#if row.player !== null}<i><Mark player={row.player}/></i><span class="sr-only">{row.label}胜</span>{:else}<span>和</span>{/if}{row.text}
-          </span>
-        {/each}
-      </span>
-    {/if}
-    <Icon name="down" size={15}/>
-  </button>
-  {#if !snapshot.collapsed}
-    <div class="detail" transition:unfold>
-      <div class="method">
-        <strong>MCTS · {perMove ? '逐手对弈' : '快速模拟'}</strong>
-        {#if game.room.ratesAllowed}
-          <button class="minor" onclick={() => params.editAi('rates')}><Icon name="adjust" size={14}/>评估设置</button>
-        {/if}
-      </div>
-      <p class="tone-note">{view.comparison ?? view.statusText}</p>
-      {#each view.rows.length ? view.rows : placeholders as row (row.key)}
-        <div class="result" title={row.pillTip}>
-          <span>
-            {#if row.player === null}和棋{:else}<i><Mark player={row.player}/></i>胜{/if}
-          </span>
-          <div class="track"><div class={row.key} style:transform="scaleX({row.bar / 100})"></div></div>
-          <strong>{row.text}</strong>
-          <span class="muted">{row.count}{#if view.rows.length} {perMove ? '局' : '次'}{/if}</span>
-        </div>
-      {/each}
-      <p class="tone-note">{view.countsText ?? (perMove ? '已对弈 0 局' : '已模拟 0 次')}</p>
-      <p class="tone-note">{view.precisionText ?? '暂无抽样误差'}</p>
-      <p class="tone-note">{perMove ? `双方每步最多模拟 ${formatCount(perMove)} 次。两局一组，第二局换边。`
-        : `每 ${formatCount(FAIRNESS_BATCH)} 次模拟共享一棵搜索树。`}停留在规则页会持续评估开局。</p>
+<AnalysisPanel target="fairness">
+  {#snippet children(report, budget, status, blocked)}
+    <div class="analysis num">
+      <SideDetail name="fairness" title="公平性评估" icon="balance" width={406}>
+        {#snippet trigger(props)}
+          <button class="summary" {...props} aria-label="公平性评估" aria-describedby={description} disabled={!game.room.ratesAllowed}>
+            <span><Icon name="balance" size={16}/>公平性评估</span>
+            <span class="reading" id={description}>
+              {#if blocked || report.error}
+                <small class="truncate">{blocked ?? '评估失败'}</small>
+              {:else}
+                {const point = $derived(report.points[0])}
+                {const n = $derived(point?.tally.playouts ?? 0)}
+                {const result = $derived(n >= 30 ? point!.tally : point?.prediction)}
+                {#if result}
+                  <span class="compact"><RateBar rate={percentages(result)}/></span>
+                {:else}
+                  <span>{report.state === 'paused' ? '已暂停' : n ? `已对弈 ${n} 局` : fairnessViewOf(report, prefs.options.fairnessBudget).statusText}</span>
+                {/if}
+              {/if}
+            </span>
+            <Icon name="chevronLeft" size={15}/>
+          </button>
+        {/snippet}
+        {@render status()}
+        {#if !blocked}{@render details(report, budget)}{/if}
+      </SideDetail>
     </div>
-  {/if}
-</section>
+  {/snippet}
+</AnalysisPanel>
+
+{#snippet details(report: AnalysisSnapshot, budget: WinRateBudget)}
+  {const view = $derived(fairnessViewOf(report, budget))}
+  {const neural = $derived(budget.neural)}
+  {const verify = $derived(neural?.mode === 'verify')}
+  {const duel = $derived(verify || !!budget.movePlayouts)}
+  {const prediction = $derived(report.points[0]?.prediction)}
+  {const empty = $derived(report.error ? '评估失败' : report.state === 'paused' ? '已暂停' : undefined)}
+  <div class="detail">
+    {#if neural}
+      <strong title={neural.model}>开局预测</strong>
+      <RateBar {empty} rate={prediction ? percentages(prediction) : null}/>
+      <p class="tone-note">{verify ? '预测单独显示，未计入对弈统计。' : '同一局面只预测一次。可在设置中开启换边对弈。'}</p>
+    {/if}
+    {#if !neural || verify}
+      {#if verify}<strong class="verified">换边对弈</strong>{/if}
+      <p class="section-note">
+        {#if view.comparison?.leader !== undefined}<Mark inline player={view.comparison.leader}/>{/if}
+        {view.comparison?.text ?? (report.state === 'paused' ? '已暂停评估' : view.statusText)}
+      </p>
+      <RateBar {empty} rate={view.reading}/>
+      <div class="counts tone-note">
+        {#each view.rows as row}
+          <span title={row.pillTip}>{row.count} {duel ? '局' : '次'}</span>
+        {/each}
+      </div>
+      <p class="section-note">{view.countsText ?? (duel ? '已对弈 0 局' : '已模拟 0 次')}</p>
+      <p class="tone-note">{view.precisionText ?? '暂无抽样误差'}</p>
+      <p class="tone-note">{verify ? `PUCT 每步最多访问 ${neural!.visits} 次。`
+        : budget.movePlayouts ? `双方每步最多模拟 ${formatCount(budget.movePlayouts)} 次。`
+        : `每批 ${formatCount(budget.playouts)} 次模拟共享一棵搜索树。`}{duel ? '两局一组，第二局换边。' : ''}{prefs.options.fairnessTolerance ? '三次检查均达标后停止。' : '持续采样，可随时暂停。'}</p>
+    {/if}
+  </div>
+{/snippet}
 
 <style>
-  .fairness { background: var(--surface-2); border-radius: var(--r-sm); font-size: var(--fs-sm); container-type: inline-size; }
-  .toggle, span:not(.sr-only) { display: flex; align-items: center; gap: 4px; }
-  .toggle { width: 100%; min-height: var(--control-h); padding: 8px 10px; border: 0; background: none; gap: 9px; }
-  .toggle:hover:not(:disabled) { color: var(--accent-strong); background: var(--accent-soft); }
-  .meter-title { margin-right: auto; white-space: nowrap; }
-  .meter-title :global(svg) { color: var(--accent); }
-  .toggle > :global(svg) { color: var(--fg-2); }
-  strong { font-weight: 600; }
-  span.values { color: var(--fg-2); white-space: nowrap; }
-  span.rates { display: grid; grid-template-columns: repeat(3, 1fr); width: min(212px, 62%); }
-  .rates > span { justify-content: end; }
-  .p0 { color: var(--ink-0); }
-  .p1 { color: var(--ink-1); order: 1; }
-  i { width: 17px; height: 17px; }
-  .detail { display: grid; align-content: start; gap: 7px; padding: 8px 0 12px; margin-inline: 12px; border-top: 1px solid var(--line); }
-  .method { display: flex; align-items: center; justify-content: space-between; }
-  .result { display: grid; align-items: center; grid-template-columns: 38px 1fr 54px 84px; text-align: right; gap: 6px; }
-  .result .muted { display: block; font-size: 12px; }
-  .track { height: 5px; background: var(--surface-3); border-radius: 2px; overflow: hidden; }
-  .track div { background: var(--fg-3); height: 100%; transform-origin: left; transition: transform var(--reveal) var(--ease); }
-  .track .p0 { background: var(--mark-0); }
-  .track .p1 { background: var(--mark-1); }
-  @container (max-width: 365px) {
-    .toggle { gap: 4px; padding-inline: 7px; }
-    span.values, .values span { font-size: 12px; gap: 3px; }
-    span.rates { width: min(190px, 67%); }
-    i { width: 15px; height: 15px; }
-    .meter-title :global(svg) { display: none; }
+  .analysis { container-type: inline-size; font-size: var(--fs-sm); }
+  .summary {
+    width: 100%; min-height: var(--control-h); display: flex; align-items: center; gap: 7px;
+    padding: 6px 9px; border: 0; background: var(--surface-2); color: var(--fg-2);
   }
-  @container (max-width: 301px) {
-    .toggle { font-size: 12px; padding-inline: 5px; }
-    .detail { margin-inline: 7px; }
-    .result { grid-template-columns: 35px 1fr 50px 76px; }
+  .summary > span:first-child { display: flex; align-items: center; gap: 6px; margin-right: auto; font-weight: 600; color: var(--fg); white-space: nowrap; }
+  .summary > span:first-child :global(svg) { color: var(--accent); }
+  .reading { display: contents; }
+  .summary:hover:enabled, .summary[aria-expanded=true]:enabled { background: var(--accent-soft); color: var(--accent-strong); }
+  .summary[aria-expanded=true] { box-shadow: inset 3px 0 var(--accent); }
+  .summary > :global(svg) { flex: none; transition: transform var(--dur); }
+  .summary:hover:enabled > :global(svg) { transform: translateX(-2px); }
+  small { font-size: var(--fs-xs); }
+  @container (max-width: 355px) {
+    .summary { font-size: var(--fs-xs); gap: 4px; padding-inline: 6px; }
+    .summary > span:first-child :global(svg) { display: none; }
   }
+  .compact { width: min(226px, 65%); }
+  .detail { display: grid; align-content: start; gap: 9px; }
+  .verified { border-top: 1px solid var(--line); padding-top: 10px; }
+  .counts { display: grid; grid-template-columns: repeat(3, 1fr); min-height: 1.55em; text-align: center; }
+  .counts span:first-child { text-align: left; }
+  .counts span:last-child { text-align: right; }
 </style>

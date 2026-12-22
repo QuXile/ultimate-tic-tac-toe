@@ -82,7 +82,7 @@ export class Room {
     return {
       code: this.code, version: this.#version, revision: this.#revision, round: this.#match.round,
       open: this.#members.open, members: this.#members.list, places: this.#places,
-      options: this.#match.options,
+      options: this.#match.options, models: this.#match.models,
       requests: this.#requests, game,
     };
   }

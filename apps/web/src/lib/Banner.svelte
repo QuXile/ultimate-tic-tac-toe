@@ -18,6 +18,7 @@
             第 {banner.step} 步 ·
           {/if}
           {banner.text}
+          {#if !banner.step && banner.player !== undefined}<Mark inline player={banner.player}/>{/if}
         </button>
         <button class="dismiss" aria-label="关闭这条提示" onclick={() => params.dismiss()}>×</button>
       </div>
@@ -34,7 +35,7 @@
         对局提示
       {/if}
     </h2>
-    <p>{reading.text}</p>
+    <p>{reading.text}{#if !reading.step && reading.player !== undefined}<Mark inline player={reading.player}/>{/if}</p>
     {#if reading.detail}<p class="muted">{reading.detail}</p>{/if}
     <button class="primary" onclick={close}>关闭</button>
   </dialog>

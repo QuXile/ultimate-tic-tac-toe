@@ -4,6 +4,7 @@ import {
 } from '@uttt/core';
 import { notStarted, boardCells, boardsOf, clockRuns, type Snap, type WinRateHidden } from './decide';
 import { EstimateScheduler } from './estimate';
+import { modelIssue, modelsFor } from '../../models/catalog';
 import { params } from './params.svelte';
 import { prefs } from './prefs.svelte';
 import type { TableFrame } from './table';
@@ -24,13 +25,24 @@ export class TableModel {
   #anchor = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
   #active = false;
+  rateIssue = $state<string | null>(null);
   readonly #controls: (player: Player) => boolean;
   readonly #est = new EstimateScheduler({
     onChange: () => { this.#revision++; this.#pump(); },
-    onError: error => params.warn('局面评估失败。', error instanceof Error ? error.message : String(error)),
+    onError: error => {
+      this.rateIssue = error instanceof Error ? error.message : String(error);
+      this.#est.setBudget(this.#budget);
+      this.#revision++;
+      params.warn('局面评估失败，请检查评估设置。', this.rateIssue);
+    },
   });
-  get #budget() { return this.ratesAllowed() ? prefs.options.winRateBudget : { playouts: 0, timeLimitMs: 0 }; }
+  get #budget() { return this.ratesAllowed() && !this.rateIssue ? prefs.options.winRateBudget : { playouts: 0, timeLimitMs: 0 }; }
   get winRateOff(): boolean { return budgetIsOff(this.#budget); }
+
+  #checkModel(config: MatchConfig): void {
+    const neural = prefs.options.winRateBudget.neural;
+    this.rateIssue = neural && this.ratesAllowed() ? modelIssue(neural.model, modelsFor(config.ruleId, config.settings)) : null;
+  }
 
   constructor(controls: (player: Player) => boolean, private readonly ratesAllowed: () => boolean) {
     this.#controls = controls;
@@ -38,13 +50,15 @@ export class TableModel {
 
   reset(config: MatchConfig): void {
     this.clearBoardPreview();
+    this.#checkModel(config);
     this.#est.reset(config.ruleId, config.maxMoves, this.#budget);
     this.#active = true;
   }
 
   updateOptions(): void {
-    this.#est.setBudget(this.#budget);
     if (this.frame) {
+      this.#checkModel(this.frame.base.archive.config);
+      this.#est.setBudget(this.#budget);
       this.#est.sync(this.frame.base.archive, this.frame.displayOutcome);
       this.#revision++;
       this.#pump();

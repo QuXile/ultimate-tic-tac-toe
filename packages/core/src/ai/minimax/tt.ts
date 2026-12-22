@@ -1,13 +1,19 @@
 import { MAX_CELLS, MAX_MOVES, MOVE_BY_CODE, moveCode } from '../../grid';
 import { createRng } from '../../rng';
 import type { ScoringState, StandardState } from '../../rules';
-import type { Move } from '../../types';
+import type { Move, Player } from '../../types';
 
 type State = ScoringState | StandardState;
 
-export interface StateHash {
-  readonly key: number;
-  readonly verify: number;
+interface Turn {
+  current: Player;
+  nextBoard: number | null;
+  lastClaim?: Player | null;
+}
+
+interface StateHash {
+  key: number;
+  verify: number;
 }
 
 export const TT_EXACT = 0;
@@ -19,7 +25,7 @@ export class TranspositionTable {
   readonly #mask: number;
   readonly #keys: Int32Array;
   readonly #checks: Int32Array;
-  readonly #ratings: Float64Array;
+  readonly #ratings: Int32Array;
   readonly #flags: Uint8Array;
   readonly #depths: Uint16Array;
   readonly #moves: Uint16Array;
@@ -29,7 +35,7 @@ export class TranspositionTable {
     this.#mask = n - 2;
     this.#keys = new Int32Array(n);
     this.#checks = new Int32Array(n);
-    this.#ratings = new Float64Array(n);
+    this.#ratings = new Int32Array(n);
     this.#depths = new Uint16Array(n);
     this.#flags = new Uint8Array(n);
     this.#moves = new Uint16Array(n);
@@ -74,9 +80,8 @@ const table = () => Int32Array.from({ length: TURN + 3 * TURN_STATES }, () => rn
 const keys = table();
 const checks = table();
 
-function turn(state: State) {
-  const last = 'lastClaim' in state ? state.lastClaim : null;
-  return TURN + ((last ?? -1) + 1) * TURN_STATES + 2 * ((state.nextBoard ?? -1) + 1) + state.current;
+function turn(state: Turn) {
+  return TURN + ((state.lastClaim ?? -1) + 1) * TURN_STATES + 2 * ((state.nextBoard ?? -1) + 1) + state.current;
 }
 
 export function hashState(s: State): StateHash {
@@ -109,16 +114,15 @@ export function hashState(s: State): StateHash {
   return { key, verify };
 }
 
-export function hashAfterMove(previous: StateHash, parent: State, child: State, move: Move): StateHash {
-  const at = 2 * (move.board * parent.grid.cells + move.cell) + parent.current;
+export function updateHash(parent: Turn & StateHash, child: Turn & StateHash, index: number, claim: number) {
+  const at = 2 * index + parent.current;
   const from = turn(parent);
   const to = turn(child);
-  let key = previous.key ^ keys[at]! ^ keys[from]! ^ keys[to]!;
-  let verify = previous.verify ^ checks[at]! ^ checks[from]! ^ checks[to]!;
-  if (parent.owners !== child.owners) {
-    const owner = OWNER + 2 * move.board + parent.current;
-    key ^= keys[owner]!;
-    verify ^= checks[owner]!;
+  child.key = parent.key ^ keys[at]! ^ keys[from]! ^ keys[to]!;
+  child.verify = parent.verify ^ checks[at]! ^ checks[from]! ^ checks[to]!;
+  if (claim >= 0) {
+    const owner = OWNER + 2 * claim + parent.current;
+    child.key ^= keys[owner]!;
+    child.verify ^= checks[owner]!;
   }
-  return { key, verify };
 }

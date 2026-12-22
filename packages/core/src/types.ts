@@ -128,12 +128,18 @@ export interface Rng {
   int(maxExclusive: number): number;
 }
 
-type WinRateEngine = 'mcts' | 'duel' | 'random';
+export interface NeuralEvaluation {
+  readonly model: string;
+  readonly mode: 'value' | 'puct' | 'verify';
+  readonly visits: number;
+  readonly exploration: number;
+}
 
 export interface WinRateBudget {
   readonly playouts: number;
   readonly timeLimitMs: number;
   readonly movePlayouts?: number;
+  readonly neural?: NeuralEvaluation;
 }
 
 export interface FairnessTally {
@@ -145,12 +151,25 @@ export interface FairnessTally {
   readonly batches?: { count: number; scatter: readonly [number, number, number] };
 }
 
-export interface WinRateEstimate extends FairnessTally {
+export interface SimulationEstimate extends FairnessTally {
   readonly truncated: boolean;
   readonly decided: boolean;
-  readonly engine?: WinRateEngine;
+  readonly engine?: 'mcts' | 'duel' | 'random' | 'verify';
   readonly movePlayouts?: number;
   readonly targetGames?: number;
   readonly q?: readonly [number, number];
   readonly nodes?: number;
 }
+
+export interface ModelPrediction {
+  readonly engine: 'value' | 'puct';
+  readonly model: string;
+  readonly probabilities: readonly [x: number, draw: number, o: number];
+  readonly visits: number;
+  readonly proven: boolean;
+  readonly elapsedMs: number;
+  readonly decided: false;
+  readonly playouts: 0;
+}
+
+export type WinRateEstimate = SimulationEstimate | ModelPrediction;

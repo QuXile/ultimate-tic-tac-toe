@@ -12,6 +12,11 @@ export function randomRng(): Rng {
   };
 }
 
+export function pairedStreams(source: Rng) {
+  const seed = source.int(2 ** 32);
+  return [[createRng(seed), createRng(seed + 1)], [createRng(seed + 1), createRng(seed)]] as const;
+}
+
 export function createRng(seed: number): Rng {
   let state = seed >>> 0;
   const next = (): number => {

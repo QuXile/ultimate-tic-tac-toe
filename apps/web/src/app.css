@@ -271,7 +271,7 @@ dialog h2 { font-size: 19px; font-weight: 650; margin: 0; text-wrap: balance; }
 button[aria-expanded] > .chevron { transition: transform var(--reveal) var(--settle); }
 button[aria-expanded=true] > .chevron { transform: rotate(180deg); }
 .segments {
-  display: flex; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--surface-3);
+  display: flex; position: relative; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--surface-3);
 }
 .segments > * { flex: 1; position: relative; }
 .segments > button, .segments label span {
@@ -280,6 +280,7 @@ button[aria-expanded=true] > .chevron { transform: rotate(180deg); }
   border: 0; border-radius: calc(var(--r-md) - 3px); background: transparent; color: var(--fg-2);
 }
 .segments input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.segments label span { pointer-events: none; }
 .segments input:focus-visible + span { outline: 2px solid var(--accent); }
 @media (hover: hover) {
   .segments > button[aria-pressed=false]:hover:enabled, .segments input:not(:checked):hover + span {
@@ -288,22 +289,20 @@ button[aria-expanded=true] > .chevron { transform: rotate(180deg); }
   }
 }
 .segments button[aria-pressed=true], .segments input:checked + span { color: var(--accent-strong); }
-.segments:not(.rail) button[aria-pressed=true], .rail::before {
+.segments::before {
+  content: ''; position: absolute; top: 3px; left: 3px; border-radius: calc(var(--r-md) - 3px);
+  width: calc((100% - 4px) / var(--count, 2) - 2px);
+  height: calc((100% - 4px) / var(--rows, 1) - 2px);
+  transform: translate(calc(var(--slot) * (100% + 2px)), calc(var(--row, 0) * (100% + 2px)));
+  transition: transform var(--reveal) var(--settle);
   background: var(--surface);
   box-shadow: 0 1px 3px #162c3517, 0 0 0 1px #162c3506;
 }
-.rail { position: relative; }
-.rail::before {
-  content: ''; position: absolute; inset: 3px auto 3px 3px; border-radius: calc(var(--r-md) - 3px);
-  width: calc((100% - 4px) / var(--count, 2) - 2px);
-  transform: translateX(calc(var(--slot) * (100% + 2px)));
-  transition: transform var(--reveal) var(--settle);
-}
-.rail button[aria-pressed=true]:hover:not(:disabled) { background: transparent; }
+.segments button[aria-pressed=true]:hover:not(:disabled) { background: transparent; }
 .field-list { display: grid; min-width: 0; }
 .field-list > :not(:first-child) { margin-top: var(--field-gap, 14px); }
-.pattern-detail { display: grid; align-content: start; gap: 9px; padding-top: 9px; }
-.side-col :is([role='menu'], .review-menu, .roster) { animation: menu-in var(--dur) var(--settle); }
+.pattern-detail { display: grid; align-content: start; gap: 12px; }
+.side-col :is([role='menu'], .roster) { animation: menu-in var(--dur) var(--settle); }
 .side-col :is(.presets form, .copies .done) { animation: appear var(--dur) var(--ease); }
 .side-col :is(.guide-body, .entries, .chat, .panels:not([inert]), .library) { animation: panel-in var(--dur) var(--ease); }
 .section-note { margin: 0; color: var(--fg-2); font-size: var(--fs-sm); }

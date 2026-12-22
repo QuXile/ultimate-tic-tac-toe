@@ -4,6 +4,7 @@ export type {
   FlatLine,
   GridLine,
   Mark,
+  ModelPrediction,
   Move,
   Outcome,
   Player,
@@ -14,6 +15,7 @@ export type {
   SettingDef,
   SettingValue,
   Settings,
+  SimulationEstimate,
   ViewModel,
   WinRateBudget,
   WinRateEstimate,
@@ -27,6 +29,7 @@ export {
   cellIndex,
   decodeMove,
   describeMove,
+  flatIndex,
   EMPTY,
   linesOf,
   markOf,
@@ -88,11 +91,11 @@ export {
 } from './winRate';
 
 export { formatCount, formatElapsed, formatElapsedExact, formatPercent1, percent1 } from './format';
+export { EVALUATIONS, FAIRNESS_BATCH } from './evaluation';
 
 export {
   APP_SETTINGS,
   HINT_SETTINGS,
-  RATE_SETTINGS,
   MATCH_SETTINGS,
   ROOM_SETTINGS,
   VIEW_SETTINGS,
@@ -107,6 +110,7 @@ export {
 export {
   runAIWorker,
   runEstimateWorker,
+  type ModelLoader,
   type WorkerScope,
 } from './host/worker';
 export {
@@ -159,3 +163,4 @@ export {
 export { resolveAiSettings } from './ai';
 export { AI_LEVELS } from './ai/util';
 export { mctsTreeBytes } from './ai/tree';
+export { graphEncoder, GRAPH_WIDTH, type GameGraph, type Predictor } from './ai/neural/graph';

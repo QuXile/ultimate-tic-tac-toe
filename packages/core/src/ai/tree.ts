@@ -4,22 +4,22 @@ import type { Move, Outcome, Player } from '../types';
 const BITS = 14;
 const PAGE_SIZE = 1 << BITS;
 const MASK = PAGE_SIZE - 1;
+// 400 万次回传仍可用 32 位整数精确累加，避免小数在深搜中逐渐丢失。
+const UNIT = 256;
 export function mctsTreeBytes(nodes: number) {
-  return nodes * 20 + Math.min(nodes, PAGE_SIZE) * 4;
+  return nodes * 20;
 }
 
 // 0 是根。remaining 为待展开走法数，负数表示已证明的胜负或和棋。
-function page(size: number, root = false) {
-  // 仅根的子节点有小数先验，其余只累加 0、0.5 或 1，400 万次内单精度可精确表示。
-  const Value = root ? Float64Array : Float32Array;
-  const data = new ArrayBuffer(size * (16 + Value.BYTES_PER_ELEMENT));
+function page(size: number) {
+  const data = new ArrayBuffer(mctsTreeBytes(size));
   return {
     visits: new Uint32Array(data, 0, size),
     first: new Uint32Array(data, size * 4, size),
     next: new Uint32Array(data, size * 8, size),
     remaining: new Int16Array(data, size * 12, size),
     move: new Uint16Array(data, size * 14, size),
-    value: new Value(data, size * 16, size),
+    value: new Int32Array(data, size * 16, size),
   };
 }
 
@@ -29,7 +29,7 @@ export class SearchTree {
   size = 1;
 
   constructor(choices: number, private readonly limit: number) {
-    const root = page(Math.min(limit, PAGE_SIZE), true);
+    const root = page(Math.min(limit, PAGE_SIZE));
     root.remaining[0] = choices;
     this.pages = [root];
   }
@@ -40,12 +40,13 @@ export class SearchTree {
     return -key;
   }
 
-  add(parent: number, move: Move, replies: number, proof: Outcome | null): number {
+  add(parent: number, move: Move, replies: number, proof: Outcome | null, prior: number): number {
     const id = this.size++;
     if (!(id & MASK)) this.pages.push(page(Math.min(PAGE_SIZE, this.limit - id)));
     const block = this.pages[id >>> BITS]!;
     const i = id & MASK;
     block.move[i] = moveCode(move);
+    block.value[i] = Math.round(prior * UNIT);
     block.remaining[i] = proof ? this.proved(proof) : replies;
     const p = this.pages[parent >>> BITS]!;
     block.next[i] = p.first[parent & MASK]!;
@@ -55,7 +56,7 @@ export class SearchTree {
 
   private best(parent: number, exploration: number, solve: boolean): number {
     const p = this.pages[parent >>> BITS]!;
-    const scale = exploration * Math.sqrt(Math.log(p.visits[parent & MASK]!));
+    const scale = UNIT * exploration * Math.sqrt(Math.log(p.visits[parent & MASK]!));
     let best = 0;
     let high = -Infinity;
     for (let id = p.first[parent & MASK]!; id;) {
@@ -124,15 +125,15 @@ export class SearchTree {
     return { id, proof, index: status - 1 };
   }
 
-  update(trail: readonly number[], reward: number, prior: number) {
+  update(trail: readonly number[], reward: number) {
     this.pages[0]!.visits[0]!++;
+    let points = Math.round(reward * UNIT);
     for (const id of trail) {
       const block = this.pages[id >>> BITS]!;
       const i = id & MASK;
       block.visits[i]!++;
-      block.value[i]! += prior + reward;
-      prior = 0;
-      reward = 1 - reward;
+      block.value[i]! += points;
+      points = UNIT - points;
     }
   }
 
@@ -142,7 +143,7 @@ export class SearchTree {
       const block = this.pages[id >>> BITS]!;
       const i = id & MASK;
       const status = block.remaining[i]!;
-      out.push({ move: MOVE_BY_CODE[block.move[i]!]!, value: block.value[i]!,
+      out.push({ move: MOVE_BY_CODE[block.move[i]!]!, value: block.value[i]! / UNIT,
         visits: block.visits[i]!, outcome: status < 0 ? this.results[-status] : undefined });
       id = block.next[i]!;
     }

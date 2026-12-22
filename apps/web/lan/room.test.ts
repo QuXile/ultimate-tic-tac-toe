@@ -255,6 +255,9 @@ describe('多人房间', () => {
     expect(() => act(a, change)).toThrow(RoomError);
     expect(() => act(HOST, { ...change, replace: b })).toThrow(RoomError);
     expect(() => act(HOST, { ...change, seat: { ...change.seat, aiId: 'invalid' } })).toThrow(RoomError);
+    expect(() => act(HOST, { ...change, seat: {
+      kind: 'ai', aiId: 'gnn', settings: { model: 'not-installed' },
+    } })).toThrow('模型');
     expect(room.view()).toMatchObject({ places: [HOST, a], game: { run: 'playing' } });
     act(HOST, change);
     expect(room.view()).toMatchObject({ places: [HOST, null], requests: [], game: { run: 'paused' } });

@@ -1,17 +1,20 @@
 <script lang="ts">
   import type { Player } from '@uttt/core';
+  import { playerName } from './settings/format';
   import { MARK_HOLLOW_STROKE, MARK_O_HOLLOW_RS, MARK_O_R, MARK_STROKE, MARK_X, MARK_X_HOLLOW } from './markGeometry';
 
-  let { player, hollow = false }: { player: Player; hollow?: boolean } = $props();
+  let { player, hollow = false, inline = false }: { player: Player; hollow?: boolean; inline?: boolean } = $props();
 
   const strokeWidth = $derived(hollow ? MARK_HOLLOW_STROKE : MARK_STROKE);
 </script>
 
 <svg
-  class={[`mark mark-${player}`, { hollow }]}
+  class={[`mark mark-${player}`, { hollow, inline }]}
   viewBox="0 0 24 24"
   preserveAspectRatio="xMidYMid meet"
-  aria-hidden="true"
+  role="img"
+  aria-hidden={!inline}
+  aria-label={inline ? playerName(player) : undefined}
   focusable="false"
 >
   {#if player === 0}
@@ -38,6 +41,14 @@
     height: 100%;
     overflow: visible;
     pointer-events: none;
+  }
+
+  .mark.inline {
+    display: inline-block;
+    width: 1.28em;
+    height: 1.28em;
+    vertical-align: -.25em;
+    flex: none;
   }
 
   .mark path,

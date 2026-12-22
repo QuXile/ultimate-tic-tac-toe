@@ -1,17 +1,15 @@
 <script lang="ts">
-  import { formatPercent1 } from '@uttt/core';
-  import { ratePct, winRateView } from './decide';
+  import { winRateView } from './decide';
   import { game } from './game.svelte';
   import { params } from './params.svelte';
   import { prefs } from './prefs.svelte';
   import { saves } from './saves.svelte';
-  import { playerName } from './settings/format';
+  import RateBar from './RateBar.svelte';
   import Mark from './Mark.svelte';
   import Icon from './Icon.svelte';
   import SwapSeats from './SwapSeats.svelte';
   import SeatButton from './SeatButton.svelte';
 
-  const players = [0, 1] as const;
   const room = game.room;
   const status = $derived(game.status);
   const primary = $derived(game.primaryAction);
@@ -68,7 +66,9 @@
       </button>
     {/if}
   </header>
-  {#if status.blocked}<p class="tone-error">{status.blocked}</p>{/if}
+  {#if game.modelBlock || status.blocked}
+    <p class="tone-error" role="alert">{game.modelBlock ?? status.blocked}</p>
+  {/if}
   {#if saves.writeError && !room.guest && !game.notStarted}
     <p class="tone-error" role="alert">未能保存对局，请在关闭页面前导出。
       <button onclick={() => game.exportCurrentSave()}>导出存档</button>
@@ -92,11 +92,11 @@
     {#each stats.rows as item}<div class="stat">{item.label}<b>{item.value}</b></div>{/each}
   {/if}
   {#if room.ratesAllowed}
-    <div class={['forecast', { duel }]}>
+    <div class={['forecast', { detailed: showRates && (duel || budget.neural) }]}>
       {#if !showRates}
         <button class="summary" onclick={() => params.togglePanel('rates')}>
           <Icon name="chart" size={16}/>局面评估
-          <span>{game.winRateOff ? '已关闭' : '开局后显示'}</span>
+          <span title={game.rateIssue ?? undefined}>{game.rateIssue ? '评估不可用' : game.winRateOff ? '已关闭' : '开局后显示'}</span>
         </button>
       {:else if game.projection.ratesHidden === 'trial' && !rate.ready}
         <button class="trial-rate" title="后续推演也会估算胜率，可在评估设置中关闭"
@@ -107,27 +107,15 @@
         <button class="odds num" aria-busy={game.winRate.pending}
           title={pending ? '正在评估当前局面，暂时显示上一次结果' : `${game.shared ? '本机评估 · ' : ''}${rate.title}\n点击调整评估设置`}
           onclick={() => params.togglePanel('rates')}>
-          {#each players as player}
-            {const pct = $derived(ratePct(rate, player))}
-            <strong aria-hidden={pending} class={{ right: player === 1 }} style:color="var(--ink-{player})">
-              <span class="stone"><Mark {player}/></span>
-              <span class="sr-only">{playerName(player)}胜率</span>
-              {pct === null ? '—' : formatPercent1(pct / 100)}
-            </strong>
-          {/each}
-          <span class="draw" aria-hidden={pending}>
-            {#if rate.ready}和<span class="sr-only">棋概率</span> {formatPercent1(rate.draws / 100)}{:else}评估中…{/if}
-          </span>
-          {#if pending}<span class="pending">正在评估第 {game.track.cursor} 步…</span>{/if}
-          <span class={['split', { ready: rate.ready }]} aria-hidden="true">
-            <i style:flex-grow={rate.p0}></i><i style:flex-grow={rate.draws}></i><i style:flex-grow={rate.p1}></i>
-          </span>
+          <RateBar rate={rate.ready ? rate : null} pending={pending ? `正在评估第 ${game.track.cursor} 步…` : ''}/>
           {#if duel}
             <span class="samples">{samples?.decided ? '本局已结束，无需模拟。' : `逐手对弈 · ${games}/${budget.playouts} 局${games && games < 30 ? ' · 样本较少' : ''}`}</span>
+          {:else if budget.neural}
+            <span class="samples">{samples?.decided ? '本局已结束' : budget.neural.mode === 'value' ? '模型直接预测' : 'PUCT 搜索预测'}</span>
           {/if}
         </button>
       {/if}
-      <button class="adjust" aria-label="评估设置" title="评估设置 · MCTS" onclick={() => params.togglePanel('rates')}>
+      <button class="adjust" aria-label="局面评估设置" title="局面评估设置" onclick={() => params.togglePanel('rates')}>
         <Icon name="adjust" size={16}/>
       </button>
     </div>
@@ -136,7 +124,7 @@
 
 <style>
   .match { container-type: inline-size; min-width: 0; padding: var(--panel-y) var(--panel-x) 12px; border-bottom: 1px solid var(--line); }
-  header, h2, small, button, .details, .details span, .forecast, .odds strong, .stat { display: flex; align-items: center; }
+  header, h2, small, button, .details, .details span, .forecast, .stat { display: flex; align-items: center; }
   header, .stat { justify-content: space-between; gap: 8px; }
   h2 { margin: 0; gap: 5px; font-size: 22px; line-height: 1.35; font-weight: 650; flex-wrap: wrap; }
   .stone { display: flex; flex: none; width: 23px; height: 23px; }
@@ -175,7 +163,7 @@
   .score strong { color: var(--fg); font-size: 14px; font-weight: 650; }
   .forecast { margin-top: 3px; padding-top: 8px; border-top: 1px solid var(--line); gap: 10px; min-height: 32px; }
   .forecast button { padding: 0; border: 0; background: transparent; min-height: 32px; }
-  .duel button:not(.adjust) { min-height: 52px; }
+  .detailed button:not(.adjust) { min-height: 52px; }
   .adjust { flex: none; width: 30px; color: var(--fg-3); }
   .summary, .odds, .trial-rate { flex: 1; min-width: 0; }
   .summary { gap: 7px; color: var(--fg); font-size: 13px; font-weight: 550; }
@@ -184,22 +172,11 @@
   .summary:hover:not(:disabled), .trial-rate:hover:not(:disabled), .forecast:hover .adjust { color: var(--accent-strong); }
   .adjust:hover:not(:disabled) { background: var(--accent-soft); }
   button.odds, button.odds:hover {
-    display: grid; grid-template-columns: repeat(3, 1fr); align-items: center;
-    row-gap: 5px; background: transparent; font-weight: 400;
+    flex-direction: column; justify-content: center; gap: 5px;
+    background: transparent; font-weight: 400;
   }
-  .odds strong { gap: 4px; font-size: 14px; font-weight: 650; }
-  .odds .stone { width: 18px; height: 18px; }
-  .odds .right { grid-area: 1 / 3; flex-direction: row-reverse; }
-  .draw { text-align: center; grid-area: 1 / 2; transition: color var(--dur); }
-  .samples { grid-column: 1 / -1; font-size: 12px; line-height: 16px; }
-  .odds strong:first-of-type { grid-area: 1 / 1; }
-  .pending { grid-area: 1 / 1 / 2 / -1; background: var(--surface); z-index: 1; animation: wait 120ms 240ms backwards; }
-  @keyframes wait { from { opacity: 0; } }
-  .odds:hover .draw, .trial-rate { color: var(--accent-strong); gap: 5px; }
-  .split { display: flex; grid-column: 1 / -1; height: 6px; background: var(--line-strong); border-radius: 2px; overflow: hidden; }
-  .split.ready i { transition: flex-grow 300ms cubic-bezier(.22, .61, .36, 1); }
-  i:first-child { background: var(--mark-0); }
-  i:last-child { background: var(--mark-1); }
+  .samples { font-size: 12px; line-height: 16px; }
+  .trial-rate { color: var(--accent-strong); gap: 5px; }
   @media (max-height: 760px), (max-width: 1100px) {
     .match { padding-block: 12px 10px; }
     h2 { font-size: 20px; }
@@ -227,8 +204,6 @@
     h2 { font-size: 18px; }
     .primary { width: 78px; gap: 4px; padding-inline: 3px; }
     .primary :global(svg) { display: none; }
-    .odds strong { gap: 2px; font-size: 13px; }
-    .draw { font-size: 12px; }
   }
   @media (min-width: 741px) and (min-height: 561px) and (max-height: 650px) {
     .match { padding-block: 8px; }

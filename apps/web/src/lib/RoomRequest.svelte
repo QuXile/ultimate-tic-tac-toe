@@ -3,6 +3,8 @@
   import type { Proposal } from '../../lan/protocol';
   import { game } from './game.svelte';
   import Icon from './Icon.svelte';
+  import Mark from './Mark.svelte';
+  import { playerName } from './settings/format';
   let { request, remaining }: { request: Proposal; remaining?: number } = $props();
   const compact = $derived(remaining === undefined);
   const room = game.room;
@@ -24,35 +26,31 @@
       return `删除分支 ${request.branch}${n ? ` 及 ${n} 条子分支` : ''}，切回父分支`;
     }
     if (request.action === 'swap') return '申请换边';
-    const mark = request.player === 0 ? 'X' : 'O';
-    const holder = room.occupant(request.player);
-    if (request.member !== request.from) return `邀请 ${who(request.member)} 执 ${mark}`;
-    if (room.view?.game.archive.config.seats[request.player].kind === 'ai') return `申请接替 ${mark} 方 AI`;
-    return holder ? `申请接替 ${mark} 方` : `申请执 ${mark}`;
+    if (request.member !== request.from) return `邀请 ${who(request.member)} 执`;
+    if (archive.config.seats[request.player].kind === 'ai') return '申请接替 AI 执';
+    return room.occupant(request.player) ? '申请接替棋手执' : '申请执';
   });
-  const title = $derived(`${who(request.from)} ${action}`);
-  const summary = $derived.by(() => {
-    if (request.action !== 'sit' || request.from === request.member) return `${action} · ${who(request.from)}`;
-    const mark = request.player === 0 ? 'X' : 'O';
-    if (request.member === room.id) return `邀请你执 ${mark} · ${who(request.from)}`;
-    return `邀请 ${who(request.member)} 执 ${mark}`;
-  });
+  const title = $derived(`${who(request.from)} ${action}${request.action === 'sit' ? playerName(request.player) : ''}`);
   function reply(accept: boolean) {
     void room.act({ action: 'reply', id: request.id, accept });
   }
 </script>
+
+{#snippet description()}
+  {who(request.from)} {action}{#if request.action === 'sit'} <Mark inline player={request.player}/>{/if}
+{/snippet}
 
 <div class={['request', { compact }]}>
   <Icon name={request.action === 'undo' ? 'undo' : request.action === 'swap' ? 'swap' : request.action === 'sit' ? 'seats' : 'branch'} size={16}/>
   <div class="summary">
     {#if compact}
       <button class="detail" {title} onclick={() => room.show()}>
-        <span class="truncate">{summary}</span>
+        <span class="truncate">{@render description()}</span>
         {#if signed}<span>已同意</span>{/if}
         {#if room.pending.length > 1}<b>+{room.pending.length - 1}</b>{/if}
       </button>
     {:else}
-      <div class="headline"><strong>{title}</strong><small class="num">{remaining} 秒</small></div>
+      <div class="headline"><strong>{@render description()}</strong><small class="num">{remaining} 秒</small></div>
       <div class="people">
         {#each request.voters as id}
           <span>{who(id)} · {request.approved.includes(id) ? '已同意' : '待确认'}</span>

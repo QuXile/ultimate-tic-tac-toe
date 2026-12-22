@@ -6,6 +6,27 @@ import type { CellView } from './decide';
 
 export const STEP_MIN_CELL_PX = 26;
 
+export function gridPaths(width: number, height: number, cols = width, rows = height) {
+  let fine = '', bold = '';
+  for (let x = 1; x < width; x++) {
+    const path = `M${x} 0v${height}`;
+    if (x % cols) fine += path; else bold += path;
+  }
+  for (let y = 1; y < height; y++) {
+    const path = `M0 ${y}h${width}`;
+    if (y % rows) fine += path; else bold += path;
+  }
+  return { fine, bold };
+}
+
+export function dotPath(mask: number, cols: number) {
+  let path = '';
+  for (let i = 0; mask; mask >>>= 1, i++) {
+    if (mask & 1) path += `M${i % cols + .5} ${Math.floor(i / cols) + .5}h.001`;
+  }
+  return path;
+}
+
 export function boardMetrics(boxW: number, boxH: number, cols: number, rows: number) {
   const side = Math.min(boxW, boxH);
   const outer = Math.min(7, Math.max(3, Math.round(side / (36 * Math.max(cols, rows)))));

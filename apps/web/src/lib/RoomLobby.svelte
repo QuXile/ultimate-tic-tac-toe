@@ -75,7 +75,7 @@
       <Icon name="person" size={16}/>
       <strong class="truncate">{self.name}</strong>
       <button class="icon" title="修改昵称" aria-label="修改昵称" onclick={() => { nickname = self.name; renaming = true; }}><Icon name="edit" size={15}/></button>
-      <span class="here">{room.host ? '房主 · ' : ''}{room.mine === null ? '正在观战' : `执 ${mark(room.mine)}`}</span>
+      <span class="here">{room.host ? '房主 · ' : ''}{#if room.mine === null}正在观战{:else}执 <Mark inline player={room.mine}/>{/if}</span>
     {/if}
   </section>
   {#if requests.length}

@@ -15,10 +15,13 @@ interface Expansion extends FastPlayoutResult {
   readonly replies: number;
   readonly proven: boolean;
   readonly losesNext?: boolean;
+  readonly prior?: number;
+  readonly margin?: number;
 }
 
 export interface FastPlayoutRunner {
   readonly canEndInTwo: boolean;
+  readonly scoring: boolean;
   prior?(move: Move): number;
   runWith(rng: Rng, cap: number): FastPlayoutResult;
   expand(rng: Rng, cap: number, path: readonly Move[], choice: Move | number): Expansion;
@@ -169,6 +172,20 @@ export function fastPlayoutEngine(grid: Grid, state: Start, plan: PlayoutPlan): 
   const startScore = score.slice();
   const opening = state.opening?.filter(m => available[m.board]! & (1 << m.cell));
 
+  function completions(actor: Player, board: number) {
+    const at = actor * boards + board;
+    return (table ? table[marks[at]!]! : threats![at]!) & available[board]!;
+  }
+
+  function freeClaims(actor: Player) {
+    let take = 0;
+    for (let bits = full & ~(owners[0] | owners[1]); bits; bits &= bits - 1) {
+      const b = 31 - Math.clz32(bits & -bits);
+      if (completions(actor, b)) take |= 1 << b;
+    }
+    return !take || target ? take : winningCells(masks, owners[actor], take) || take;
+  }
+
   function simulate(rng: Rng, cap: number, path: readonly Move[], choice?: Move | number) {
     marks.set(startMarks);
     threats?.set(initialThreats!);
@@ -188,6 +205,7 @@ export function fastPlayoutEngine(grid: Grid, state: Start, plan: PlayoutPlan): 
     const prefix = choice === undefined ? 0 : path.length + 1;
     let move: Move | undefined;
     let replies = 0;
+    let prior = 0;
     let choicesBy = 0;
     while (wonBy < 0 && step < prefix + cap && left > 0) {
       let board: BoardId;
@@ -206,24 +224,26 @@ export function fastPlayoutEngine(grid: Grid, state: Start, plan: PlayoutPlan): 
         const mask = available[next]!;
         if (!mask) break;
         board = asBoardId(next);
-        // MCTS 模拟先尝试成线，其次封住对手。独立的随机估算仍均匀采样。
         let choices = mask;
-        if (guide && prefix && !expanding) {
-          const a = actor * boards + board;
-          const b = (1 - actor) * boards + board;
-          const take = table ? table[marks[a]!]! : threats![a]!;
-          const block = table ? table[marks[b]!]! : threats![b]!;
-          choices = (take & mask) || (block & mask) || mask;
+        if (guide && prefix && !expanding && !((owners[0] | owners[1]) & (1 << board))) {
+          choices = completions(actor, board) || completions(other(actor), board) || mask;
         }
         cell = (choices & (choices - 1)) === 0
           ? asCellId(31 - Math.clz32(choices))
           : cellAt(choices, expanding ? choice as number : rng.int(sizeOf(choices)));
       } else {
-        let rank = expanding ? choice as number : rng.int(left);
-        let b = 0;
-        while (rank >= sizeOf(available[b]!)) rank -= sizeOf(available[b++]!);
-        board = asBoardId(b);
-        cell = cellAt(available[b]!, rank);
+        const take = prefix && !expanding && standard ? freeClaims(actor) : 0;
+        if (take) {
+          board = asBoardId(cellAt(take, rng.int(sizeOf(take))));
+          const choices = completions(actor, board);
+          cell = cellAt(choices, rng.int(sizeOf(choices)));
+        } else {
+          let rank = expanding ? choice as number : rng.int(left);
+          let b = 0;
+          while (rank >= sizeOf(available[b]!)) rank -= sizeOf(available[b++]!);
+          board = asBoardId(b);
+          cell = cellAt(available[b]!, rank);
+        }
       }
       if (choicesBy !== 3 && step >= prefix) {
         const mask = available[board]!;
@@ -246,6 +266,10 @@ export function fastPlayoutEngine(grid: Grid, state: Start, plan: PlayoutPlan): 
       let locked = false;
       if (standard) {
         const bit = 1 << board;
+        if (expanding && target && !((owners[0] | owners[1]) & bit)) {
+          prior = completed ? 1 : completions(other(actor), board) & (1 << cell) ? 0.55
+            : 0.05 * (masks.through[cell]!.length - 2);
+        }
         if (!((owners[0] | owners[1]) & bit) && completed) {
           const won = owners[actor] | bit;
           owners[actor] = won;
@@ -270,6 +294,10 @@ export function fastPlayoutEngine(grid: Grid, state: Start, plan: PlayoutPlan): 
       if (expanding) {
         move = moveAt(board, cell);
         replies = wonBy >= 0 ? 0 : next === null ? left : sizeOf(available[next]!);
+        if (target) {
+          if (next === null) prior -= 0.75;
+          else if (!((owners[0] | owners[1]) & (1 << next)) && completions(actor, next)) prior -= 1.1;
+        }
       }
     }
     const truncated = wonBy < 0 && left > 0 && (next === null || available[next] !== 0);
@@ -282,7 +310,8 @@ export function fastPlayoutEngine(grid: Grid, state: Start, plan: PlayoutPlan): 
       ? canWin(actor, next) : undefined;
     // 模拟中若只有赢家有过选择，输家无法偏离这条路径。和棋要求双方全程只有一种应法。
     const proven = !truncated && (!choicesBy || outcome.kind === 'win' && choicesBy === (1 << outcome.winner));
-    return { outcome, plies: step - prefix, move: move!, replies, losesNext, proven };
+    const margin = standard || truncated ? 0 : score[state.current] - score[other(state.current)];
+    return { outcome, plies: step - prefix, move: move!, replies, losesNext, proven, prior, margin };
   }
 
   function runWith(rng: Rng, cap: number): FastPlayoutResult {
@@ -347,8 +376,9 @@ export function fastPlayoutEngine(grid: Grid, state: Start, plan: PlayoutPlan): 
   }
 
   return {
+    scoring: !standard,
     canEndInTwo: countAtEnd || standard && (canWin(state.current, state.nextBoard) || canWin(other(state.current), null)),
-    prior: grid.k >= 4 || width > (cross ? 9 : 16) || target ? prior : undefined,
+    prior: grid.k >= 4 || width > (cross ? 9 : 16) ? prior : undefined,
     runWith, expand: simulate,
   };
 }

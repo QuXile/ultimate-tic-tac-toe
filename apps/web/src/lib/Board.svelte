@@ -80,7 +80,7 @@
   import { game } from './game.svelte';
   import Mark from './Mark.svelte';
   import {
-    boardMetrics, entryCell, nextFocus, scorePaths, STEP_MIN_CELL_PX, winningPaths,
+    boardMetrics, dotPath, entryCell, gridPaths, nextFocus, scorePaths, STEP_MIN_CELL_PX, winningPaths,
   } from './boardGeometry';
 
   let { suggestion, engine, showTargets, onRoute }: {
@@ -112,6 +112,8 @@
   const victories = $derived(archive.config.ruleId === 'standard-uttt' ? winningPaths(view, grid, metrics) : []);
 
   const opening = $derived(!preview && !archive.cursor && projection.legal.length < cells.length);
+  const idle = $derived(projection.run === 'idle' && !preview);
+  const gridLines = $derived(gridPaths(grid.cols, grid.rows).fine);
   let aim = $state<number | null>(null);
   let touchStart: number | null = null;
   const predict = $derived(routeFrom(archive, grid));
@@ -130,11 +132,12 @@
     const index = nextFocus(cell, grid, event.key, event.ctrlKey || event.metaKey);
     if (index === undefined) return;
     event.preventDefault();
-    const key = `${Math.floor(index / grid.cells)}-${index % grid.cells}`;
-    const button = canvas.querySelector<HTMLElement>(`[data-cell="${key}"]`);
+    const board = Math.floor(index / grid.cells);
+    const button = canvas.querySelector<HTMLElement>(`[data-board="${board}"], [data-cell="${board}-${index % grid.cells}"]`);
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    aim = index;
+    nav = index;
+    aim = cells[index]?.legal ? index : null;
   }
 
   function press(event: PointerEvent, cell: CellView) {
@@ -169,8 +172,10 @@
     style:--cols={grid.cols}
     style:--rows={grid.rows}
   >
-    {#each groups as groupCells, board (board)}
+    {#each groups as groupCells, board}
       {const info = $derived(boards[board]!)}
+      {const owner = $derived(info.owner)}
+      {const diagram = $derived(!showTargets && (idle || !info.playable && groupCells.every(cell => cell.player === null)))}
       {const aimed = $derived(hover?.board === board && (hover.legal || hover === advised) ? hover.index : -1)}
       <div
         class={['board', {
@@ -187,76 +192,94 @@
             <rect width="100%" height="100%"/>
           </svg>
         {/if}
-        {#if projection.run === 'idle' && !showTargets && showSteps && aimed !== board * grid.cells && advised?.index !== board * grid.cells}
-          <span class="index num" aria-hidden="true">{board + 1}</span>
-        {/if}
-        {#each groupCells as cell (cell.index)}
-          {const advisedHere = $derived(advised?.index === cell.index)}
-          {const dest = $derived(cell.available && !preview && cell.player === null ? targets[cell.cell]! + 1 : null)}
-          <button
-            type="button"
-            class={['cell', {
-              playable: cell.legal,
-              last: cell.last,
-              topRight: cell.cell === grid.cols - 1,
-              bottomLeft: cell.cell === grid.cells - grid.cols,
-              ghost: aimed === cell.index,
-              suggested: advisedHere,
-              opening: opening && cell.available,
-            }]}
-            data-destination={showTargets && dest ? dest : undefined}
-            data-cell="{cell.board}-{cell.cell}"
-            tabindex={cell.index === tabbable ? 0 : -1}
-            aria-disabled={cell.legal ? undefined : 'true'}
-            aria-label={cellSpeech(cell) + (info.owner !== null ? `，本宫已归${playerName(info.owner)}` : '')
-              + (dest ? `，指向第 ${dest} 宫` : '') + (advisedHere ? `，${engine} 建议` : '')}
-            onpointerdown={event => press(event, cell)}
-            oncontextmenu={event => { if (touchStart !== null) event.preventDefault(); }}
-            onclick={event => choose(event, cell)}
-            onkeydown={event => keydown(event, cell)}
-            onfocusin={event => {
-              nav = cell.index;
-              if (event.currentTarget.matches(':focus-visible')) aim = cell.index;
-            }}
-            onfocusout={() => { nav = null; aim = null; }}
-            onpointerover={event => { if (event.pointerType !== 'touch') aim = cell.index; }}
-            onpointerout={() => { aim = null; }}
-          >
-            {#if advisedHere}
-              {const col = $derived(cell.cell % grid.cols)}
-              <svg class="bulb" viewBox={showSteps ? '0 0 32 32' : '3 5 26 26'} aria-hidden="true"
-                style:--dx={col === 0 ? 1 : col === grid.cols - 1 ? -1 : 0}
-                style:--dy={cell.cell < grid.cols ? 1 : cell.cell >= grid.cells - grid.cols ? -1 : 0}
-                fill="none" stroke="currentColor"
-                stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                {#if showSteps}<path class="rays" d="M16 2v2M6.5 5.5 8 7M24 7l1.5-1.5M2 14h2m24 0h2"/>{/if}
-                <path fill="currentColor" d="M12.5 22C12.5 19 9 18 9 14a7 7 0 1 1 14 0c0 4-3.5 5-3.5 8Z"/>
-                <path stroke="var(--surface)" stroke-width="1.7" d="m13.5 14.5 2.5 2.4 2.5-2.4M16 17v4"/>
-                <path d="M13 25.5h6M14.7 29h2.6"/>
-              </svg>
-            {:else if aimed === cell.index}
-              <span class="slot"><Mark player={current} hollow={trial} /></span>
-            {:else if cell.player !== null}
-              <span class={['slot', { ahead: cell.ahead }]}>
-                <Mark player={cell.player} hollow={cell.hollow} />
-              </span>
-            {/if}
-
-            {#if showSteps && cell.step !== null}
-              <span
-                class={['step num', { hollow: cell.hollow, ahead: cell.ahead }]}
-                role="button"
-                tabindex="-1"
-                title={stepTitle(cell)}
-                aria-label="跳到第 {cell.step} 步"
-                onclick={event => jump(event, cell.step!)}
-                onkeydown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') jump(event, cell.step!);
-                }}
-              >{cell.step}</span>
-            {/if}
+        {#if diagram}
+          {const focus = $derived(groupCells[tabbable - board * grid.cells])}
+          {const at = $derived(focus ?? groupCells[0]!)}
+          {const mask = $derived(opening ? groupCells.reduce((m, c) => c.available ? m | 1 << c.cell : m, 0) : 0)}
+          {#if idle && showSteps}<span class="index num" aria-hidden="true">{board + 1}</span>{/if}
+          <button class="diagram" data-board={board} tabindex={focus ? 0 : -1} aria-disabled="true"
+            aria-label={idle ? describeMove(moveOf(at)) + (at.available ? `，首步可选，指向第 ${targets[at.cell]! + 1} 宫` : '，首步受限') : cellSpeech(at)}
+            onkeydown={e => keydown(e, at)} onclick={() => game.play(board, at.cell)}
+            onfocusin={() => nav = at.index} onfocusout={() => nav = null}>
+            <svg viewBox="0 0 {grid.cols} {grid.rows}" preserveAspectRatio="none" fill="none" aria-hidden="true">
+              <path d={gridLines} stroke="var(--divider)" vector-effect="non-scaling-stroke"/>
+              {#if mask}
+                <path class="starts" d={dotPath(mask, grid.cols)} stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+              {/if}
+              {#if focus}
+                <rect x={focus.cell % grid.cols} y={Math.floor(focus.cell / grid.cols)} width="1" height="1" stroke-width="4" vector-effect="non-scaling-stroke"/>
+              {/if}
+            </svg>
           </button>
-        {/each}
+        {:else}
+          {#each groupCells as cell}
+            {const advisedHere = $derived(advised?.index === cell.index)}
+            {const dest = $derived(cell.available && !preview && cell.player === null ? targets[cell.cell]! + 1 : null)}
+            <button
+              type="button"
+              class={['cell', {
+                playable: cell.legal,
+                last: cell.last,
+                topRight: cell.cell === grid.cols - 1,
+                bottomLeft: cell.cell === grid.cells - grid.cols,
+                ghost: aimed === cell.index,
+                suggested: advisedHere,
+                opening: opening && cell.available,
+              }]}
+              data-destination={showTargets && dest ? dest : undefined}
+              data-cell="{cell.board}-{cell.cell}"
+              tabindex={cell.index === tabbable ? 0 : -1}
+              aria-disabled={cell.legal ? undefined : 'true'}
+              aria-label={cellSpeech(cell) + (owner !== null ? `，本宫已归${playerName(owner)}` : '')
+                + (dest ? `，指向第 ${dest} 宫` : '') + (advisedHere ? `，${engine} 建议` : '')}
+              onpointerdown={event => press(event, cell)}
+              oncontextmenu={event => { if (touchStart !== null) event.preventDefault(); }}
+              onclick={event => choose(event, cell)}
+              onkeydown={event => keydown(event, cell)}
+              onfocusin={event => {
+                nav = cell.index;
+                if (event.currentTarget.matches(':focus-visible')) aim = cell.index;
+              }}
+              onfocusout={() => { nav = null; aim = null; }}
+              onpointerover={event => { if (event.pointerType !== 'touch') aim = cell.index; }}
+              onpointerout={() => { aim = null; }}
+            >
+              {#if advisedHere}
+                {const col = $derived(cell.cell % grid.cols)}
+                <svg class="bulb" viewBox={showSteps ? '0 0 32 32' : '3 5 26 26'} aria-hidden="true"
+                  style:--dx={col === 0 ? 1 : col === grid.cols - 1 ? -1 : 0}
+                  style:--dy={cell.cell < grid.cols ? 1 : cell.cell >= grid.cells - grid.cols ? -1 : 0}
+                  fill="none" stroke="currentColor"
+                  stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  {#if showSteps}<path class="rays" d="M16 2v2M6.5 5.5 8 7M24 7l1.5-1.5M2 14h2m24 0h2"/>{/if}
+                  <path fill="currentColor" d="M12.5 22C12.5 19 9 18 9 14a7 7 0 1 1 14 0c0 4-3.5 5-3.5 8Z"/>
+                  <path stroke="var(--surface)" stroke-width="1.7" d="m13.5 14.5 2.5 2.4 2.5-2.4M16 17v4"/>
+                  <path d="M13 25.5h6M14.7 29h2.6"/>
+                </svg>
+              {:else if aimed === cell.index}
+                <span class="slot"><Mark player={current} hollow={trial} /></span>
+              {:else if cell.player !== null}
+                <span class={['slot', { ahead: cell.ahead }]}>
+                  <Mark player={cell.player} hollow={cell.hollow} />
+                </span>
+              {/if}
+
+              {#if showSteps && cell.step !== null}
+                <span
+                  class={['step num', { hollow: cell.hollow, ahead: cell.ahead }]}
+                  role="button"
+                  tabindex="-1"
+                  title={stepTitle(cell)}
+                  aria-label="跳到第 {cell.step} 步"
+                  onclick={event => jump(event, cell.step!)}
+                  onkeydown={event => {
+                    if (event.key === 'Enter' || event.key === ' ') jump(event, cell.step!);
+                  }}
+                >{cell.step}</span>
+              {/if}
+            </button>
+          {/each}
+        {/if}
 
         {#if info.owner !== null}
           <span class="watermark" aria-hidden="true"><Mark player={info.owner} /></span>
@@ -318,10 +341,11 @@
 
   .board {
     --paper: var(--surface);
+    --divider: var(--board-line);
     gap: var(--inner);
     min-width: 0;
     min-height: 0;
-    background: var(--board-line);
+    background: var(--divider);
     border-radius: var(--corner);
     overflow: hidden;
     contain: layout paint;
@@ -330,7 +354,7 @@
   .focused .board:not(.playable) { --paper: var(--surface-2); }
   .focused .board.playable {
     --paper: color-mix(in srgb, var(--turn) 7%, var(--surface));
-    background: color-mix(in srgb, var(--turn) 33%, var(--surface));
+    --divider: color-mix(in srgb, var(--turn) 33%, var(--surface));
   }
 
   .board::before {
@@ -406,6 +430,7 @@
     border-radius: 0;
     box-shadow: none;
     background: var(--paper);
+    transition: background-color var(--dur) var(--ease);
     cursor: default;
     transform: none;
     -webkit-touch-callout: none;
@@ -413,6 +438,13 @@
     touch-action: manipulation;
   }
 
+  .diagram, .diagram:hover:not(:disabled) {
+    position: absolute; inset: calc(var(--inner) / -2); margin: 0; padding: 0; border: 0;
+    background: var(--paper); border-radius: 0; cursor: default; outline: 0; transition: none;
+  }
+  .diagram svg { width: 100%; height: 100%; display: block; }
+  .diagram .starts { stroke: var(--turn); stroke-width: clamp(4px, calc(var(--cell) * .17), 10px); opacity: .8; }
+  .diagram:focus-visible rect { stroke: var(--accent); }
   .index {
     position: absolute;
     top: 3%;

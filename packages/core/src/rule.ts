@@ -1,6 +1,7 @@
 import type { Move, Outcome, Player, RuleInfo, Rng, Settings, SettingDef, ViewModel } from './types';
 import type { Grid } from './grid';
 import type { FastPlayoutRunner } from './rules/playout';
+import type { Predictor } from './ai/neural/graph';
 
 interface RuleMeta {
   readonly id: string;
@@ -46,20 +47,19 @@ export interface Rule<S> {
 export interface SearchRequest {
   readonly aiId: string;
   readonly settings: Settings;
+  readonly ruleSettings?: Settings;
   readonly state: unknown;
   readonly player: Player;
 }
 
 export interface AISearchContext {
-
   run?(request: SearchRequest): Promise<Move>;
+  loadModel?(id: string): Promise<Predictor>;
   readonly note?: (text: string) => void;
 }
 
 export interface AIInstance {
-  selectMove(state: unknown, player: Player): Move;
-
-  selectMoveAsync?(state: unknown, player: Player): Promise<Move>;
+  selectMove(state: unknown, player: Player): Move | Promise<Move>;
 }
 
 export interface AIFactory {

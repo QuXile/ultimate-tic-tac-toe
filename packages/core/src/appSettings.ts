@@ -1,8 +1,7 @@
 import { DEFAULT_MOVE_DELAY_MS } from './session';
-import { formatPercent1 } from './format';
+import { EVALUATIONS } from './evaluation';
 import { withDefaults } from './settings';
 import type { SettingDef, SettingValue, Settings, WinRateBudget } from './types';
-import { DEFAULT_PLAYOUTS, DEFAULT_TIME_LIMIT_MS, MAX_PLAYOUTS, worstCaseError95 } from './winRate';
 
 export const MATCH_SETTINGS: readonly SettingDef[] = [
   {
@@ -25,8 +24,8 @@ export const ROOM_SETTINGS = [
     description: '加入时默认关麦。关闭此项会结束全员通话。' },
   { key: 'allowHints', label: '允许落子建议', type: 'bool', default: false,
     description: '仅轮到自己落子时可用，只有本人能看到建议。' },
-  { key: 'allowRates', label: '允许局面评估', type: 'bool', default: true,
-    description: '各自评估。关闭后对局、棋谱和图表隐藏胜率。' },
+  { key: 'allowRates', label: '允许 AI 评估', type: 'bool', default: true,
+    description: '成员在本机计算。关闭后隐藏胜率，停用公平性评估和首步热力图。' },
   { key: 'approveSeats', label: '入座需房主同意', type: 'bool', default: false,
     description: '开启后，入座和让座都需房主同意。接替玩家始终需本人同意，接替 AI 始终需房主同意。' },
   { key: 'allowUndo', label: '允许申请悔棋', type: 'bool', default: true,
@@ -63,62 +62,6 @@ export const HINT_SETTINGS: readonly SettingDef[] = [
   },
 ];
 
-export const RATE_SETTINGS: readonly SettingDef[] = [
-  {
-    key: 'winRateMethod', label: '评估方式', type: 'select', default: 'quick',
-    options: [
-      { value: 'quick', label: '快速模拟' },
-      { value: 'duel', label: '逐手对弈' },
-      { value: 'off', label: '关闭胜率' },
-    ],
-    description: value => value === 'duel' ? '双方每步都用 MCTS 重新选点。每完成两局更新一次，中断的那组不计入结果。'
-      : value === 'off' ? '对局和棋谱不再计算胜率。规则页仍用快速模拟评估开局。'
-      : 'MCTS 在同一棵搜索树上反复探索，再用简单策略和随机选点下到终局。',
-  },
-  {
-    key: 'winRateLimit', label: '模拟上限', type: 'select', default: 'both',
-    visibleWhen: s => s['winRateMethod'] === 'quick',
-    options: [
-      { value: 'both', label: '时间和次数' },
-      { value: 'time', label: '按时间自动' },
-      { value: 'work', label: '固定次数' },
-    ],
-    description: value => value === 'both' ? '达到任一上限就停止。'
-      : value === 'time' ? '自动调节，每个局面最多模拟 100 万次。'
-      : '次数固定，耗时随设备和局面变化。',
-  },
-  {
-    key: 'winRatePlayouts', label: '模拟次数', type: 'int',
-    default: DEFAULT_PLAYOUTS, min: 1, max: MAX_PLAYOUTS,
-    visibleWhen: s => s['winRateMethod'] === 'quick' && s['winRateLimit'] !== 'time',
-    description: value => {
-      const half = worstCaseError95(Number(value));
-      return half === null ? '' : `若完成设定次数且各次模拟相互独立，胜率为 50% 时的近似 95% 抽样误差为 ±${formatPercent1(half)}。`;
-    },
-  },
-  {
-    key: 'winRateTimeLimitMs', label: '每个局面限时（毫秒）', type: 'int',
-    default: DEFAULT_TIME_LIMIT_MS, min: 1, max: 60_000,
-    visibleWhen: s => s['winRateMethod'] === 'quick' && s['winRateLimit'] !== 'work',
-  },
-  {
-    key: 'winRateMovePlayouts', label: '每步模拟次数', type: 'int',
-    default: 500, min: 1, max: 24_000,
-    visibleWhen: s => s['winRateMethod'] === 'duel',
-    description: '双方使用相同的搜索上限。棋盘越大、次数越多，完成一局越慢。',
-  },
-  {
-    key: 'winRatePairs', label: '每个局面的对弈组数', type: 'int',
-    default: 16, min: 1, max: 1000,
-    visibleWhen: s => s['winRateMethod'] === 'duel',
-    description: value => `每组两局，第二局交换双方。每个局面共对弈 ${Number(value) * 2} 局，规则页不限组数。`,
-  },
-  {
-    key: 'showSpecWinRate', label: '推演时也评估胜率', type: 'bool', default: false,
-    visibleWhen: s => s['winRateMethod'] !== 'off',
-  },
-];
-
 export const VIEW_SETTINGS: readonly SettingDef[] = [
   {
     key: 'showAhead',
@@ -147,7 +90,7 @@ export const APP_SETTINGS: readonly SettingDef[] = [
   ...MATCH_SETTINGS,
   ...ROOM_SETTINGS,
   ...HINT_SETTINGS,
-  ...RATE_SETTINGS,
+  ...Object.values(EVALUATIONS).flatMap(profile => profile.all),
   ...VIEW_SETTINGS,
 ];
 
@@ -156,6 +99,10 @@ interface AppSettings {
   readonly alternate: boolean;
   readonly hintDelayMs: number | null;
   readonly winRateBudget: WinRateBudget;
+  readonly fairnessBudget: WinRateBudget;
+  readonly heatmapBudget: WinRateBudget;
+  readonly fairnessTolerance: number;
+  readonly heatmapTolerance: number;
   readonly showSpecWinRate: boolean;
   readonly showAhead: boolean;
   readonly showNoteBanner: boolean;
@@ -172,6 +119,7 @@ export function normalizeAppSetting(key: string, value: SettingValue): SettingVa
   const def = fields.get(key);
   if (!def) throw new Error(`无法识别应用设置「${key}」`);
   if (def.type === 'bool') return typeof value === 'boolean' ? value : def.default;
+  if (def.type === 'text') return typeof value === 'string' ? value : def.default;
   if (def.type === 'select') return def.options?.some(o => o.value === value) ? value : def.default;
   const n = typeof value === 'string' && value.trim() ? Number(value) : value;
   if (typeof n !== 'number' || !Number.isFinite(n)) return def.default;
@@ -186,18 +134,15 @@ export function normalizeAppSettings(values: Settings): Settings {
 
 export function resolveAppSettings(values: Settings): AppSettings {
   const raw = normalizeAppSettings(values);
-  const mode = raw['winRateMethod'];
-  const limit = raw['winRateLimit'];
   return {
     moveDelayMs: Number(raw['moveDelayMs']),
     alternate: raw['alternate'] === true,
     hintDelayMs: raw['autoHint'] === true ? Math.round(Number(raw['hintDelaySeconds']) * 1000) : null,
-    winRateBudget: mode === 'duel' ? {
-      playouts: 2 * Number(raw['winRatePairs']), timeLimitMs: 0, movePlayouts: Number(raw['winRateMovePlayouts']),
-    } : {
-      playouts: mode === 'quick' && limit !== 'time' ? Number(raw['winRatePlayouts']) : 0,
-      timeLimitMs: mode === 'quick' && limit !== 'work' ? Number(raw['winRateTimeLimitMs']) : 0,
-    },
+    winRateBudget: EVALUATIONS.rates.budget(raw),
+    fairnessBudget: EVALUATIONS.fairness.budget(raw),
+    heatmapBudget: EVALUATIONS.heatmap.budget(raw),
+    fairnessTolerance: Number(raw['fairnessTolerance']),
+    heatmapTolerance: Number(raw['heatmapTolerance']),
     showSpecWinRate: raw['showSpecWinRate'] === true,
     showAhead: raw['showAhead'] !== false,
     showNoteBanner: raw['showNoteBanner'] === true,

@@ -18,7 +18,7 @@ it('混合决策在每套规则使用相同局面、执子方和限时，按对�
       note: text => notes.push(text),
     }, { next: () => 0, int: () => 0 });
     for (const index of [0, 1]) {
-      const answer = await ai.selectMoveAsync!(state, rule.current(state));
+      const answer = await ai.selectMove(state, rule.current(state));
       expect(answer).toEqual(moves()[index]);
       state = rule.apply(state, grid, answer);
     }

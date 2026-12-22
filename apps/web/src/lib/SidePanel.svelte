@@ -3,6 +3,7 @@
   import { params } from './params.svelte';
   import Icon from './Icon.svelte';
   import AiTabs from './AiTabs.svelte';
+  import PanelBody from './PanelBody.svelte';
   let { title, panel, topic, toolbar, actions, children, body = $bindable() }: {
     title: string;
     panel: 'rules' | 'settings' | 'saves' | 'seat';
@@ -15,17 +16,20 @@
 
   let page: HTMLElement;
   const parent = $derived(params.editorParent === 'rules' ? '规则' : params.editorParent === 'settings' ? '设置' : null);
+  const remember = $derived(panel === 'rules' || panel === 'settings');
   onMount(() => {
-    const previous = params.panelTrigger;
-    params.panelTrigger = null;
-    page.focus({ preventScroll: true });
+    if (!page.contains(document.activeElement)) page.focus({ preventScroll: true });
+    if (remember && body) body.scrollTop = params.panelScroll;
     return () => queueMicrotask(() => {
+      if (params.panel !== 'none') return;
+      const previous = params.panelTrigger;
+      params.panelTrigger = null;
       if (previous instanceof HTMLElement && document.activeElement === document.body) previous.focus({ preventScroll: true });
     });
   });
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || event.defaultPrevented || params.confirm || document.querySelector('dialog[open]')) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || params.confirm || document.querySelector('dialog[open]')) return;
     event.preventDefault();
     params.back();
   }
@@ -33,7 +37,7 @@
 
 <svelte:window {onkeydown} />
 <button class="backdrop" tabindex="-1" aria-label="返回棋盘" onclick={() => params.closePanel()}></button>
-<section class={['drawer', { seat: panel === 'seat' }]} bind:this={page} tabindex="-1" aria-label={title}>
+<section class={['drawer', { seat: panel === 'seat', rules: panel === 'rules' || params.editorParent === 'rules' }]} bind:this={page} tabindex="-1" aria-label={title}>
   <header>
     {#if parent}
       <button class="back" title="返回{parent}" aria-label="返回{parent}" onclick={() => params.back()}>
@@ -46,11 +50,13 @@
         onclick={() => params.closePanel()}><Icon name="close" size={20}/></button>
     {/if}
   </header>
-  {@render toolbar?.()}
-  {#key params.aiEditor ?? topic}
-    <div class="body scroll-y" bind:this={body}>{@render children()}</div>
-  {/key}
-  {@render actions?.()}
+  {#if panel === 'seat'}
+    {@render children()}
+  {:else}
+    {@render toolbar?.()}
+    <PanelBody {topic} bind:body {remember} {children}/>
+    {@render actions?.()}
+  {/if}
 </section>
 
 <style>
@@ -68,12 +74,6 @@
   header button:hover:not(:disabled) { color: var(--accent-strong); background: var(--accent-soft); }
   header button:last-child { margin-right: -6px; }
   .back { margin-left: -6px; }
-  .body { flex: 1; }
-  .body:has(> :global(.block)) { overflow-anchor: none; animation: panel-in var(--dur) var(--ease); }
-  .body > :global(.block) {
-    margin-left: var(--panel-x); width: min(100cqi - 2 * var(--panel-x), 100% - var(--panel-x) - 5px);
-    padding-block: var(--panel-y);
-  }
   @media (max-width: 740px), (max-aspect-ratio: 1/1), (max-height: 560px) {
     .backdrop, .backdrop:hover:not(:disabled) {
       display: block; position: fixed; inset: var(--topbar-h) 0 0; z-index: var(--z-drawer);
@@ -85,6 +85,9 @@
       border-radius: 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: var(--shadow-2);
     }
   }
+  @media (min-width: 760px) and (max-aspect-ratio: 1/1) {
+    .drawer.rules { width: min(52vw, 580px); margin-right: max(0px, (100vw - 1040px) / 2); }
+  }
   @media (min-width: 741px) and (max-height: 560px) {
     .backdrop, .backdrop:hover:not(:disabled) { inset: 0; }
     .drawer { inset: 0 0 0 auto; width: min(55vw, 460px); }
@@ -95,6 +98,5 @@
   }
   @media (max-height: 360px) {
     .drawer { overflow-y: auto; overscroll-behavior: contain; }
-    .body { flex-basis: auto; min-height: 115px; }
   }
 </style>

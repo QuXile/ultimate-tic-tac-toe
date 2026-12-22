@@ -34,18 +34,12 @@ export function dualAi<S>(rule: Rule<S>, simulation: AIFactory, search: AIFactor
         return preferSearch ? b : a;
       }
       return {
-        selectMove(state, player) {
-          const a = simulation.create(settings, undefined, rng).selectMove(state, player);
-          const b = search.create(settings, undefined, rng).selectMove(state, player);
-          return choose(state as S, a, b);
-        },
-        async selectMoveAsync(state, player) {
-          if (!context?.run) return this.selectMove(state, player);
+        async selectMove(state, player) {
           requireCurrent(rule, state as S, player);
-          const [a, b] = await Promise.all([
-            context.run({ aiId: simulation.id, settings, state, player }),
-            context.run({ aiId: search.id, settings, state, player }),
-          ]);
+          const run = (ai: AIFactory) => context?.run
+            ? context.run({ aiId: ai.id, settings, state, player })
+            : ai.create(settings, undefined, rng).selectMove(state, player);
+          const [a, b] = await Promise.all([run(simulation), run(search)]);
           return choose(state as S, a, b);
         },
       };

@@ -22,7 +22,7 @@ import {
 
 const COUNT_LIMIT: BudgetSpec = { key: 'iterations', default: 50_000, min: 1, max: 4_000_000 };
 
-const explorationRange = { key: 'exploration', default: 1.414, min: 0, max: 5 };
+const explorationRange = { key: 'exploration', default: 0.56, min: 0, max: 5 };
 export const MCTS_TUNING_DEFAULTS = { exploration: explorationRange.default, temperature: TEMPERATURE.default };
 
 export const MCTS_SETTINGS: readonly SettingDef[] = [
@@ -31,7 +31,7 @@ export const MCTS_SETTINGS: readonly SettingDef[] = [
     ...explorationRange,
     label: '探索系数',
     type: 'float',
-    description: '数值越大，越常尝试搜索次数较少的走法。默认 1.414。',
+    description: '数值越大，越常尝试搜索次数较少的走法。设为 0 时，试过每种走法后只按得分选择。',
   },
   {
     ...TEMPERATURE,
@@ -122,11 +122,13 @@ export function growMctsTree<S>(
     ? rule.symmetryGroups?.(state, grid, legal) : undefined;
   const candidates = groups?.length ? groups.map(group => group[0]!) : [...legal];
   const engine = rule.fastPlayout?.(state, grid);
-  const expand = engine?.expand ?? expandFrom(rule, grid, state);
+  const expand: FastPlayoutRunner['expand'] = engine?.expand ?? expandFrom(rule, grid, state);
   const moves = ply && candidates.length > 1 && engine?.canEndInTwo !== false
     ? tacticalMoves(candidates, expand, player, rng) : candidates;
   // 限时选着只剩一种应法时无需耗尽预算。胜率估算和定量实验仍按原计划抽样。
   const solve = !record;
+  const scoring = solve && engine?.scoring;
+  const coefficient = scoring ? options.exploration * 0.65 : options.exploration;
   const iterations = solve && limit > 0 && moves.length === 1 ? 1 : Math.max(0, Math.floor(options.iterations));
   for (let i = moves.length - 1; i > 0; i--) {
     const j = rng.int(i + 1);
@@ -147,24 +149,26 @@ export function growMctsTree<S>(
       break;
     }
     // 快速评估统计所有模拟的胜负。样本少时减少探索，避免冷门走法淹没主要变化。
-    const exploration = solve ? options.exploration
+    const exploration = solve ? coefficient
       : Math.min(options.exploration, Math.max(0.35, Math.sqrt(tree.visits / 16_384)));
     const { id, proof, index } = tree.descend(path, trail, exploration, solve);
     let outcome = proof;
     let plies = 0;
-    let prior = 0;
+    let margin: number | undefined;
     if (!outcome) {
       const run = expand(rng, cap, path, id === 0 ? moves[index]! : index);
       plies = run.plies;
       outcome = run.outcome;
       const proven = !run.replies || solve && run.proven;
-      trail.push(tree.add(id, run.move, run.replies, proven ? outcome : null));
-      if (!id && run.replies && engine?.prior) prior = 4 * engine.prior(run.move);
+      if (scoring && !proven) margin = run.margin;
+      const prior = !id && engine?.prior ? 4 * engine.prior(run.move) : run.prior ?? 0;
+      trail.push(tree.add(id, run.move, run.replies, proven ? outcome : null, proven ? 0 : prior));
       if (solve && proven) tree.prove(trail, player, outcome);
     }
     record?.(outcome, plies + trail.length);
-    // 每条边的分数始终属于走出这一步的那一方，和棋各得半分。
-    tree.update(trail, outcome.kind === 'win' ? Number(outcome.winner === player) : 0.5, prior);
+    // 积分选着兼顾终局分差。已证明的结局和胜率统计只看实际胜负。
+    const reward = outcome.kind === 'win' ? Number(outcome.winner === player) : 0.5;
+    tree.update(trail, margin === undefined ? reward : 0.6 * reward + 0.2 + Math.max(-6, Math.min(6, margin)) / 30);
   }
 
   return { tree, moves, player, groups, rng, elapsedMs: now() - startedAt, timedOut, nodeCapped };

@@ -18,7 +18,8 @@ import {
   symmetryMask,
 } from '../../mechanics';
 import type { LockedState, MechState } from '../../mechanics';
-import { withAIs, standardMinimaxAi } from '../../ai';
+import { finish } from '../result';
+import { withAIs } from '../../ai';
 import type { Rule } from '../../rule';
 import type { Mark, Move, Outcome, Player, RuleInfo, SettingDef, ViewModel } from '../../types';
 import { asBoardId } from '../../types';
@@ -56,13 +57,6 @@ export function territory(owners: StandardState['owners']): [number, number] {
   const counts: [number, number] = [0, 0];
   for (const owner of owners) if (owner !== null) counts[owner]++;
   return counts;
-}
-
-function finish(winner: number, scores: readonly [number, number] | undefined, lastClaim: Player | null): Outcome {
-  if (winner >= 0) return { kind: 'win', winner: winner === 0 ? 0 : 1 };
-  if (scores && scores[0] !== scores[1]) return { kind: 'win', winner: scores[0] > scores[1] ? 0 : 1 };
-  if (lastClaim !== null) return { kind: 'win', winner: lastClaim === 0 ? 1 : 0 };
-  return { kind: 'draw' };
 }
 
 function standardOutcome(state: StandardState, grid: Grid): Outcome | null {
@@ -169,4 +163,4 @@ export const ownership: Omit<Rule<StandardState>, 'ais'> = {
   describeSettings: values => MECHANICS.describe(values, ...(values['race'] ? ['终局比宫数和先后'] : [])),
 };
 
-export const standardRule = withAIs(ownership, standardMinimaxAi);
+export const standardRule = withAIs(ownership);

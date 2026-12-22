@@ -8,12 +8,11 @@ export async function load(path = '.') {
     stdin: {
       resolveDir: root,
       contents: `
-        export { growMctsTree } from './packages/core/src/ai/mcts'
+        export { growMctsTree, MCTS_TUNING_DEFAULTS } from './packages/core/src/ai/mcts'
         export { boardCells, boardsOf } from './apps/web/src/lib/decide'
         export { Session, WorkerAIHost, createRng } from './packages/core/src/index'
         export { standardRule, scoringRule, conquestRule, RULES } from './packages/core/src/rules'
-        export { minimaxSearch } from './packages/core/src/ai/minimax/search'
-        export { standardSearch } from './packages/core/src/ai/minimax/standard-search'
+        export { BUILTIN_PRESETS } from './packages/core/src/presets'
       `,
     },
   });

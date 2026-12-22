@@ -1,64 +1,85 @@
-import { asBoardId, hasLineThrough, isBoardFull, markOf } from '../../grid';
-import type { Grid } from '../../grid';
-import { lockOf } from '../../mechanics';
-import type { Mark, Move, Player } from '../../types';
-import type { ScoringState } from '../../rules';
-import { orderedBy, other } from './shared';
-import type { Tactics } from './tactics';
+import { MAX_CELLS, MAX_MOVES, MOVE_BY_CODE, moveCode, type Move } from '../../grid';
+import { winningCells } from '../../grid/line-masks';
+import { quotientMoves, symmetryMask } from '../../mechanics';
+import { other } from '../../types';
+import type { Frame, Position } from './position';
 
-const PRIORITY_FORCE_END = 1100; // 送对手去满宫 → 直接终局，最先评估
-const PRIORITY_WIN = 1000; // 当前宫内立即成线得分
-const PRIORITY_BLOCK = -800; // 避免送对手去他已有 k-1 子的宫
+const first = (bits: number) => 31 - Math.clz32(bits & -bits);
 
-function sendsToDeadBoard(tactics: Tactics, state: ScoringState, grid: Grid, move: Move, player: Player): boolean {
-  const target = state.routes[move.cell]!;
-  if (target !== move.board) {
-    return !(tactics.playable & (1 << target));
+export class MoveOrder {
+  readonly history = [new Int16Array(MAX_MOVES), new Int16Array(MAX_MOVES)];
+
+  constructor(readonly pos: Position) {}
+
+  cutoff(f: Frame, move: Move, depth: number) {
+    f.killer = move;
+    const history = this.history[f.current]!;
+    const i = moveCode(move);
+    const bonus = Math.min(256, depth * depth);
+    history[i] = history[i]! + bonus - ((history[i]! * bonus) >> 10);
   }
-  const base = target * grid.cells;
-  if (state.lockWhen === 'never') {
-    for (let i = 0; i < grid.cells; i++) {
-      if (i !== move.cell && state.cells[base + i] === 0) return false;
+
+  private generate(f: Frame) {
+    const { moves } = f;
+    moves.length = 0;
+    for (let boards = f.nextBoard === null ? f.open : 1 << f.nextBoard; boards; boards &= boards - 1) {
+      const b = first(boards);
+      for (let cells = this.pos.empty(b); cells; cells &= cells - 1) {
+        moves.push(MOVE_BY_CODE[b * MAX_CELLS + first(cells)]!);
+      }
     }
-    return true;
+    return moves;
   }
-  const placed: Mark[] = state.cells.slice(base, base + grid.cells);
-  placed[move.cell] = markOf(player);
-  const first = asBoardId(0);
-  return lockOf(placed, grid, first, state.lockWhen) || isBoardFull(placed, grid, first);
-}
 
-function movePriority(
-  state: ScoringState,
-  grid: Grid,
-  move: Move,
-  player: Player,
-  preferEnd: boolean,
-  tactics: Tactics,
-): number {
-  if (preferEnd && sendsToDeadBoard(tactics, state, grid, move, player)) return PRIORITY_FORCE_END;
-  const completes = state.crossLines
-    ? hasLineThrough(state.cells, grid, move.board, move.cell, player, true)
-    : tactics.wins[player][move.board]! & (1 << move.cell);
-  if (completes) return PRIORITY_WIN;
-  if (tactics.wins[other(player)][state.routes[move.cell]!]) return PRIORITY_BLOCK;
-  return tactics.position[move.cell]!;
-}
-
-export function orderMoves(
-  state: ScoringState,
-  grid: Grid,
-  player: Player,
-  moves: readonly Move[],
-  hint: Move | null,
-  tactics: Tactics,
-): Move[] {
-
-  const opponent = other(player);
-  const preferEnd = state.lockRoute === 'end' && (
-    state.scores[player] > state.scores[opponent] ||
-    (state.tieBreak === 'moves' && state.scores[player] === state.scores[opponent] &&
-      state.moveCounts[player] < state.moveCounts[opponent])
-  );
-  return orderedBy(moves, hint, move => movePriority(state, grid, move, player, preferEnd, tactics));
+  moves(f: Frame, depth: number, hint?: Move, initial?: readonly Move[]) {
+    const { grid, state, cells, marks, masks } = this.pos;
+    const legal = initial ? [...initial] : this.generate(f);
+    const moves = f.ply < 3
+      ? quotientMoves(grid, legal, symmetryMask(grid, { cells, routes: state.routes, nextBoard: f.nextBoard }, f.ply))
+      : legal;
+    if (moves.length < 2 || (depth === 1 && this.pos.scoring && !initial)) return moves;
+    const p = f.current;
+    const q = other(p);
+    const { ranks } = f;
+    let last = -1;
+    let take = 0;
+    let block = 0;
+    for (let i = 0; i < moves.length; i++) {
+      const move = moves[i]!;
+      const { board: b, cell: c } = move;
+      if (last !== b) {
+        last = b;
+        const empty = this.pos.empty(b);
+        take = f.threats[p] & (1 << b) ? winningCells(masks, marks[p][b]!, empty) : 0;
+        block = f.threats[q] & (1 << b) ? winningCells(masks, marks[q][b]!, empty) : 0;
+      }
+      const at = 1 << c;
+      const to = state.routes[c]!;
+      const closes = this.pos.empty(b) === at || (state.lockWhen === 'line' && (take & at));
+      const available = closes ? f.open & ~(1 << b) : f.open;
+      const forced = available & (1 << to);
+      const reply = forced || available;
+      let rank = this.history[p]![moveCode(move)]! + masks.through[c]!.length * 24;
+      if (move === f.killer) rank += 700;
+      if (move === hint) rank += 100000;
+      if (take & at) rank += f.goals[p] & (1 << b) ? 30000 : 1600;
+      if (block & at) rank += f.goals[q] & (1 << b) ? 3000 : 650;
+      if (!forced && this.pos.end) {
+        rank += f.scores[p] >= f.scores[q] ? 5000 : -5000;
+      } else {
+        if (!forced) rank -= 550;
+        const danger = reply & f.threats[q] & ((block & ~at) ? -1 : ~(1 << b));
+        if (danger) rank -= danger & f.goals[q] ? 10000 : 1100;
+      }
+      let j = i;
+      while (j > 0 && rank > ranks[j - 1]!) {
+        ranks[j] = ranks[j - 1]!;
+        moves[j] = moves[j - 1]!;
+        j--;
+      }
+      ranks[j] = rank;
+      moves[j] = move;
+    }
+    return moves;
+  }
 }

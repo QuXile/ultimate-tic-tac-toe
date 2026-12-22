@@ -1,5 +1,6 @@
 <script lang="ts">
   const paths = {
+    balance: 'M12 3v18M6 21h12M3 6h18M5 6l-4 9a5 5 0 0 0 8 0L5 6Zm14 0-4 9a5 5 0 0 0 8 0l-4-9ZM1 15h8m6 0h8',
     chat: 'M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 4V7a3 3 0 0 1 3-3ZM8 9h8m-8 4h5',
     mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2m-7 9v3',
     micOff: 'M3 3l18 18M9 9v3a3 3 0 0 0 5 2M10 3a3 3 0 0 1 5 2v5M5 10v2a7 7 0 0 0 12 5m2-4v-3m-7 9v3',
@@ -47,6 +48,7 @@
     plus: 'M4 12h16M12 4v16',
     delete: 'M3 6h18M9 3h6M6 6l1 15h10l1-15M10 10v7m4-7v7',
     edit: 'M14 6l4 4M4 20l5-1L21 7l-4-4L5 15Z',
+    pin: 'M14 3l7 7-2 2-1-1-5 5v3l-1 1-8-8 1-1h3l5-5-1-1zM8 16l-5 5',
     note: 'M4 4h16v13H9l-5 4ZM8 9h8M8 13h5',
     search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
     route: 'M4 20v-6a4 4 0 0 1 4-4h11m-5-5 5 5-5 5',

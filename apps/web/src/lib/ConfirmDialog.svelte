@@ -1,6 +1,7 @@
 <script lang="ts">
   import { params } from './params.svelte';
   import { modal } from './dialog';
+  import Mark from './Mark.svelte';
 
   const request = $derived(params.confirm);
   const close = () => params.cancel();
@@ -9,7 +10,7 @@
 {#if request}
   <dialog {@attach modal(close)} oncancel={close}
     aria-labelledby="confirm-title" aria-describedby="confirm-message">
-    <h2 id="confirm-title">{request.title}</h2>
+    <h2 id="confirm-title">{#if request.player !== undefined}<Mark inline player={request.player}/> {/if}{request.title}</h2>
     <div id="confirm-message">
       {#each request.message.split('\n') as line}
         {#if line.trim()}<p>{line}</p>{/if}

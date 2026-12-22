@@ -57,6 +57,7 @@
   }
 
   $effect(() => {
+    if (game.notStarted) dismissed = null;
     if (asking) return;
     const delay = prefs.options.hintDelayMs;
     if (request && !current) request = null;
@@ -66,7 +67,8 @@
     }
     if (snap.run !== 'playing') return;
     const remaining = delay - game.snap.clockMs;
-    const time = advisor.settings['budget'] !== 'work' ? Number(advisor.settings['timeLimitMs'] ?? 0)
+    const time = advisor.settings['mode'] === 'policy' ? 0
+      : advisor.settings['budget'] !== 'work' ? Number(advisor.settings['timeLimitMs'] ?? 0)
       : advisor.aiId === 'mcts' ? mctsEstimateMs(advisor.settings, snap.rates[archive.cursor]) ?? 0 : 0;
     if (remaining <= 0) showAdvice();
     else if (!request && remaining <= time + 100) {
@@ -87,17 +89,17 @@
     const by = advisor;
     const state = position(rule, at, rule.grid(at.config.settings), at.cursor);
     const pending = advisorHost.request({
-      state, player: rule.current(state), aiId: by.aiId, settings: by.settings,
+      state, player: rule.current(state), aiId: by.aiId, settings: by.settings, ruleSettings: at.config.settings,
     });
     let active = true;
     pending.result.then(move => {
       if (!active) return;
       if (move) answer = { at, by, move };
       else dismiss();
-    }).catch(() => {
+    }).catch(error => {
       if (active) {
         dismiss();
-        params.warn('这一步暂时无法给出建议。');
+        params.warn(error instanceof Error ? error.message : '这一步暂时无法给出建议。');
       }
     });
     return () => { active = false; pending.cancel(); };
@@ -122,6 +124,7 @@
     return () => follow.disconnect();
   });
 
+  const vacancy = '空缺，点击座位或打开观战席入座';
   const hint = $derived(
     room.offline ? '连接中断，正在重连' :
     room.hostAway ? '等待房主重连' :
@@ -131,7 +134,7 @@
     game.liveTrial && snap.outcome ? '推演已结束，可撤销或退出推演' :
     snap.outcome ? '本局已结束，可在棋谱中回看' :
     game.liveTrial ? (snap.run === 'paused' ? '推演已暂停' : !room.mayPropose ? '正在观看共同推演' : '推演中 · 可替双方试走') :
-    room.vacancy.length ? `${room.vacancy.map(p => p === 0 ? 'X' : 'O').join('、')} 空缺，点击座位或打开观战席入座` :
+    room.vacancy.length ? vacancy :
     room.waiting ? '等待棋手重连' :
     room.guest && snap.run === 'idle' ? '等待房主开始对局' :
     snap.run === 'idle' && game.seats[snap.current]?.seat.kind === 'ai' ? '点击「开始」，AI 将先落子' :
@@ -181,7 +184,8 @@
   <div class={['route', { target: !!route || asking || !!game.previewBoard }]}>
     <span role="status">
       {#if route || hint}
-        <Icon name={asking && !route ? 'hint' : 'route'} size={17}/>{route ?? hint}
+        <Icon name={asking && !route ? 'hint' : 'route'} size={17}/>
+        {#if !route && hint === vacancy}{#each room.vacancy as player}<Mark {player} inline/>{/each}{/if}{route ?? hint}
       {:else if owner !== null}
         <span class="owner"><Mark player={owner}/><span class="sr-only">{playerName(owner)}</span></span>
         已赢下该宫，空格仍可落子

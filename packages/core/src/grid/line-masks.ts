@@ -3,7 +3,6 @@ import { gridKey, type Grid } from './geometry';
 import { linesOf } from './lines';
 
 export interface LineMasks {
-  potential?: Int16Array;
   readonly all: Int32Array;
   readonly through: readonly Int32Array[];
   readonly completions: Uint16Array | null;

@@ -165,16 +165,16 @@ export class WorkerAIHost implements AIHost {
           return move;
         },
       });
-      if (ai.selectMoveAsync) {
-        ai.selectMoveAsync(request.state, request.player).then(resolve, reject);
+      const move = ai.selectMove(request.state, request.player);
+      if (move instanceof Promise) {
+        move.then(resolve, reject);
         return;
       }
       // 随机对弈也让出主线程，零间隔时仍能暂停。
       const { port1, port2 } = this.#turns ??= new MessageChannel();
       Object.assign(port1, { onmessage: ({ data }: { data: number }) => {
         if (id !== data || id !== this.#turn) return;
-        try { resolve(ai.selectMove(request.state, request.player)); }
-        catch (error) { reject(error); }
+        resolve(move);
       } });
       port2.postMessage(id);
     });

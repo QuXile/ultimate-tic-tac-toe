@@ -19,9 +19,7 @@
   const live = $derived(game.shared || !game.notStarted);
   const pending = $derived((diff.ruleDiffers || diff.settingsDiffer) && (live || !!validation.error));
   let body = $state<HTMLDivElement>();
-  let draftTop = 0;
-  let inspect = $state(false);
-  const reading = $derived(game.room.guest || (inspect && pending));
+  const reading = $derived(game.room.guest || (params.inspectRules && pending));
   const rule = $derived(reading ? game.rule : prefs.rule);
   const draft = $derived<Settings>(reading ? game.config.settings : prefs.settings);
   const builtin = $derived(presetsFor(rule.meta.id, BUILTIN_PRESETS));
@@ -50,6 +48,7 @@
     .map(def => def.key === 'target' ? { ...def, max: cols * rows } : def));
 
   function resize(key: string, value: SettingValue) {
+    if (key === 'cols' || key === 'rows') params.ruleTools.cursor = undefined;
     const next = { ...draft, [key]: value };
     const w = Number(next['cols']), h = Number(next['rows']);
     const reset: string[] = [];
@@ -62,10 +61,10 @@
 
   async function toggleInspect() {
     if (!body) return;
-    if (!reading) draftTop = body.scrollTop;
-    inspect = !reading;
+    if (!reading) params.ruleTools.draftTop = body.scrollTop;
+    params.inspectRules = !reading;
     await tick();
-    body.scrollTop = reading ? 0 : draftTop;
+    body.scrollTop = reading ? 0 : params.ruleTools.draftTop;
   }
 
   function applied(): void { game.syncIdleDraft(); }
@@ -83,7 +82,7 @@
         <SettingAccess locked label={game.room.guest ? '只读 · 房主设置' : '只读 · 本局规则'}/>
       </div>
     {:else}
-      <div class="options segments rail" role="radiogroup" aria-label="选择规则"
+      <div class="segments" role="radiogroup" aria-label="选择规则"
         style:--slot={game.rules.findIndex(item => item.meta.id === rule.meta.id)} style:--count={game.rules.length}>
         {#each game.rules as item (item.meta.id)}
           <label>
@@ -111,7 +110,7 @@
           onapply={values => { prefs.useConfig(rule.meta.id, { ...rule.defaults(), ...values }); applied(); }}/>
       {/key}
     {/if}
-    <FairnessMeter {rule} settings={reading ? draft : validation.config?.settings ?? draft} {invalid}/>
+    <FairnessMeter />
   </section>
 
   <section class="block board-size">
@@ -127,12 +126,10 @@
   <section class="block">
     <h3 class="block-title"><Icon name="route" size={18}/>落子规则</h3>
     <div class="field-list">
-      {#key prefs.ruleId}
-        <OpeningField settings={draft} error={fieldErrors['firstCells']} {reading}
-          onchange={value => { prefs.setSetting('firstCells', value); applied(); }}/>
-        <RoutingField settings={draft} error={fieldErrors['routing']} {reading}
-          onchange={value => { prefs.setSetting('routing', value); applied(); }}/>
-      {/key}
+      <OpeningField settings={draft} error={fieldErrors['firstCells']} {reading}
+        onchange={value => { prefs.setSetting('firstCells', value); applied(); }}/>
+      <RoutingField ruleId={rule.meta.id} settings={draft} error={fieldErrors['routing']} {reading}
+        onchange={value => { prefs.setSetting('routing', value); applied(); }}/>
     </div>
   </section>
   <section class="block">

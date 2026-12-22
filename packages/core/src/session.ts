@@ -538,7 +538,9 @@ export class Session<S> {
   #startSearch(player: Player, seat: Extract<Seat, { kind: 'ai' }>, state: S): void {
     this.#generation += 1;
     const generation = this.#generation;
-    const handle = this.#host.request({ aiId: seat.aiId, settings: seat.settings, state, player });
+    const handle = this.#host.request({
+      aiId: seat.aiId, settings: seat.settings, ruleSettings: this.#state.archive.config.settings, state, player,
+    });
 
     this.#searching = true;
     this.#anchor = this.#now();

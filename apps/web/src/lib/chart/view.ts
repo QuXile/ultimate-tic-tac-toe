@@ -3,6 +3,7 @@ import {
   type AnyRule, type Archive, type Grid, type Option, type Player, type RuleCurve,
 } from '@uttt/core';
 import { rateSeries, type Snap } from '../decide';
+import { predictionLabel } from '../decide/rate';
 import { playerName } from '../settings/format';
 
 export const DOT_LIMIT = 24;
@@ -85,7 +86,7 @@ function rateBlock(snap: Snap, off: boolean): ChartBlock {
   const hidden = points.find(p => p.hidden === 'trial');
   const pending = points.filter(p => p.pending).length;
   const sample = ready && snap.rates.find((r, step) => r && !r.decided && points[step]?.p0 != null);
-  const method = sample && (sample.movePlayouts
+  const method = sample && ('probabilities' in sample ? `${predictionLabel(sample)} · ${sample.model}` : sample.movePlayouts
     ? `逐手对弈 · 每步最多 ${formatCount(sample.movePlayouts)} 次 · 目标 ${sample.targetGames ?? sample.playouts} 局`
     : 'MCTS 快速模拟');
   return {

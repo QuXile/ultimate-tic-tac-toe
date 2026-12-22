@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SideDetail from './SideDetail.svelte';
   import OpeningGuide from './OpeningGuide.svelte';
   import Icon from './Icon.svelte';
   import SettingAccess from './SettingAccess.svelte';
@@ -106,7 +107,8 @@
   function closeEditor(restoreFocus = true): void {
     editing = null;
     noteDraft = '';
-    if (restoreFocus) editorTrigger?.focus();
+    const trigger = editorTrigger;
+    if (restoreFocus) void tick().then(() => trigger?.focus({ preventScroll: true }));
     editorTrigger = null;
   }
 
@@ -117,6 +119,7 @@
   }
 
   function onEditorKeydown(event: KeyboardEvent): void {
+    if (event.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -205,40 +208,30 @@
   function onBlur(event: FocusEvent): void {
     (event.currentTarget as HTMLInputElement).value = String(cursor);
   }
-  let reviewOpen = $state(false);
-  let reviewButton = $state<HTMLButtonElement>();
-  let reviewMenu = $state<HTMLElement>();
-
-  function closeReview(event: Event) {
-    if (reviewOpen && !reviewMenu?.contains(event.target as Node) && !reviewButton?.contains(event.target as Node)) reviewOpen = false;
-  }
+  $effect(() => {
+    if (params.detail?.name === 'review' && (guide || params.panel !== 'none' || params.chartOpen)) params.detail = null;
+  });
 </script>
 
-<svelte:window onresize={hideHover} onclick={closeReview} onfocusin={closeReview}
-  onkeydown={event => {
-    if (event.key === 'Escape' && reviewOpen) {
-      reviewOpen = false;
-      reviewButton?.focus();
-    }
-  }}/>
+<svelte:window onresize={hideHover}/>
 
 <section class={['log', { guide, trial: game.speculating }]}>
   <header>
     <h2 class="block-title"><Icon name={guide ? 'rules' : 'history'} size={18}/>{guide ? '玩法速览' : '棋谱'}</h2>
-    {#if guide}
-      <button class="switch" aria-label="棋谱" onclick={() => guide = false}>棋谱 <Icon name="arrow" size={15}/></button>
-    {:else}
-      <BranchPicker />
-      <button class="help guide-link" title="查看玩法" aria-label="玩法速览" onclick={() => guide = true}><Icon name="help" size={16}/></button>
-      <button class="help" title="回看设置" aria-label="回看设置" aria-expanded={reviewOpen} bind:this={reviewButton}
-        onclick={() => reviewOpen = !reviewOpen}><Icon name="adjust" size={16}/></button>
-      {#if reviewOpen}
-        <div class="review-menu scroll-y" bind:this={reviewMenu}>
-          {#await import('./AppFields.svelte') then { default: AppFields }}
-            <AppFields title="本机回看" defs={VIEW_SETTINGS} compact />
-          {/await}
-        </div>
-      {/if}
+    {#if !guide}<BranchPicker />{/if}
+    <button class={guide ? 'switch' : 'help guide-link'} title={guide ? '查看棋谱' : '查看玩法'}
+      aria-label={guide ? '棋谱' : '玩法速览'} onclick={() => guide = !guide}>
+      {#if guide}棋谱 <Icon name="arrow" size={15}/>{:else}<Icon name="help" size={16}/>{/if}
+    </button>
+    {#if !guide}
+      <SideDetail name="review" title="回看设置" icon="history" width={354}>
+        {#snippet trigger(props)}
+          <button class="help" title="回看设置" aria-label="回看设置" {...props}><Icon name="adjust" size={16}/></button>
+        {/snippet}
+        {#await import('./AppFields.svelte') then { default: AppFields }}
+          <AppFields title="本机回看" defs={VIEW_SETTINGS} compact />
+        {/await}
+      </SideDetail>
       <button class="chart" disabled={!game.hasMatch} title="查看这条分支的图表" onclick={() => params.openChart()}>
         <Icon name="chart" size={16}/>图表
       </button>
@@ -418,11 +411,6 @@
   .chart { flex: none; }
   .help { flex: none; width: 30px; color: var(--fg-2); }
   .help[aria-expanded=true] { color: var(--accent-strong); background: var(--accent-soft); }
-  .review-menu {
-    position: absolute; z-index: 6; inset: 45px 12px auto; max-height: calc(100% - 52px);
-    background: var(--surface); border-radius: var(--r-md); border: 1px solid var(--line); padding: 14px;
-    box-shadow: var(--shadow-2);
-  }
   .switch { color: var(--accent-strong); }
 
   .entries {

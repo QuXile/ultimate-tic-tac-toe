@@ -72,7 +72,7 @@ export class Menu {
   }
 
   onKeydown = (event: KeyboardEvent): void => {
-    if (!this.open) return;
+    if (!this.open || event.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

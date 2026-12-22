@@ -44,7 +44,7 @@ export function deepen(
   let completedDepth = 0;
   let best = ordered[0]!;
   // 温度非零时保留仍有可观选中概率的候选。
-  const margin = config.temperature === 0 ? 0 : 1 + 40 * config.temperature;
+  const margin = config.temperature === 0 ? 0 : 1 + Math.ceil(40 * config.temperature);
   for (let depth = Math.min(2, maxDepth); depth <= maxDepth; depth++) {
     if (ctx.timeLimitMs > 0 && now() - ctx.startedAt >= ctx.timeLimitMs) {
       ctx.timedOut = true;

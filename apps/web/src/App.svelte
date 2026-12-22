@@ -146,15 +146,15 @@
               {/await}
             {/if}
           </div>
-          {#if params.aiEditor !== null && params.aiEditor !== 'rates'}
-            {#await import('./lib/SeatSettings.svelte') then { default: SeatSettings }}
-              <SeatSettings target={params.aiEditor}/>
+          {#if params.aiEditor !== null}
+            {#await import('./lib/AiSettings.svelte') then { default: AiSettings }}
+              <AiSettings target={params.aiEditor}/>
             {/await}
           {:else if params.panel === 'rules'}
             {#await import('./lib/RulesPanel.svelte') then { default: RulesPanel }}
               <RulesPanel />
             {/await}
-          {:else if params.panel === 'settings' || params.panel === 'rates'}
+          {:else if params.panel === 'settings'}
             {#await import('./lib/SettingsPanel.svelte') then { default: SettingsPanel }}
               <SettingsPanel />
             {/await}
@@ -226,7 +226,9 @@
   @media (max-height: 480px) { .notice.caption { height: 42px; top: 0; } }
   .stage {
     display: grid; grid-template-columns: minmax(0, 1fr) var(--sidebar-w);
-    gap: clamp(24px, 3.5vw, 64px); min-height: 0; width: min(100%, clamp(1070px, 100dvh + 460px, 1450px));
+    --stage-width: min(100vw, clamp(1070px, 100dvh + 460px, 1450px));
+    --gap: clamp(24px, 3.5vw, 64px);
+    gap: var(--gap); min-height: 0; width: min(100%, var(--stage-width));
     padding-block: clamp(14px, 2.8vh, 32px);
   }
   .side-col, .page, .panels { display: grid; min-height: 0; min-width: 0; }
@@ -236,7 +238,7 @@
   }
   .page { position: relative; }
   .panels { grid-template-rows: auto minmax(0, 1fr); }
-  .panels[inert] { visibility: hidden; }
+  .panels[inert] { visibility: hidden; content-visibility: hidden; }
   @media (max-width: 1100px) {
     .stage, .bar { padding-inline: 16px; }
     .stage { gap: 18px; grid-template-columns: minmax(0, 1fr) min(392px, 44vw); }
@@ -249,7 +251,7 @@
     .bar, .stage { padding-inline: 12px; }
     .side-col { grid-template-rows: auto; }
     .panels { grid-template-rows: auto clamp(340px, 56dvh, 480px); }
-    .panels[inert] { visibility: visible; }
+    .panels[inert] { visibility: visible; content-visibility: visible; }
     h1 { gap: 7px; font-size: 16px; }
     .bar:has(:global(.banners)) h1 span { display: none; }
     .bar .invite { padding: 0 9px; margin-left: 4px; font-size: 13px; gap: 5px; }

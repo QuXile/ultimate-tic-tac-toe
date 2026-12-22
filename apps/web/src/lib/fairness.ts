@@ -1,125 +1,177 @@
 import {
-  addTally, emptyTally, randomUint32,
-  type AnyRule, type EstimateHandle, type EstimateHost, type FairnessTally, type Settings,
+  addTally, cellIndex, emptyTally, fairnessRates, randomUint32,
+  type AnyRule, type EstimateHandle, type EstimateHost, type FairnessTally, type ModelPrediction,
+  type Move, type Settings, type WinRateBudget, type WinRateEstimate,
 } from '@uttt/core';
 import { createEstimateHost } from './host';
 
-export const FAIRNESS_BATCH = 2048;
-const DEBOUNCE_MS = 250;
-
-function fairnessKey(rule: AnyRule, settings: Settings, movePlayouts?: number): string {
-  return JSON.stringify([rule.meta.id, rule.meta.version, movePlayouts, ...rule.settings().map(def => settings[def.key] ?? def.default)]);
+interface Checkpoint {
+  batches: number;
+  rates: ReturnType<typeof fairnessRates>;
 }
 
-export interface FairnessSnapshot extends FairnessTally {
-  readonly state: 'idle' | 'running' | 'invalid' | 'failed';
-  readonly busyMs: number;
-  readonly collapsed: boolean;
-  readonly error: string | null;
-}
-
-interface Progress {
+export interface Sample {
   tally: FairnessTally;
-  round: number;
-  elapsed: number;
+  prediction?: ModelPrediction;
+  checks: readonly Checkpoint[];
+  tolerance: number;
 }
 
-export class Fairness {
-  readonly #listeners = new Set<(value: FairnessSnapshot) => void>();
+export interface AnalysisSnapshot {
+  state: 'idle' | 'running' | 'paused' | 'complete' | 'failed';
+  points: readonly Sample[];
+  symmetry: readonly (readonly number[])[];
+  groups: readonly (readonly number[])[];
+  covered: number;
+  settled: number;
+  elapsedMs: number;
+  error: string | null;
+}
+
+function record(sample: Sample, result: WinRateEstimate): Sample {
+  if ('probabilities' in result) return { ...sample, prediction: result };
+  const tally = addTally(sample.tally, result);
+  if (result.decided) return { ...sample, tally, tolerance: 0 };
+  const batches = tally.batches?.count ?? 1;
+  if (batches < 8 || tally.playouts < 100) return { ...sample, tally };
+
+  // 批次增加至少四分之一才记一次完整检查。中间读数也要达标，但不占用检查次数。
+  const last = sample.checks.at(-1);
+  const due = !last || batches >= last.batches * 1.25;
+  const readings = [...(due ? sample.checks.slice(-2) : sample.checks), { batches, rates: fairnessRates(tally) }];
+  const checks = due ? readings : sample.checks;
+  let tolerance = Infinity;
+  if (checks.length === 3) {
+    tolerance = Math.max(...readings.map(c => c.rates.halfWidth!));
+    for (const key of ['p0', 'draw', 'p1'] as const) {
+      const values = readings.map(c => c.rates[key]);
+      tolerance = Math.max(tolerance, Math.max(...values) - Math.min(...values));
+    }
+  }
+  return { ...sample, tally, checks, tolerance };
+}
+
+interface Group {
+  move?: Move;
+  cells: number[];
+  sample: Sample;
+}
+
+function progress(rule: AnyRule, settings: Settings, budget: WinRateBudget, map: boolean) {
+  const state = rule.create(settings), grid = rule.grid(settings);
+  const groups: Group[] = [];
+  const symmetry: number[][] = [];
+  function group(cells: number[], move?: Move) {
+    groups.push({ move, cells, sample: { tally: emptyTally(), checks: [], tolerance: Infinity } });
+  }
+  if (map) {
+    const moves = rule.legal(state, grid);
+    const sets = rule.symmetryGroups?.(state, grid, moves) ?? moves.map(move => [move]);
+    for (const set of sets) {
+      const cells = set.map(m => cellIndex(grid, m.board, m.cell));
+      for (const i of cells) symmetry[i] = cells;
+      if (!budget.neural) group(cells, set[0]);
+    }
+    // 模型可使用绝对坐标，按原方向逐格推理。
+    if (budget.neural) for (const move of moves) group([cellIndex(grid, move.board, move.cell)], move);
+  } else group([0]);
+  return { groups, groupCells: groups.map(group => group.cells), symmetry, state, grid, budget, cursor: 0, elapsed: 0 };
+}
+
+type Progress = ReturnType<typeof progress>;
+
+function settled(sample: Sample, budget: WinRateBudget, goal: number): boolean {
+  if (sample.tolerance === 0 || budget.neural?.mode === 'value' && sample.prediction) return true;
+  return goal > 0 && sample.tolerance <= goal;
+}
+
+function nextGroup(run: Progress, goal: number) {
+  for (let offset = 0; offset < run.groups.length; offset++) {
+    const index = (run.cursor + offset) % run.groups.length;
+    const group = run.groups[index]!;
+    if (!settled(group.sample, run.budget, goal)) return { group, index };
+  }
+  return null;
+}
+
+export class Analysis {
+  readonly #listeners = new Set<(value: AnalysisSnapshot) => void>();
   readonly #cache = new Map<string, Progress>();
   #pending?: EstimateHandle;
   #host?: EstimateHost;
   #timer?: ReturnType<typeof setTimeout>;
   #started?: number;
+  #lastUpdate = 0;
   #ruleId?: string;
-  #key?: string;
-  #progress: Progress = { tally: emptyTally(), round: 0, elapsed: 0 };
-  #collapsed = true;
-  #invalid = false;
+  #run?: Progress;
+  #goal = 0;
   #error: string | null = null;
 
   constructor(
-    private readonly createHost: (ruleId: string) => EstimateHost = id => createEstimateHost(id, 'fairness'),
-    private readonly streamBase = randomUint32(),
+    private readonly kind: 'fairness' | 'heatmap',
+    private readonly createHost: (ruleId: string) => EstimateHost = id => createEstimateHost(id, kind),
+    private seed = randomUint32(),
   ) {}
 
-  watch(rule: AnyRule, settings: Settings, movePlayouts?: number): void {
-    const key = fairnessKey(rule, settings, movePlayouts);
-    const resume = this.#key === key;
-    if (resume && this.#started !== undefined) return;
+  watch(rule: AnyRule, draft: Settings, budget: WinRateBudget, goal: number, active = true): void {
+    const map = this.kind === 'heatmap';
+    const settings = map ? { ...draft, firstCells: '*' } : draft;
+    const key = JSON.stringify([rule.meta.id, rule.meta.version, rule.settings().map(d => settings[d.key] ?? d.default), budget]);
+    const cached = this.#cache.get(key);
+    if (!active && !cached && !map) return this.stop(true);
+    if (active && cached === this.#run && this.#started !== undefined && goal === this.#goal) return;
     this.#halt();
     if (this.#ruleId !== rule.meta.id) this.#release();
     this.#ruleId = rule.meta.id;
-    this.#key = key;
+    this.#goal = goal;
     this.#error = null;
-    this.#invalid = false;
-    this.#progress = this.#cache.get(key) ?? { tally: emptyTally(), round: 0, elapsed: 0 };
+    const run = this.#run = cached ?? progress(rule, settings, budget, map);
     this.#cache.delete(key);
-    this.#cache.set(key, this.#progress);
+    this.#cache.set(key, run);
     if (this.#cache.size > 4) this.#cache.delete(this.#cache.keys().next().value!);
-    this.#started = Date.now();
-    this.#emit();
-    const begin = () => {
+
+    const sample = async () => {
+      const next = nextGroup(run, goal);
+      if (!next) return this.stop();
+      const { group, index } = next;
+      const predict = budget.neural && !group.sample.prediction;
+      const batch: WinRateBudget = predict ? {
+        playouts: 0, timeLimitMs: 0, neural: { ...budget.neural!, mode: 'value', visits: 1 },
+      } : budget;
+      let job: EstimateHandle | undefined;
       try {
         const host = this.#host ??= this.createHost(rule.meta.id);
-        this.#sample(host, settings, rule.create(settings), movePlayouts);
+        const state = group.move ? rule.apply(run.state, run.grid, group.move) : run.state;
+        job = this.#pending = host.estimate({ settings, state, budget: batch, rngSeed: this.seed++ >>> 0 });
+        const result = await job.result;
+        if (job !== this.#pending || !result) return;
+        this.#pending = undefined;
+        group.sample = record(group.sample, result);
+        run.cursor = (index + 1) % run.groups.length;
+        if (!nextGroup(run, goal)) return this.stop();
+        if (Date.now() - this.#lastUpdate >= 120 || !map && predict) this.#emit();
+        const rest = map ? Math.min(120, result.elapsedMs / 3)
+          : predict ? 0 : Math.max(80, Math.min(1000, result.elapsedMs));
+        this.#timer = setTimeout(sample, rest);
       } catch (error) {
-        this.#fail(error);
+        if (job !== this.#pending) return;
+        this.#error = error instanceof Error ? error.message : String(error);
+        this.stop();
       }
     };
-    if (resume) begin();
-    else this.#timer = setTimeout(begin, DEBOUNCE_MS);
-  }
-
-  #sample(host: EstimateHost, settings: Settings, state: unknown, movePlayouts?: number): void {
-    const rngSeed = (this.streamBase + this.#progress.round++) >>> 0;
-    const budget = movePlayouts ? { playouts: 2, timeLimitMs: 0, movePlayouts } : { playouts: FAIRNESS_BATCH, timeLimitMs: 0 };
-    const job = host.estimate({ settings, state, rngSeed, budget });
-    this.#pending = job;
-    void job.result.then(result => {
-      if (job !== this.#pending || !result) return;
-      this.#pending = undefined;
-      this.#progress.tally = addTally(this.#progress.tally, result);
-      const rest = movePlayouts ? Math.min(1200, result.elapsedMs / 2) : 5 * result.elapsedMs;
-      this.#timer = setTimeout(() => this.#sample(host, settings, state, movePlayouts), Math.max(90, rest));
-      this.#emit();
-    }, error => {
-      if (job === this.#pending) this.#fail(error);
-    });
-  }
-
-  #fail(error: unknown): void {
-    this.#halt();
-    this.#error = error instanceof Error ? error.message : String(error);
+    if (active && nextGroup(run, goal)) {
+      this.#started = Date.now();
+      this.#timer = setTimeout(sample, cached ? 0 : 200);
+    } else this.#release();
     this.#emit();
   }
 
   #halt(): void {
     clearTimeout(this.#timer);
-    this.#timer = undefined;
-    if (this.#started !== undefined) this.#progress.elapsed += Date.now() - this.#started;
+    if (this.#started !== undefined) this.#run!.elapsed += Date.now() - this.#started;
     this.#started = undefined;
     this.#pending?.cancel();
     this.#pending = undefined;
-  }
-
-  markInvalid(): void {
-    this.#halt();
-    this.#key = undefined;
-    this.#progress = { tally: emptyTally(), round: 0, elapsed: 0 };
-    this.#invalid = true;
-    this.#error = null;
-    this.#emit();
-  }
-
-  pause(): void {
-    this.#halt();
-    this.#emit();
-  }
-
-  toggleCollapsed(): void {
-    this.#collapsed = !this.#collapsed;
-    this.#emit();
   }
 
   #release(): void {
@@ -127,32 +179,48 @@ export class Fairness {
     this.#host = undefined;
   }
 
-  stop(): void {
-    this.pause();
+  stop(clear = false): void {
+    this.#halt();
     this.#release();
+    if (clear) {
+      this.#run = undefined;
+      this.#error = null;
+    }
+    this.#emit();
   }
 
-  snapshot(): FairnessSnapshot {
-    const { tally, elapsed } = this.#progress;
+  snapshot(): AnalysisSnapshot {
+    const points: Sample[] = [];
+    let covered = 0, done = 0;
+    const run = this.#run;
+    if (run) {
+      for (const { sample, cells } of run.groups) {
+        for (const i of cells) points[i] = sample;
+        if (sample.tally.playouts || sample.prediction) covered += cells.length;
+        if (settled(sample, run.budget, this.#goal)) done += cells.length;
+      }
+    }
     return {
-      ...tally,
-      state: this.#invalid ? 'invalid' : this.#error !== null ? 'failed' : tally.playouts ? 'running' : 'idle',
-      busyMs: tally.elapsedMs,
-      elapsedMs: elapsed + (this.#started === undefined ? 0 : Date.now() - this.#started),
-      collapsed: this.#collapsed,
-      error: this.#error,
+      points, symmetry: run?.symmetry ?? [], groups: run?.groupCells ?? [],
+      covered, settled: done, error: this.#error,
+      state: !run ? 'idle' : this.#error ? 'failed' : done === points.length ? 'complete'
+        : this.#started === undefined ? 'paused' : 'running',
+      elapsedMs: (run?.elapsed ?? 0) + (this.#started === undefined ? 0 : Date.now() - this.#started),
     };
   }
 
-  subscribe(listener: (snapshot: FairnessSnapshot) => void): () => void {
+  subscribe(listener: (snapshot: AnalysisSnapshot) => void): () => void {
     this.#listeners.add(listener);
+    listener(this.snapshot());
     return () => this.#listeners.delete(listener);
   }
 
   #emit(): void {
+    this.#lastUpdate = Date.now();
     const snapshot = this.snapshot();
     for (const listener of this.#listeners) listener(snapshot);
   }
 }
 
-export const fairness = new Fairness();
+export const fairness = new Analysis('fairness');
+export const heatmap = new Analysis('heatmap');

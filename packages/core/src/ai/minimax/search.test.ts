@@ -1,36 +1,19 @@
 import { expect, it } from 'vitest';
 import { TranspositionTable } from './tt';
-import { linesOf } from '../../grid';
 import { createRng } from '../../rng';
 import type { Rule } from '../../rule';
 import { conquestRule, scoringRule, standardRule, type ScoringState, type StandardState } from '../../rules';
-import type { Move, Player, Rng } from '../../types';
 import { evaluate } from './eval';
 import { minimaxSearch } from './search';
 import type { MinimaxConfig } from './settings';
-import { standardEvaluate } from './standard-eval';
-import { standardSearch } from './standard-search';
+import { Position } from './position';
 
 function fullScore(s: StandardState | ScoringState) {
-  const { grid, current } = s;
-  if ('scores' in s) return evaluate(s, current);
-  let score = standardEvaluate(s, grid, current);
-  for (let b = 0; b < grid.boards; b++) {
-    if (s.owners[b] !== null) continue;
-    for (const line of linesOf(grid)) {
-      const marks = line.map(c => s.cells[b * grid.cells + c]).filter(Boolean);
-      if (marks.length && marks.every(m => m === marks[0])) {
-        score += (marks.length === grid.k - 1 ? 9 : 2) * (marks[0] === current + 1 ? 1 : -1);
-      }
-    }
-  }
-  return score;
+  const pos = new Position(s);
+  return evaluate(pos.root, pos.scoring, pos.end);
 }
 
-function checkSearch<S extends StandardState | ScoringState>(
-  rule: Rule<S>,
-  search: (rule: Rule<S>, s: S, p: Player, config: MinimaxConfig, rng: Rng) => Move,
-) {
+function checkSearch<S extends StandardState | ScoringState>(rule: Rule<S>) {
   const rng = createRng(90123);
   for (const [cols, rows, k, lockWhen, lockRoute, crossLines] of [
     [2, 2, 2, 'line', 'free', false], [3, 3, 3, 'never', 'end', true],
@@ -54,7 +37,7 @@ function checkSearch<S extends StandardState | ScoringState>(
       const moves = rule.legal(s, grid);
       if (n % Math.ceil(s.cells.length / 8) === 1 || moves.length <= 2) {
         const best = score(s, maxDepth);
-        const move = search(rule, s, s.current, { maxDepth, temperature: 0, timeLimitMs: 0 }, rng);
+        const move = minimaxSearch(rule, s, s.current, { maxDepth, temperature: 0, timeLimitMs: 0 }, rng);
         expect(-score(rule.apply(s, grid, move), maxDepth - 1) === best,
           `${rule.meta.name} ${cols}×${rows} 第 ${n + 1} 步`).toBe(true);
       }
@@ -64,9 +47,9 @@ function checkSearch<S extends StandardState | ScoringState>(
 }
 
 it('剪枝和增量评估选出的着法与不剪枝的逐局面穷举同分', () => {
-  checkSearch(standardRule, standardSearch);
-  checkSearch(conquestRule, standardSearch);
-  checkSearch(scoringRule, minimaxSearch);
+  checkSearch(standardRule);
+  checkSearch(conquestRule);
+  checkSearch(scoringRule);
 });
 
 it('跨手复用搜索结果时，改变连子长度或计分方式不会串用别局分数', () => {

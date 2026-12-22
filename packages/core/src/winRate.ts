@@ -1,5 +1,5 @@
-import type { FairnessTally, Outcome, Player, Rng, WinRateBudget, WinRateEstimate } from './types';
-import { createRng, randomRng } from './rng';
+import type { FairnessTally, Outcome, Player, Rng, SimulationEstimate, WinRateBudget, WinRateEstimate } from './types';
+import { pairedStreams, randomRng } from './rng';
 import type { Grid } from './grid';
 import type { Rule } from './rule';
 import { MCTS_TUNING_DEFAULTS, growMctsTree, mctsSearch, rolloutCapOf } from './ai/mcts';
@@ -15,8 +15,8 @@ export function worstCaseError95(playouts: number): number | null {
   return Z95 * Math.sqrt(0.25 / playouts);
 }
 
-export function budgetIsOff({ playouts, timeLimitMs }: WinRateBudget): boolean {
-  return !(Number.isFinite(playouts) && playouts > 0 || Number.isFinite(timeLimitMs) && timeLimitMs > 0);
+export function budgetIsOff({ playouts, timeLimitMs, neural }: WinRateBudget): boolean {
+  return !neural && !(Number.isFinite(playouts) && playouts > 0 || Number.isFinite(timeLimitMs) && timeLimitMs > 0);
 }
 
 export function ci95(p: number, n: number): number {
@@ -32,7 +32,7 @@ interface EstimateOptions {
   readonly rng?: Rng;
 }
 
-export function decidedRate(outcome: Outcome, engine: 'mcts' | 'random' = 'mcts'): WinRateEstimate {
+export function decidedRate(outcome: Outcome, engine: 'mcts' | 'random' = 'mcts'): SimulationEstimate {
   const winner = outcome.kind === 'win' ? outcome.winner : null;
   const wins: [number, number] = [Number(winner === 0), Number(winner === 1)];
   const rate = { engine, wins, draws: Number(winner === null), playouts: 1, plies: 0, elapsedMs: 0, decided: true, truncated: false };
@@ -41,7 +41,7 @@ export function decidedRate(outcome: Outcome, engine: 'mcts' | 'random' = 'mcts'
 
 function estimate<S>(
   rule: Rule<S>, grid: Grid, state: S, options: EstimateOptions, engine: 'mcts' | 'random',
-): WinRateEstimate {
+): SimulationEstimate {
   const wins: [number, number] = [0, 0];
   let draws = 0;
   let plies = 0;
@@ -69,16 +69,15 @@ function estimate<S>(
     const source = options.rng ?? randomRng();
     const iterations = budget.movePlayouts;
     while (playouts < limit) {
-      const seed = source.int(2 ** 32);
-      for (let swap = 0; swap < 2 && playouts < limit; swap++) {
-        const rng = [createRng(seed), createRng(seed + 1)];
+      for (const rng of pairedStreams(source)) {
+        if (playouts >= limit) break;
         let current = state;
         let steps = 0;
         let end: Outcome | null;
         while (!(end = rule.outcome(current, grid))) {
           const player = rule.current(current);
           const { move } = mctsSearch(rule, current, {
-            grid, iterations, rng: rng[player ^ swap]!, ...MCTS_TUNING_DEFAULTS,
+            grid, iterations, rng: rng[player], ...MCTS_TUNING_DEFAULTS,
           });
           current = rule.apply(current, grid, move);
           steps++;
@@ -136,11 +135,13 @@ export function estimateWinRateMcts<S>(rule: Rule<S>, grid: Grid, state: S, opti
   return estimate(rule, grid, state, options, 'mcts');
 }
 
-export function winRateOf(estimate: WinRateEstimate, player: Player): number {
+export function winRateOf(estimate: WinRateEstimate | FairnessTally, player: Player): number {
+  if ('probabilities' in estimate) return estimate.probabilities[player * 2]!;
   return estimate.wins[player] / estimate.playouts;
 }
 
-export function drawRateOf(estimate: WinRateEstimate): number {
+export function drawRateOf(estimate: WinRateEstimate | FairnessTally): number {
+  if ('probabilities' in estimate) return estimate.probabilities[1];
   return estimate.draws / estimate.playouts;
 }
 

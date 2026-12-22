@@ -2,11 +2,13 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["node", "svelte"]
+    "allowImportingTsExtensions": true,
+    "types": ["node", "svelte", "vite/client"]
   },
   "include": [
     "src/**/*.ts",
     "lan/**/*.ts",
+    "models/**/*.ts",
     "src/**/*.svelte",
     "vite.config.ts"
   ]

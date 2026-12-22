@@ -8,14 +8,17 @@
   import { prefs } from './prefs.svelte';
   import { newId } from './storage';
 
-  let { group, label, builtin, draft, invalid, disabled = false, describe, onapply }: {
+  let { group, label, builtin, draft, invalid, disabled = false, describe, onapply, accepts }: {
     group: string; label: string; builtin: readonly NamedPreset[]; draft: Settings;
     invalid: boolean; disabled?: boolean;
     describe: (settings: Settings) => string;
     onapply: (settings: Settings) => void;
+    accepts?: (settings: Settings) => boolean;
   } = $props();
   const custom = $derived(prefs.presets[group] ?? []);
-  const presets = $derived([...builtin, ...custom]);
+  const visible = (p: NamedPreset) => accepts?.(p.settings) ?? true;
+  const builtins = $derived(builtin.filter(visible));
+  const presets = $derived([...builtins, ...custom.filter(visible)]);
   const current = $derived(invalid ? undefined : currentPreset(presets, draft));
   const canSave = $derived(!disabled && !invalid && !current);
   const menu = new Menu({
@@ -47,7 +50,7 @@
     if (!editing) return;
     const preset = editing.preset;
     const name = editing.name.trim();
-    editing.error = presetNameError(name, presets, preset?.id);
+    editing.error = presetNameError(name, [...builtin, ...custom], preset?.id);
     if (editing.error) return;
     params.notice(preset ? `已改名为「${name}」。` : `已保存预设「${name}」。`);
     prefs.setPresets(group, preset
@@ -87,15 +90,15 @@
     <div class="menu scroll-y" role="menu" tabindex="-1" aria-label={label} bind:this={menu.panel} onkeydown={menu.onKeydown}>
       {#each presets as preset, index (preset.id)}
         {const summary = $derived(describe(preset.settings))}
-        {#if index === 0 || index === builtin.length}
-          <p class="tone-note">{index === 0 ? '内置预设' : '我的预设'}</p>
+        {#if index === 0 || index === builtins.length}
+          <p class="tone-note">{index < builtins.length ? '内置预设' : '我的预设'}</p>
         {/if}
         <div class={['item', { on: current?.id === preset.id }]} {...menu.row(index)}>
           <div class="about">
             <strong>{preset.name}</strong>
             <span>{summary}</span>
           </div>
-          {#if index >= builtin.length}
+          {#if index >= builtins.length}
             {#if canSave}
               <button title="用当前设置更新" aria-label="更新预设「{preset.name}」" onclick={event => {
                 event.stopPropagation();
@@ -119,7 +122,7 @@
       <input type="text" maxlength={PRESET_NAME_MAX} placeholder="预设名称" aria-label={editing.preset ? '新的预设名称' : '预设名称'}
         bind:this={input} bind:value={editing.name} aria-invalid={!!editing.error} oninput={() => editing!.error = null}
         onkeydown={event => {
-          if (event.key === 'Escape') {
+          if (event.key === 'Escape' && !event.isComposing) {
             event.stopPropagation();
             void finishEdit();
           }
