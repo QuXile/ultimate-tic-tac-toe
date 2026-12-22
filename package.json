@@ -1,0 +1,31 @@
+{
+  "name": "ultimate-tic-tac-toe",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.3.4",
+  "engines": { "node": "^22.12.0 || ^24.0.0 || >=26.0.0" },
+  "type": "module",
+  "description": "终极井字棋，支持自定义规则、AI 对弈、分支复盘和局域网联机",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit && tsc --noEmit --project apps/web",
+    "dev": "pnpm --filter @uttt/web dev",
+    "start": "pnpm --filter @uttt/web lan",
+    "lan": "pnpm --filter @uttt/web lan",
+    "build:web": "pnpm --filter @uttt/web build",
+    "build:windows": "pnpm --filter @uttt/web build:windows",
+    "release:build": "pnpm --filter @uttt/web run build:windows -Release",
+    "preview": "pnpm build:web && pnpm --filter @uttt/web exec vite preview",
+    "check:web": "pnpm --filter @uttt/web check",
+    "verify": "pnpm typecheck && pnpm check:web && pnpm test && pnpm --filter @uttt/web exec vite build --mode lan",
+    "report": "node tools/bench.mjs",
+    "tune": "node tools/duel.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

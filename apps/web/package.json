@@ -1,0 +1,26 @@
+{
+  "name": "@uttt/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ultimate Tic-Tac-Toe Web 界面（Svelte 5 + Vite）",
+  "scripts": {
+    "dev": "vite",
+    "lan": "vite build --mode lan && node build/lan/server.js",
+    "build": "vite build",
+    "build:windows": "vite build --mode lan && powershell.exe -NoProfile -NonInteractive -File windows/pack.ps1",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@uttt/core": "workspace:*",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.0",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "svelte": "^5.60.0",
+    "svelte-check": "^4.8.0",
+    "vite": "^8.4.4"
+  }
+}

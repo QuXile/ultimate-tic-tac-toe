@@ -1,0 +1,76 @@
+import { expect, it } from 'vitest';
+import { scoringRule as rule, ruleById } from '../rules';
+import { WorkerAIHost, WorkerEstimateHost, type WorkerChannel } from './workerHost';
+import { runAIWorker, runEstimateWorker, type WorkerScope } from './worker';
+
+const ruleId = rule.meta.id;
+const settings = rule.defaults();
+const state = rule.create(settings);
+const moves = rule.legal(state, rule.grid(settings));
+const search = { state, player: state.current, settings: { timeLimitMs: 100, noteInfo: true }, aiId: 'dual' };
+
+function local(run: typeof runAIWorker) {
+  const channels: WorkerChannel[] = [];
+  const createChannel = (): WorkerChannel => {
+    let dispatch!: Parameters<WorkerScope['addEventListener']>[1];
+    let reply!: (data: unknown) => void;
+    run({
+      addEventListener: (_, callback) => { dispatch = callback; },
+      postMessage: message => queueMicrotask(() => reply(message)),
+    }, ruleById);
+    const channel: WorkerChannel = {
+      send: data => queueMicrotask(() => dispatch({ data })),
+      listen: ({ onMessage }) => { reply = onMessage; return () => {}; },
+      terminate: () => { channels.splice(channels.indexOf(channel), 1); },
+    };
+    channels.push(channel);
+    return channel;
+  };
+  return { ruleId, createChannel, channels };
+}
+
+it('混合决策同时发出两次搜索，单引擎沿用通道，备注随对应的走法返回', async () => {
+  const env = local(runAIWorker);
+  const host = new WorkerAIHost(env);
+  const duel = host.request(search);
+  expect(env.channels).toHaveLength(2);
+  expect(moves).toContainEqual(await duel.result);
+  expect(duel.note).toMatch(/MCTS.*Minimax/);
+  const next = host.request({ ...search, aiId: 'mcts' });
+  duel.cancel();
+  expect(moves).toContainEqual(await next.result);
+  expect(next.note).not.toContain('Minimax');
+  host.dispose();
+  expect(env.channels).toHaveLength(0);
+});
+
+it('换座后，已取消的搜索不能把走法或备注交给下一手', async () => {
+  const host = new WorkerAIHost(local(runAIWorker));
+  const old = host.request({ ...search, aiId: 'mcts' });
+  const next = host.request({ ...search, aiId: 'minimax', settings: { budget: 'work', depth: 2 } });
+  expect(await old.result).toBeNull();
+  expect(moves).toContainEqual(await next.result);
+  expect(next.note).toBeUndefined();
+  const random = host.request({ ...search, aiId: 'random' });
+  random.cancel();
+  expect(await random.result).toBeNull();
+  expect(moves).toContainEqual(await host.request({ ...search, aiId: 'random' }).result);
+  host.dispose();
+});
+
+it('估算中断或失败后，后续请求按原顺序收到自己的样本', async () => {
+  const host = new WorkerEstimateHost(local(runEstimateWorker));
+  const request = (playouts: number, s = state) => host.estimate({ state: s, settings, budget: { playouts, timeLimitMs: 0 } });
+  const first = request(1);
+  const removed = request(2);
+  const broken = request(3, null!);
+  const last = request(4);
+  removed.cancel();
+  first.cancel();
+  expect(await first.result).toBeNull();
+  expect(await removed.result).toBeNull();
+  await expect(broken.result).rejects.toThrow();
+  expect((await last.result)?.playouts).toBe(4);
+  expect(host.pendingCount).toBe(0);
+  host.dispose();
+});

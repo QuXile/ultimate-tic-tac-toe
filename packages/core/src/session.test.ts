@@ -1,0 +1,217 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { activeOf, branchMoves } from './archive';
+import { standardRule as rule } from './rules';
+import { Session, nextRound } from './session';
+import { ai, config, human, line } from './test/game';
+import { mv } from './test/mv';
+import type { Move, Seats } from './types';
+import type { AIHost, SearchHandle } from './aiHost';
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+const tick = (ms: number) => vi.advanceTimersByTime(ms);
+
+function table(seats: Seats = [human, ai]) {
+  const calls: { resolve(move: Move | null): void; reject(error: Error): void; cancel: () => void }[] = [];
+  const host: AIHost = {
+    request(): SearchHandle {
+      const cancel = vi.fn();
+      const result = new Promise<Move | null>((resolve, reject) => calls.push({ resolve, reject, cancel }));
+      return { result, cancel, note: '分析' };
+    },
+    dispose: vi.fn(),
+  };
+  const game = new Session(rule, host, { ...config, seats }, { moveDelayMs: 400 });
+  const steps = () => activeOf(game.state.archive);
+  const respond = async (move: Move | null = game.snapshot().legal[0]!, index = calls.length - 1) => {
+    calls[index]!.resolve(move);
+    await Promise.resolve();
+  };
+  return { game, host, calls, steps, respond };
+}
+
+it('开局、暂停和换手控制人类计时，取档与预览不改变时钟或光标', () => {
+  const { game } = table([human, human]);
+  tick(1000);
+  expect(game.clockMs()).toBe(0);
+  expect(game.play(mv(0, 0)).ok).toBe(false);
+  game.start();
+  tick(123);
+  expect(game.frozenArchive().turnElapsedMs).toBe(123);
+  game.pause();
+  tick(700);
+  expect(game.play(mv(0, 0)).ok).toBe(false);
+  game.start();
+  tick(100);
+  game.play(mv(0, 0));
+  expect(game.snapshot().stepThinkingMs).toBe(223);
+  expect(game.previewAt(0).archive.cursor).toBe(0);
+  expect(game.state.archive.cursor).toBe(1);
+  expect(game.clockMs()).toBe(0);
+});
+
+it('暂停只挡投递，最小间隔从上次落子算，回看光标不跟着 AI 移动', async () => {
+  const { game, calls, steps, respond } = table();
+  game.start();
+  game.play(mv(0, 0));
+  tick(50);
+  game.pause();
+  game.setNote(0, '开局');
+  game.jumpTo(0);
+  tick(100);
+  await respond(mv(0, 1));
+  expect(game.snapshot().staged).toBe(true);
+  tick(200);
+  game.start();
+  tick(49);
+  expect(steps()).toBe(1);
+  tick(1);
+  expect(steps()).toBe(2);
+  expect(calls).toHaveLength(1);
+  expect(game.snapshot()).toMatchObject({ branchHands: [1, 1], archive: { cursor: 0 } });
+  expect(game.state.archive.levels[1]!.options[0]!.thinkingMs).toBe(150);
+  expect(game.state.archive.notes).toEqual({ '0-0': '开局', '0-0/0-1': '分析' });
+});
+
+it('AI 首步与慢搜索无需额外等候，修改最小间隔也能影响已算完的落子', async () => {
+  const { game, steps, respond } = table([ai, ai]);
+  game.start();
+  expect(game.play(mv(0, 1)).ok).toBe(false);
+  await respond();
+  expect(steps()).toBe(1);
+  tick(700);
+  await respond();
+  expect(steps()).toBe(2);
+  tick(200);
+  await respond();
+  expect(steps()).toBe(2);
+  game.setOptions({ moveDelayMs: 100 });
+  expect(steps()).toBe(3);
+  game.dispose();
+});
+
+it('调整其他座位不重置思考和待落子，调整当前座位会取消并归零', async () => {
+  const { game, calls, steps, respond } = table();
+  game.start();
+  game.play(mv(0, 0));
+  game.pause();
+  tick(200);
+  game.setSeat(0, ai);
+  expect(game.clockMs()).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.cancel).not.toHaveBeenCalled();
+  game.setSeat(1, { ...ai, aiId: 'mcts' });
+  expect(game.clockMs()).toBe(0);
+  expect(calls[0]!.cancel).toHaveBeenCalledOnce();
+  await respond(mv(0, 2), 0);
+  expect(game.snapshot().thinking).toBe(true);
+  tick(30);
+  await respond();
+  game.setSeat(0, human);
+  expect(game.snapshot().staged).toBe(true);
+  expect(game.clockMs()).toBe(30);
+  game.setSeat(1, human);
+  game.start();
+  tick(1000);
+  expect(steps()).toBe(1);
+  expect(game.clockMs()).toBe(1000);
+});
+
+it('换边保留落子时的座位，旧 AI 的答案不能代替新棋手落子', async () => {
+  const { game, respond, steps } = table();
+  game.start();
+  game.play(mv(0, 0));
+  game.swapSeats();
+  expect(game.state.run).toBe('paused');
+  expect(game.state.archive.config.seats).toEqual([ai, human]);
+  expect(game.state.archive.levels[0]!.options[0]!.seats).toEqual([human, ai]);
+  game.start();
+  await respond();
+  tick(1000);
+  expect(steps()).toBe(1);
+  expect(game.play(mv(0, 1)).ok).toBe(true);
+});
+
+it('终局后自动换边与手动互换只执行一次', () => {
+  const { game } = table([human, human]);
+  game.setOptions({ alternate: true });
+  game.start();
+  while (!game.progress().outcome) expect(game.play(game.snapshot().legal[0]!).ok).toBe(true);
+  game.setSeat(1, ai);
+  expect(nextRound(game.progress()).seats).toEqual([ai, human]);
+  game.swapSeats();
+  expect(nextRound(game.progress()).seats).toEqual([ai, human]);
+  game.dispose();
+});
+
+it('推演耗时不计入原回合，退出后恢复原有计时', () => {
+  const { game } = table([human, human]);
+  game.start();
+  tick(800);
+  game.play(mv(0, 0));
+  tick(1200);
+  game.createBranch(0, true);
+  tick(3500);
+  game.play(mv(0, 0));
+  expect(game.snapshot().stepThinkingMs).toBeNull();
+  game.deleteBranch(game.state.archive.branch);
+  tick(300);
+  expect(game.clockMs()).toBe(1500);
+  game.jumpTo(1);
+  expect(game.snapshot().stepThinkingMs).toBe(800);
+  game.dispose();
+});
+
+it('换分支、进入推演和撤销时作废旧搜索，推演只允许玩家落子', async () => {
+  const { game, calls, respond } = table();
+  game.start();
+  game.play(mv(0, 0));
+  game.createBranch(1, true);
+  await respond(mv(0, 1));
+  expect(calls).toHaveLength(1);
+  expect(game.play(mv(0, 2)).ok).toBe(true);
+  game.switchBranch('1');
+  expect(calls).toHaveLength(2);
+  expect(branchMoves(game.state.archive)).toEqual(['0-0']);
+  game.undoTo(0);
+  await respond(mv(0, 1));
+  expect(game.snapshot()).toMatchObject({ run: 'paused', thinking: false, staged: false });
+  expect(branchMoves(game.state.archive)).toEqual([]);
+});
+
+it('读档失败不干扰原搜索，读档成功取消旧搜索并在暂停时为 AI 准备落子', async () => {
+  const { game, calls, host, respond, steps } = table([ai, ai]);
+  game.start();
+  const bad = { ...line(1), config: { ...config, ruleId: 'unknown' } };
+  expect(() => Session.restore(rule, host, bad)).toThrow();
+  expect(game.load(bad).ok).toBe(false);
+  expect(game.load({ ...line(1), cursor: 2 }).ok).toBe(false);
+  expect(calls[0]!.cancel).not.toHaveBeenCalled();
+  expect(game.load(line(1, [human, ai])).ok).toBe(true);
+  await respond(mv(0, 1), 0);
+  expect(game.snapshot()).toMatchObject({ run: 'paused', thinking: true });
+  await respond();
+  expect(steps()).toBe(1);
+  game.start();
+  expect(steps()).toBe(2);
+  game.load({ ...line(1), turnElapsedMs: 45 });
+  game.start();
+  tick(55);
+  expect(game.clockMs()).toBe(100);
+});
+
+it('搜索报错、无结果或非法结果均暂停，释放后的结果不落子', async () => {
+  for (const result of [null, mv(100, 1), new Error('中断')]) {
+    const { game, calls, respond, steps, host } = table([ai, human]);
+    game.start();
+    if (result instanceof Error) { calls[0]!.reject(result); await Promise.resolve(); }
+    else await respond(result);
+    expect(game.state.error).toBeTruthy();
+    expect(game.state.run).toBe('paused');
+    game.start();
+    game.dispose();
+    await respond(mv(0, 0));
+    expect(steps()).toBe(0);
+    expect(host.dispose).toHaveBeenCalledOnce();
+  }
+});

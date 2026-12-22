@@ -1,0 +1,10 @@
+export const MARK_STROKE = 2.6;
+export const MARK_HOLLOW_STROKE = 0.8;
+
+export const MARK_X = 'M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5';
+
+export const MARK_X_HOLLOW =
+  'M 7.4192 5.5808 A 1.3 1.3 0 0 0 5.5808 7.4192 L 10.1615 12 L 5.5808 16.5808 A 1.3 1.3 0 0 0 7.4192 18.4192 L 12 13.8385 L 16.5808 18.4192 A 1.3 1.3 0 0 0 18.4192 16.5808 L 13.8385 12 L 18.4192 7.4192 A 1.3 1.3 0 0 0 16.5808 5.5808 L 12 10.1615 Z';
+
+export const MARK_O_R = 6.6;
+export const MARK_O_HOLLOW_RS = [7.9, 5.3] as const;

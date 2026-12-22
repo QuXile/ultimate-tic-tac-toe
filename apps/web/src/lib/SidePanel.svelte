@@ -1,0 +1,100 @@
+<script lang="ts">
+  import { onMount, type Snippet } from 'svelte';
+  import { params } from './params.svelte';
+  import Icon from './Icon.svelte';
+  import AiTabs from './AiTabs.svelte';
+  let { title, panel, topic, toolbar, actions, children, body = $bindable() }: {
+    title: string;
+    panel: 'rules' | 'settings' | 'saves' | 'seat';
+    topic?: string;
+    toolbar?: Snippet;
+    actions?: Snippet;
+    body?: HTMLDivElement;
+    children: Snippet;
+  } = $props();
+
+  let page: HTMLElement;
+  const parent = $derived(params.editorParent === 'rules' ? '规则' : params.editorParent === 'settings' ? '设置' : null);
+  onMount(() => {
+    const previous = params.panelTrigger;
+    params.panelTrigger = null;
+    page.focus({ preventScroll: true });
+    return () => queueMicrotask(() => {
+      if (previous instanceof HTMLElement && document.activeElement === document.body) previous.focus({ preventScroll: true });
+    });
+  });
+
+  function onkeydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || params.confirm || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    params.back();
+  }
+</script>
+
+<svelte:window {onkeydown} />
+<button class="backdrop" tabindex="-1" aria-label="返回棋盘" onclick={() => params.closePanel()}></button>
+<section class={['drawer', { seat: panel === 'seat' }]} bind:this={page} tabindex="-1" aria-label={title}>
+  <header>
+    {#if parent}
+      <button class="back" title="返回{parent}" aria-label="返回{parent}" onclick={() => params.back()}>
+        <Icon name="chevronLeft" size={19}/>
+      </button>
+    {/if}
+    {#if panel === 'seat'}<AiTabs />{:else}<h2>{title}</h2>{/if}
+    {#if !parent}
+      <button title="返回对局" aria-label={panel === 'seat' ? '返回棋谱' : '关闭'}
+        onclick={() => params.closePanel()}><Icon name="close" size={20}/></button>
+    {/if}
+  </header>
+  {@render toolbar?.()}
+  {#key params.aiEditor ?? topic}
+    <div class="body scroll-y" bind:this={body}>{@render children()}</div>
+  {/key}
+  {@render actions?.()}
+</section>
+
+<style>
+  .drawer {
+    position: absolute; inset: 0; overflow: hidden; display: flex; flex-direction: column; outline: 0;
+    container-type: inline-size;
+    background: var(--surface); border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px);
+    z-index: var(--z-drawer);
+  }
+  header, .backdrop { display: none; }
+  header { flex: none; align-items: center; justify-content: space-between; padding: 8px var(--panel-x); border-bottom: 1px solid var(--line); }
+  .seat header { display: flex; gap: 8px; }
+  h2 { font-size: 16px; margin: 0; }
+  header button { flex: none; display: grid; place-items: center; width: 34px; height: 34px; background: none; border: 0; padding: 0; color: var(--fg-2); }
+  header button:hover:not(:disabled) { color: var(--accent-strong); background: var(--accent-soft); }
+  header button:last-child { margin-right: -6px; }
+  .back { margin-left: -6px; }
+  .body { flex: 1; }
+  .body:has(> :global(.block)) { overflow-anchor: none; animation: panel-in var(--dur) var(--ease); }
+  .body > :global(.block) {
+    margin-left: var(--panel-x); width: min(100cqi - 2 * var(--panel-x), 100% - var(--panel-x) - 5px);
+    padding-block: var(--panel-y);
+  }
+  @media (max-width: 740px), (max-aspect-ratio: 1/1), (max-height: 560px) {
+    .backdrop, .backdrop:hover:not(:disabled) {
+      display: block; position: fixed; inset: var(--topbar-h) 0 0; z-index: var(--z-drawer);
+      border: 0; border-radius: 0; background: var(--scrim); animation: appear var(--dur) var(--ease);
+    }
+    header { display: flex; }
+    .drawer {
+      position: fixed; inset: var(--topbar-h) 0 0; width: min(100%, 620px); margin: auto;
+      border-radius: 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: var(--shadow-2);
+    }
+  }
+  @media (min-width: 741px) and (max-height: 560px) {
+    .backdrop, .backdrop:hover:not(:disabled) { inset: 0; }
+    .drawer { inset: 0 0 0 auto; width: min(55vw, 460px); }
+  }
+  @media (max-height: 480px) {
+    .drawer, .backdrop, .backdrop:hover:not(:disabled) { top: 0; }
+    header { padding-block: 4px; }
+  }
+  @media (max-height: 360px) {
+    .drawer { overflow-y: auto; overscroll-behavior: contain; }
+    .body { flex-basis: auto; min-height: 115px; }
+  }
+</style>

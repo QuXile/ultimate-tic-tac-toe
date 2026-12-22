@@ -1,0 +1,117 @@
+import {
+  drawRateOf, fairnessRates, formatCount, formatElapsed, formatPercent1, percent1, winRateOf,
+  type Player, type WinRateEstimate,
+} from '@uttt/core';
+import type { FairnessSnapshot } from '../fairness';
+import { playerName } from '../settings/format';
+import { ctxOf, hollowAt, type Ctx, type Snap, type WinRateHidden } from './snap';
+
+export function rateHiddenAt(ctx: Ctx, level: number): WinRateHidden {
+  const hidden = ctx.snap.ratesHidden;
+  return hidden === 'trial' && !hollowAt(ctx, level) ? null : hidden;
+}
+
+const unavailable = {
+  idle: '对局未开始，不显示胜率。',
+  trial: '推演胜率已隐藏，可在「评估」中开启。',
+};
+
+function percentages(estimate: WinRateEstimate) {
+  return {
+    p0: percent1(winRateOf(estimate, 0)),
+    p1: percent1(winRateOf(estimate, 1)),
+    draws: percent1(drawRateOf(estimate)),
+  };
+}
+
+export type WinRateView = ReturnType<typeof rateViewOf>;
+
+export function ratePending(estimate?: WinRateEstimate): boolean {
+  return !estimate || estimate.playouts < (estimate.targetGames ?? 0);
+}
+
+export function ratePct(view: WinRateView, player: Player): number | null {
+  return view.ready ? (player === 0 ? view.p0 : view.p1) : null;
+}
+
+export function winRateView(snap: Snap, step = snap.archive.cursor) {
+  return rateViewOf(snap.rates[step], rateHiddenAt(ctxOf(snap), step - 1), snap.rateWall[step]);
+}
+
+export function rateViewOf(estimate: WinRateEstimate | undefined, hidden: WinRateHidden, wallMs?: number) {
+  if (hidden || !estimate) {
+    const title = hidden ? unavailable[hidden] : '等待评估这一步。';
+    return { ready: false, pending: !hidden, p0: 0, p1: 0, draws: 0, title };
+  }
+  const rates = percentages(estimate);
+  if (estimate.decided) {
+    const result = estimate.draws ? '和棋' : `${playerName(rates.p0 > rates.p1 ? 0 : 1)}胜`;
+    return { ready: true, pending: false, ...rates, title: `${result}。对局已结束，无需模拟。` };
+  }
+  const { playouts: n, elapsedMs, wins, draws } = estimate;
+  const duel = estimate.engine === 'duel';
+  const result = (label: string, count: number) => `${label} ${formatPercent1(count / n)}（${formatCount(count)}）`;
+  const spent = wallMs ?? elapsedMs;
+  const title = [
+    duel ? `MCTS 逐手对弈 ${n}/${estimate.targetGames ?? n} 局 · 每步最多模拟 ${formatCount(estimate.movePlayouts!)} 次`
+      : `MCTS 快速模拟 ${formatCount(n)} 次${estimate.truncated ? '（已到时限）' : ''}`,
+    [result('× 胜', wins[0]), result('○ 胜', wins[1]), result('和棋', draws)].join(' · '),
+    `${precision(n, fairnessRates(estimate).halfWidth!)} · 用时 ${spent < 1000 ? Math.round(spent) + ' 毫秒' : formatElapsed(spent)}`,
+    duel ? '两局一组，第二局换边。结果取决于模拟棋力。' : '模拟共享搜索树，实际误差可能更大。',
+  ].join('\n');
+  return { ready: true, pending: ratePending(estimate), ...rates, title };
+}
+
+export function rateSeries(snap: Snap) {
+  const ctx = ctxOf(snap);
+  return Array.from({ length: ctx.branchLength + 1 }, (_, step) => {
+    const hidden = rateHiddenAt(ctx, step - 1);
+    const estimate = hidden ? undefined : snap.rates[step];
+    const rates = estimate ? percentages(estimate) : { p0: null, p1: null, draws: null };
+    return { hidden, pending: !hidden && ratePending(estimate), title: hidden ? unavailable[hidden] : '', ...rates };
+  });
+}
+
+function precision(n: number, halfWidth: number) {
+  return n < 30 ? '样本较少，结果可能大幅变化' : `近似 95% 抽样误差 ±${formatPercent1(halfWidth)}`;
+}
+
+function comparison({ wins, playouts }: FairnessSnapshot) {
+  const difference = wins[0] - wins[1];
+  if (!difference) return '双方胜率持平。';
+  const gap = percent1(Math.abs(difference) / playouts);
+  if (gap === 0) return '双方胜率相差不到 0.1 个百分点。';
+  return `${difference > 0 ? '×' : '○'} 方胜率高 ${gap.toFixed(1)} 个百分点。`;
+}
+
+export function fairnessViewOf(snapshot: FairnessSnapshot, movePlayouts?: number) {
+  const { state, playouts: n, wins, draws, plies, busyMs, elapsedMs } = snapshot;
+  const statusText = state === 'invalid' ? '请先修正规则设置。'
+    : state === 'failed' ? '公平性评估失败。'
+    : n ? '' : movePlayouts ? '正在进行前两局…' : '正在模拟开局…';
+  if (!n) return { statusText, rows: [] };
+
+  const rates = fairnessRates(snapshot);
+  const countsText = (movePlayouts ? `已对弈 ${formatCount(n)} 局` : `已模拟 ${formatCount(n)} 次`)
+    + ` · 共 ${formatCount(plies)} 步`;
+  const precisionText = `用时 ${formatElapsed(elapsedMs)} · ${precision(n, rates.halfWidth!)}`;
+  function row(key: string, player: Player | null, rate: number, count: number) {
+    const label = player === null ? '和棋' : playerName(player);
+    const text = formatPercent1(rate);
+    const pillTip = [
+      `MCTS ${movePlayouts ? '逐手对弈' : '快速模拟'} · ${countsText}`,
+      `${label}${player === null ? '' : '胜'} ${text}（${formatCount(count)}/${formatCount(n)}）`,
+      precision(n, rates.errors[player ?? 2]),
+      `用时 ${formatElapsed(elapsedMs)} · 累计计算 ${formatElapsed(busyMs)}`,
+    ].join('\n');
+    return { key, player, label, bar: rate * 100, text, count: formatCount(count), pillTip };
+  }
+  return {
+    statusText, countsText, precisionText, comparison: n < 30 ? '样本较少，暂不比较双方。' : comparison(snapshot),
+    rows: [
+      row('p0', 0, rates.p0, wins[0]),
+      row('p1', 1, rates.p1, wins[1]),
+      row('draw', null, rates.draw, draws),
+    ],
+  };
+}

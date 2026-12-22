@@ -1,0 +1,7 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+
+# esbuild 需要 postinstall 装平台二进制
+allowBuilds:
+  esbuild: true
