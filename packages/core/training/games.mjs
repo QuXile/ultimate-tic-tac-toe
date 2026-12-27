@@ -8,11 +8,12 @@ import { buildNative, preferredBackend } from './native.mjs';
 import { coreModule, pool, workerCount } from './reference.mjs';
 
 const [command, root, rule] = process.argv.slice(2);
-if (!['run', 'status', 'verify'].includes(command) || !['standard', 'local-lines'].includes(rule)) {
+const teachers = { standard, 'local-lines': scoring, 'cross-lines': scoring.cross };
+if (!['run', 'status', 'verify'].includes(command) || !Object.hasOwn(teachers, rule)) {
   throw Error('请通过 pnpm ai 运行采集工具');
 }
-const points = rule === 'local-lines';
-const { assertPlan, configuration, corpus } = points ? scoring : standard;
+const points = rule !== 'standard';
+const { assertPlan, configuration, corpus } = teachers[rule];
 const database = join(root, 'games.sqlite');
 const readOnly = command !== 'run';
 const batch = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
@@ -43,7 +44,7 @@ if (!readOnly) db.exec(`PRAGMA journal_mode = WAL;
 const current = db.prepare('SELECT * FROM job');
 const savedPlan = JSON.parse(current.get().plan);
 const settings = batch.config;
-const goals = savedPlan?.goals ?? standard.configureBatch(points ? scoring : standard, settings).goals;
+const goals = savedPlan?.goals ?? standard.configureBatch(teachers[rule], settings).goals;
 const total = Object.values(goals).reduce((a, b) => a + b);
 const firstBatch = points && !goals.tactical;
 const counts = db.prepare('SELECT kind, count(*) AS n FROM games GROUP BY kind');
@@ -69,11 +70,11 @@ function status() {
   const session = db.prepare('SELECT * FROM sessions WHERE engine=? ORDER BY started DESC LIMIT 1').get(config?.engine ?? '');
   const added = session ? n - session.completed : 0;
   const running = alive(owner);
-  const label = owner && !running ? '已中断，可继续' : phases[phase];
+  const label = !plan && batch.status === 'running' ? '正在启动' : owner && !running ? '已中断，可继续' : phases[phase];
   console.log(label + (running ? ' · PID ' + owner : ''), n + '/' + total, (100 * n / total).toFixed(2) + '%');
   if (session) console.log(config.backend === 'native' ? '本机加速' : config.backend === 'wasm' ? 'Wasm 搜索' : '通用搜索', '·', session.workers, '个线程，本次生成', added, '局');
   console.log(Object.keys(goals).map(k => labels[k] + ' ' + (byKind[k] || 0) + '/' + goals[k]).join(' · '));
-  if (points && n) scoring.summary(db);
+  if (points && n) scoring.summary(db, rule);
   if (added >= 100 && elapsed > session.elapsed && n < total) {
     const rate = added * 1000 / (elapsed - session.elapsed);
     const minutes = (total - n) / rate / 60;
@@ -177,7 +178,9 @@ try {
     assertPlan(plan, source, core, { replay: true, firstBatch });
     check(core, plan);
   }
+  db.exec('BEGIN');
   status();
+  db.exec('COMMIT');
   if (!readOnly && current.get().phase !== 'complete') process.exitCode = 75;
 } finally {
   lease?.close();

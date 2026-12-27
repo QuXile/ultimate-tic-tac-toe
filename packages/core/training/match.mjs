@@ -12,6 +12,7 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 if (isMainThread) {
   const [out, root] = process.argv.slice(2);
   const { config, id } = read(join(out, 'manifest.json'));
+  assert(/^(standard|local-lines)\//.test(id), '该规则暂不支持教师对战');
   const { start, games, seed, first, second } = config;
   const starts = read(join(root, config.openings, 'openings.json'));
   assert(Array.isArray(starts) && Number.isInteger(start) && start >= 0);

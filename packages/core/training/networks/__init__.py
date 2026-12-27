@@ -1,6 +1,6 @@
 import torch
 
-from workspace import folder, manifest, read, sha
+from workspace import NETWORK_RULES, folder, manifest, read, sha
 
 from .graph import DualNet, ValueNet
 from .local_lines import LocalNet
@@ -8,6 +8,8 @@ from .standard import StandardNet
 
 
 def create(rule, spec):
+    if rule not in NETWORK_RULES:
+        raise ValueError(f"{rule} 尚未接入网络")
     arch, heads = spec["arch"], spec["heads"]
     args = spec["width"], spec["depth"]
     if spec["encoding"] != "graph-v1" or heads not in ("value", "dual"):

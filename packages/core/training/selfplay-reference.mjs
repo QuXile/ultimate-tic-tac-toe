@@ -7,6 +7,7 @@ import { configuration as local } from './scoring.mjs';
 import { buildNative, nativeSearch } from './native.mjs';
 import { coreModule, reference, workerCount } from './reference.mjs';
 
+if (isMainThread) assert(['standard', 'local-lines', undefined].includes(process.argv[4]), '该规则暂不支持自弈');
 const scoring = isMainThread ? process.argv[4] === 'local-lines' : workerData.scoring;
 const source = isMainThread ? coreModule() : workerData.source;
 const core = await import(source);

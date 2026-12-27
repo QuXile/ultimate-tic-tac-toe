@@ -82,9 +82,10 @@ export function reference(core, { plan, search } = {}) {
     if (key && openings.has(key)) return openings.get(key);
     let move;
     if (search) {
-      move = await search(oriented, engine, rng, depth, iterations);
+      move = await search(oriented, engine, rng, depth, iterations, undefined, plan?.strategy);
     } else {
-      const ai = factories[engine].create({ budget: 'work', temperature: 0, exploration: 0.56, depth, nodeLimit: 0, iterations }, undefined, rng);
+      const ai = factories[engine].create({ budget: 'work', temperature: 0, exploration: plan?.exploration ?? 0.56,
+        depth, nodeLimit: 0, iterations, strategy: plan?.strategy }, undefined, rng);
       move = id(ai.selectMove(oriented, oriented.current));
     }
     if (key && openings.size < 16384) openings.set(key, move);
@@ -121,7 +122,9 @@ export function reference(core, { plan, search } = {}) {
     if (!engines) throw Error('起点已经结算');
     const family = transforms.map(map => path.slice(0, 6).map(i => map[i]).join('.')).sort()[0];
     const winner = result.kind === 'win' ? result.winner : 2;
-    return { seed, start, moves: path, engines, family, winner };
+    const row = { seed, start, moves: path, engines, family, winner };
+    if (plan?.strategy === 'cross') Object.assign(row, { local: state.local, spanning: state.spanning });
+    return row;
   }
   return { rule, initial, grid, id, maps: transforms, advance, play };
 }

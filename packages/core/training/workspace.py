@@ -13,7 +13,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[2]
 ROOT = Path(os.environ.get("UTTT_DATA_DIR") or PROJECT / "data").resolve()
-RULES = {"standard": "标准规则", "local-lines": "宫内连线"}
+NETWORK_RULES = {"standard": "标准规则", "local-lines": "宫内连线"}
+RULES = {**NETWORK_RULES, "cross-lines": "跨宫连线"}
 KINDS = {"games": "原始棋谱", "datasets": "训练与评测局面", "labels": "补充标签", "runs": "训练实验",
          "models": "导出模型", "archive": "历史资料", "evaluations": "评测与对照"}
 STATE = {"queued": "待启动", "complete": "已完成", "running": "运行中", "paused": "已暂停", "failed": "中断", "archived": "已归档"}
@@ -106,6 +107,9 @@ def provenance(task):
         h.update(code[name])
         if task == "train":
             required = path.parent == HERE / "networks" or path in (HERE / "data.py", HERE / "targets.py", HERE / "train.py")
+        elif task == "collect":
+            required = (HERE.parent / "src" in path.parents or HERE.parent / "native" in path.parents
+                        or path.parent == HERE and path.suffix == ".mjs")
         else:
             required = HERE.parent in path.parents
         if required:

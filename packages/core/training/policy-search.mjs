@@ -8,6 +8,7 @@ import * as local from './scoring.mjs';
 
 if (isMainThread) {
   const [, , rule, file] = process.argv;
+  assert(['standard', 'local-lines'].includes(rule), '该规则暂不支持策略标注');
   const cfg = JSON.parse(readFileSync(file));
   const jobs = JSON.parse(readFileSync(0));
   const source = coreModule(), core = await import(source);

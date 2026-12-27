@@ -7,8 +7,8 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-from workspace import (HERE, PROJECT, ROOT, RULES, STATE, allocate, ascend, begin, check, check_layout, finish,
-                       folder, index, manifest, now, provenance, read, reference_roles, scan, write)
+from workspace import (HERE, NETWORK_RULES, PROJECT, ROOT, RULES, STATE, allocate, ascend, begin, check,
+                       check_layout, finish, folder, index, manifest, now, provenance, read, reference_roles, scan, write)
 
 TASKS = {
     "collect": ("games", "teacher", "采集分层教师棋谱"),
@@ -52,13 +52,23 @@ def resolve(key):
     return found[0]
 
 
+def check_task(rule, task):
+    if rule not in RULES:
+        raise ValueError(f"请选择规则 {', '.join(RULES)}")
+    if rule not in NETWORK_RULES and task != "collect":
+        raise ValueError(f"{RULES[rule]}目前仅支持教师采集和棋谱校验")
+
+
 def run(job):
     task, cfg = job["task"], job["config"]
     path = folder(job["id"])
     rule = job["id"].split("/")[0]
+    check_task(rule, task)
     if task == "collect":
         node("games.mjs", "run", path, rule)
-        return {"games": cfg["games"]}
+        plan = read(path / "collection.json")
+        return {"games": cfg["games"], **{k: plan[k] for k in (
+            "rule", "backend", "engine", "seed", "goals", "budget", "minimaxChance")}}
     if task == "prepare":
         args = [folder(cfg["source"]), path, cfg["sampling"]]
         args.append(folder(cfg["split"]) if cfg.get("split") else "")
@@ -168,9 +178,10 @@ def start(key, background=False, resume=False):
 def settings(args):
     task = args.action
     kind, base, title = TASKS[task]
-    rule = args.key
-    if rule not in RULES:
-        raise ValueError("请选择 standard 或 local-lines")
+    if args.rule and args.key and args.rule != args.key:
+        raise ValueError("参数中的规则不一致")
+    rule = args.key or args.rule
+    check_task(rule, task)
     recipe = args.recipe or base
     path = Path(recipe) if recipe.endswith(".json") else HERE / "recipes" / rule / (recipe + ".json")
     cfg = read(path) if path.is_file() else {}
@@ -217,7 +228,7 @@ def settings(args):
             defaults[task].update(start=0, depth=9, iterations=100000, opponent="mcts",
                                   opp_visits=128, opp_cpuct=1.5, opp_reuse=True, opponentRole="best")
     optional = {
-        "collect": "budget",
+        "collect": "budget minimaxChance" if rule == "cross-lines" else "budget",
         "prepare": "split exclude",
         "calibrate": "workers",
         "forecast": "limits workers",
@@ -247,6 +258,23 @@ def settings(args):
     unknown = set(cfg) - defaults.get(task, {}).keys() - set(optional.get(task, "").split()) - {"name"}
     if unknown:
         raise ValueError(f"{task} 不支持参数 {', '.join(sorted(unknown))}")
+    if task == "collect":
+        games = cfg["games"]
+        if type(games) is not int or games <= 0 or games % 1000:
+            raise ValueError("分层总局数须为 1000 的正整数倍")
+        if rule == "cross-lines":
+            pilot = games < 100000
+            if pilot:
+                base = "pilot"
+            if "seed" not in explicit:
+                cfg["seed"] = 821000000 if pilot else 822000000
+            chance = cfg.get("minimaxChance", 0)
+            if type(chance) not in (int, float) or not 0 <= chance <= 1:
+                raise ValueError("minimaxChance 应在 0 到 1 之间")
+        if type(cfg["seed"]) is not int or not 0 <= cfg["seed"] < 2**32 - games:
+            raise ValueError("无效采样种子")
+        if "budget" in cfg and not isinstance(cfg["budget"], dict):
+            raise ValueError("budget 需要 JSON 对象，包含 depth、iterations、after、late")
     if task in ("evaluate", "forecast") and cfg["split"] not in ("val", "test"):
         raise ValueError("评测分区应为 val 或 test")
     if task == "calibrate":
@@ -397,15 +425,21 @@ def main():
     if action == "games":
         cmd = args.key or "status"
         rule = args.rule or "standard"
-        if cmd == "start":
-            args.action, args.key, args.background = "collect", rule, True
+        if cmd in ("start", "run") and not args.target:
+            args.action, args.key = "collect", rule
+            args.background = cmd == "start" or args.background
             return settings(args)
-        key = resolve(args.target or f"{rule}/games/teacher-001")
-        if cmd in ("status", "verify"):
+        key = resolve(args.target or f"{rule}/games/{args.id or 'teacher-001'}")
+        batch = manifest(key)
+        if batch["task"] != "collect" or args.rule and not key.startswith(args.rule + "/"):
+            raise ValueError("请选择对应规则的教师采集任务")
+        if cmd == "status":
+            return status(batch)
+        if cmd == "verify":
             return node("games.mjs", cmd, folder(key), key.split("/")[0])
-        if cmd not in ("pause", "resume"):
+        if cmd not in ("pause", "resume", "run"):
             raise ValueError(cmd)
-        action, args.key = cmd, key
+        action, args.key = "resume" if cmd == "run" else cmd, key
     key = resolve(args.key) if args.key else None
     if action in ("list", "status", "verify"):
         if action == "verify" and not (key or args.rule or args.kind):

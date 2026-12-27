@@ -20,7 +20,7 @@ export function configuration(source, core, backend) {
   };
 }
 
-export function configureBatch(plan, { games, seed, budget }) {
+export function configureBatch(plan, { games, seed, budget, minimaxChance = plan.minimaxChance }) {
   assert(Number.isSafeInteger(games) && games > 0 && !(games % 1000), '分层总局数须为 1000 的倍数');
   assert(Number.isSafeInteger(seed) && seed >= 0 && seed + games < 2 ** 32, '无效采样种子');
   const goals = Object.fromEntries(Object.entries(plan.goals).map(([k, v]) => [k, v * games / 100000]));
@@ -30,7 +30,11 @@ export function configureBatch(plan, { games, seed, budget }) {
     }
     assert(Number.isInteger(budget.after) && budget.after >= 0);
   }
-  return { ...plan, version: 2, seed, goals, budget: budget ?? plan.budget };
+  if (minimaxChance !== plan.minimaxChance) {
+    assert(plan.strategy === 'cross' && Number.isFinite(minimaxChance) && minimaxChance >= 0 && minimaxChance <= 1,
+      '只有跨宫采集可自定 Minimax 比例，范围 0 至 1');
+  }
+  return { ...plan, version: 2, seed, goals, minimaxChance, budget: budget ?? plan.budget };
 }
 
 export function verifyCurrent(plan, expected, replay) {
@@ -103,6 +107,7 @@ export function corpus(core, plan) {
     }
     const result = rule.outcome(state, grid);
     assert(result && (result.kind === 'win' ? result.winner : 2) === row.winner, '棋谱终局错误 ' + row.index);
+    return state;
   }
   return { initial, grid, maps, check, complete, replay };
 }

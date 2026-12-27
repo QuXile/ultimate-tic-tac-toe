@@ -8,6 +8,7 @@ import { openingKey } from './corpus.mjs';
 const [out, root] = process.argv.slice(2);
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const { id: key, task, config: cfg } = read(join(out, 'manifest.json'));
+assert(/^(standard|local-lines)\//.test(key), '该规则暂不支持自弈数据预处理');
 const scoring = key.startsWith('local-lines/');
 const dataset = join(root, cfg.dataset);
 const paths = read(join(dataset, 'paths.json'));
