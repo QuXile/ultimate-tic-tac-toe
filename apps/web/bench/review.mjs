@@ -11,9 +11,10 @@ if (!presets.has(rule) || !source) throw Error('需要规则、棋谱文件和�
 const manifest = resolve(dirname(source), 'manifest.json');
 if (source !== '-' && existsSync(manifest) && !JSON.parse(readFileSync(manifest, 'utf8')).id.startsWith(rule + '/'))
   throw Error('规则与棋谱来源不符。');
-const { gameRule: game, createRng, ANY_OPENING, presetSettings, reviewPosition, estimateWinRateMcts,
+const { gameRule: game, createRng, ANY_OPENING, presetSettings, reviewPosition, estimateWinRateMcts, mctsSearch,
   calibrationFor, calibrateMcts } = await load('.', `
   export { reviewPosition } from './packages/core/src/review';
+  export { mctsSearch } from './packages/core/src/ai/mcts';
   export { estimateWinRateMcts } from './packages/core/src/winRate';
   export { calibrationFor, calibrateMcts } from './apps/web/src/lib/ai/calibration';
 `);
@@ -51,6 +52,20 @@ function solve(moves, plies, limit) {
   return solved;
 }
 
+// 跨宫暂时没有专用残局求解器。只接收所有合法落点都有终局证明的搜索结果。
+function crossProof(s) {
+  const values = new Map();
+  for (const move of game.legal(s, grid)) {
+    const child = game.apply(s, grid, move);
+    const outcome = child.settled ?? mctsSearch(game, child, {
+      iterations: work, exploration: .56, temperature: 0, rng: createRng(7334),
+    }).proof;
+    if (!outcome || outcome.kind === 'aborted') return;
+    values.set(move.board * 9 + move.cell, outcome.kind === 'draw' ? .5 : +(outcome.winner === s.current));
+  }
+  return values;
+}
+
 function analyse({ index, moves, start = 0, winner }) {
   const states = [initial];
   for (const id of moves) {
@@ -75,6 +90,7 @@ function analyse({ index, moves, start = 0, winner }) {
       const wdl = calibrateMcts(stats, position.ply, calibration);
       return wdl ? wdl[2 * p] + wdl[1] / 2 : (stats.wins[p] + stats.draws / 2) / stats.playouts;
     };
+    if (rule === 'cross-lines' && i >= Math.max(40, start)) solved[i] = crossProof(s);
     const analysis = i < start ? { choices: [] } : reviewPosition(s, estimate, solved[i]);
     return { id, ...analysis, owners: child.owners, scores: child.scores, next: child.nextBoard };
   }
