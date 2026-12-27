@@ -10,7 +10,7 @@ const [out, root] = process.argv.slice(2);
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const { id: key, task, config: cfg } = read(join(out, 'manifest.json'));
 const { preset } = arenaRules(key);
-const scoring = key.startsWith('local-lines/');
+const scoring = preset !== 'standard-default';
 const dataset = join(root, cfg.dataset);
 const paths = read(join(dataset, 'paths.json'));
 const records = file => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
@@ -19,7 +19,7 @@ const canonical = canonicalizer(maps);
 const family = path => openingKey(maps, path);
 const core = await import(coreModule());
 const rule = core.gameRule;
-const { initial, grid, advance, id } = reference(core, { plan: { rule: preset } });
+const { initial, grid, advance, id, presetMoves } = reference(core, { plan: { rule: preset } });
 const encode = core.graphEncoder(initial), scratch = encode(initial, rule.legal(initial, grid)).nodes;
 
 // 训练帧按行棋方编码，D4 去重键按固定先后手编码。
@@ -80,8 +80,7 @@ function openings() {
   const rng = core.createRng(cfg.seed);
   assert(levels.length && levels.every(n => Number.isInteger(n) && n >= 6 && n < 60));
   const rows = [];
-  const first = rule.create(core.presetSettings(preset));
-  const focus = rule.legal(first, first.grid).map(id);
+  const focus = presetMoves();
   const groups = cfg.balanced ? rule.symmetryGroups(initial, grid, rule.legal(initial, grid)) : null;
   for (let i = 0; i < cfg.count; ++i) {
     const length = levels[i % levels.length];
@@ -142,9 +141,9 @@ function distribution() {
     retained: 0, wdl: [0, 0, 0], policy: 0, maskedLoss: 0, maskedSingle: 0 };
 }
 
-function* gamesOf(batches) {
+function* gamesOf(batches, ruleId) {
   for (const { dir, config, audit } of batches) {
-    assert(config.mode === 'generate' && (scoring ? config.rule === 'scoring-uttt' : config.rule === 'standard-default'));
+    assert(config.mode === 'generate' && config.rule === ruleId);
     const games = records(join(dir, 'games.jsonl')).sort((a, b) => a.id - b.id);
     assert.equal(games.length, config.games);
     assert.equal(games.length, audit.games);
@@ -166,7 +165,7 @@ function prepare(inputs, output) {
   const wdl = new Float32Array(frameCount * 3), policy = new Float32Array(frameCount * 81);
   const strata = scoring ? { preset: distribution(), all: distribution() } :
     { natural: distribution(), wide: distribution(), balanced: distribution() };
-  for (const [i, game] of gamesOf(batches)) {
+  for (const [i, game] of gamesOf(batches, old.plan.rule)) {
     const { prefix, moves, frames, winner } = game;
     assert.equal(i, game.id);
     const stratum = scoring ? i % 5 < 3 ? 'preset' : 'all' : game.stratum;
@@ -257,5 +256,7 @@ function prepare(inputs, output) {
 }
 
 if (task === 'openings') writeFileSync(join(out, 'openings.json'), JSON.stringify(openings()));
-else if (task === 'selfplay') writeFileSync(join(out, 'excluded.json'), JSON.stringify(holdouts().prefixes));
+else if (task === 'selfplay') writeFileSync(join(out, 'sampling.json'), JSON.stringify({
+  preset: scoring ? presetMoves() : [], excluded: holdouts().prefixes,
+}));
 else if (task === 'mix') prepare(cfg.batches.map(key => join(root, key)), out);

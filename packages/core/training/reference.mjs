@@ -126,5 +126,9 @@ export function reference(core, { plan, search } = {}) {
     if (plan?.strategy === 'cross') Object.assign(row, { local: state.local, spanning: state.spanning });
     return row;
   }
-  return { rule, initial, grid, id, maps: transforms, advance, play };
+  function presetMoves() {
+    const start = rule.create(core.presetSettings(preset));
+    return rule.legal(start, start.grid).map(id);
+  }
+  return { rule, initial, grid, id, maps: transforms, advance, play, presetMoves };
 }

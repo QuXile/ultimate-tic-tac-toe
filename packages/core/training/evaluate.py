@@ -172,12 +172,15 @@ def forecast(net, temp, data, frames):
 def exact_score(path, split, net, temp, data):
     _, frames, values, policy, useful = solved(path, data, split)
     probs, logits = forecast(net, temp, data, frames)
-    metrics = scores(probs, values.argmax(1).cpu().numpy())
+    outcome = values.argmax(1).cpu().numpy()
+    metrics = scores(probs, outcome)
     if logits is not None and useful.any():
         ids = np.where(useful.cpu().numpy())[0]
-        best = policy.cpu().numpy()[ids] > 0
-        metrics["decisions"] = len(ids)
-        metrics["optimal"] = best[np.arange(len(ids)), logits[ids].argmax(1)].mean()
+        optimal = policy.cpu().numpy()[ids, logits[ids].argmax(1)] > 0
+        metrics.update(decisions=len(ids), optimal=optimal.mean())
+        for result, name in enumerate(("win", "draw")):
+            chosen = optimal[outcome[ids] == result]
+            metrics[name] = dict(decisions=len(chosen), missed=int((~chosen).sum()))
     return metrics
 
 

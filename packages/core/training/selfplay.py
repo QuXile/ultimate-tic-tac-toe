@@ -141,12 +141,11 @@ def play(job):
             return {"count": len(read(path / "openings.json"))}
     a = SimpleNamespace(**cfg)
     a.mode, a.name = ("generate" if task == "selfplay" else "arena"), path.name
-    a.scoring = rule == "local-lines"
     if a.mode == "generate":
         if not (0 <= a.noise <= 1 and 0 <= a.temperature <= 5 and isinstance(a.until, int) and 0 <= a.until <= 81):
             raise ValueError("自弈采样参数越界")
         starts, a.start, a.opponent = None, 0, None
-        a.schedule = opening_schedule(a.scoring, a.temperature, a.until)
+        a.schedule = opening_schedule(rule != "standard", a.temperature, a.until)
     else:
         starts = read(folder(a.openings) / "openings.json")
         if a.start < 0 or a.games % 2 or a.start + a.games//2 > len(starts):

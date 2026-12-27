@@ -56,7 +56,7 @@ def check_task(rule, task):
     if rule not in RULES:
         raise ValueError(f"请选择规则 {', '.join(RULES)}")
     if rule == "cross-lines" and task not in ("collect", "prepare", "played", "solve", "train", "evaluate", "benchmark",
-                                                "openings", "duel", "match", "export", "parity", "web-duel"):
+                                                "openings", "duel", "selfplay", "mix", "match", "export", "parity", "web-duel"):
         raise ValueError(f"跨宫连线暂未接入 {task}")
 
 
@@ -202,7 +202,7 @@ def settings(args):
     if rule == "cross-lines":
         if task == "prepare":
             defaults[task].update(sampling="dense", exclude=["cross-lines/evaluations/holdout-001"])
-        elif task in ("played", "solve", "evaluate", "benchmark", "openings", "duel", "export"):
+        elif task in ("played", "solve", "evaluate", "benchmark", "openings", "duel", "selfplay", "mix", "export"):
             defaults[task].update(dataset="cross-lines/datasets/dense-002")
     if task == "match":
         defaults[task] = dict(games=60, start=0, seed=1843001, first=dict(engine=0, depth=10), second=dict(engine=1, iterations=65536))
@@ -384,7 +384,12 @@ def settings(args):
         if not args.title:
             title = "空盘与首步诊断，不作独立检验"
     elif task in ("selfplay", "mix", "solve", "openings"):
-        held = manifest(cfg["dataset"])["config"].get("exclude", [])
+        held = list(manifest(cfg["dataset"])["config"].get("exclude", []))
+        for batch in cfg.get("batches", []):
+            game = manifest(batch)
+            if game["task"] != "selfplay":
+                raise ValueError("batches 只能包含自弈批次")
+            held.extend(game["config"].get("exclude", []))
         if held:
             cfg["exclude"] = list(dict.fromkeys([*held, *cfg.get("exclude", [])]))
             parents.extend(held)

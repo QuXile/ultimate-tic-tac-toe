@@ -69,7 +69,8 @@ async function verifyReport(dir, root) {
 const settings = dir => JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
 const plan = settings(dirs[0]);
 assert(['standard-default', 'scoring-uttt', 'scoring-cross-balanced'].includes(plan.rule), '该规则暂不支持自弈');
-const { grid, initial, advance, id } = reference(core, { plan: { rule: plan.rule } });
+const { grid, initial, advance, id, presetMoves } = reference(core, { plan: { rule: plan.rule } });
+const focus = presetMoves();
 const images = rule.legal(initial, grid).map(m => core.symmetricPositions(grid, m.board, m.cell));
 const maps = Array.from({ length: 8 }, (_, i) => images.map(row => row[i]));
 const exact = canonicalizer([maps[0]]), canonical = canonicalizer(maps);
@@ -142,7 +143,6 @@ for (const dir of dirs) {
   assert.equal(ruleId, plan.rule, '请分规则复盘');
   const generate = mode === 'generate';
   const standard = ruleId === 'standard-default';
-  const scoring = ruleId === 'scoring-uttt';
   const meta = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   const saved = verify && JSON.parse(readFileSync(join(dir, 'audit.json'), 'utf8'));
   const stratified = generate && (meta.id.includes('/games/') || Object.keys(saved?.mix?.strata ?? {}).length > 0);
@@ -169,11 +169,11 @@ for (const dir of dirs) {
         const kind = id%5;
         assert.equal(prefix.length, +(kind >= 2));
         assert.equal(stratum, kind === 0 ? 'natural' : kind === 1 ? 'wide' : 'balanced');
-      } else if (scoring) {
+      } else {
         assert.equal(prefix.length, 1);
         assert.equal(stratum, id % 5 < 3 ? 'preset' : 'all');
-        if (id%5 < 3) assert([37, 39, 41, 43].includes(prefix[0]));
-      } else assert(!prefix.length);
+        if (id%5 < 3) assert(focus.includes(prefix[0]), '首手不在预设允许范围内');
+      }
     }
     else {
       const index = start + Math.floor(id / 2);
@@ -185,7 +185,7 @@ for (const dir of dirs) {
     if (stratified) {
       const key = opening(path), n = (frequency.get(key) ?? 0) + 1;
       frequency.set(key, n);
-      assert(n <= (scoring ? 8 : 4) && !pathsD4.has(family(path)), '开局过度集中或棋谱重复');
+      assert(n <= (standard ? 4 : 8) && !pathsD4.has(family(path)), '开局过度集中或棋谱重复');
       const stats = mix.strata[stratum] ??= { xdo: [0, 0, 0], center: 0, retries: 0 };
       stats.xdo[[0, 2, 1][winner]]++;
       stats.center += +(path[0] === 40);
@@ -227,9 +227,10 @@ for (const dir of dirs) {
     classes.set(orbit, (classes.get(orbit) ?? 0) + 1);
   }
   assert.equal(rows.size, games, '未生成完整对局');
-  if (stratified && standard && games % 25 === 0) {
+  const balanced = Math.floor(games / 5) * (standard ? 3 : 2);
+  if (stratified && games % 5 === 0 && balanced % 15 === 0) {
     assert.equal(Object.keys(mix.balanced).length, 15);
-    for (const counts of Object.values(mix.balanced)) assert.equal(counts.reduce((a, b) => a + b), games / 25);
+    for (const counts of Object.values(mix.balanced)) assert.equal(counts.reduce((a, b) => a + b), balanced / 15);
   }
   const common = map => [...map].sort(([a, x], [b, y]) => y - x || a - b).slice(0, 8);
   const [xWins, oWins, draws] = results;

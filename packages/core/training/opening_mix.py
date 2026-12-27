@@ -19,13 +19,13 @@ class OpeningMix:
 
     def __init__(self, batch, log, data, schedule):
         self.schedule = schedule
-        self.scoring = "preset" in schedule
+        plan = read(log.parent / "sampling.json")
+        self.preset = plan["preset"]
         self.sampling = np.zeros((batch, 2), np.float32)
         self.maps = [bytes(m) + bytes(175) for m in read(data / "d4.json")]
         self.orbits = sorted({tuple(sorted(set(m[i] for m in self.maps))) for i in range(81)})
         assert len(self.orbits) == 15
-        protected = read(log.parent / "excluded.json")
-        self.excluded = {self.family(bytes(p[:6])) for p in protected}
+        self.excluded = {self.family(bytes(p[:6])) for p in plan["excluded"]}
         self.paths = set()
         self.families = Counter()
         self.retries = Counter()
@@ -45,15 +45,15 @@ class OpeningMix:
         if attempt >= 256:
             raise RuntimeError("该开局层无法补足，请核查采样配置")
         seed = (seed + attempt*0x85ebca6b) & 0xffffffff
-        if self.scoring and kind < 3:
-            prefix, layer = [(37, 39, 41, 43)[(block*3 + kind)%4]], "preset"
-        elif not self.scoring and kind < 2:
+        if self.preset and kind < 3:
+            prefix, layer = [self.preset[(block*3 + kind) % len(self.preset)]], "preset"
+        elif not self.preset and kind < 2:
             prefix, layer = [], ("natural", "wide")[kind]
         else:
-            index = block*2 + kind-3 if self.scoring else block*3 + kind-2
+            index = block*2 + kind-3 if self.preset else block*3 + kind-2
             turn, group = divmod(index, len(self.orbits))
             orbit = self.orbits[group]
-            prefix, layer = [orbit[turn % len(orbit)]], "all" if self.scoring else "balanced"
+            prefix, layer = [orbit[turn % len(orbit)]], "all" if self.preset else "balanced"
         self.sampling[slot] = self.schedule[layer]
         return prefix, seed, layer
 
@@ -61,7 +61,7 @@ class OpeningMix:
         path = bytes(game["prefix"] + game["moves"])
         key = min(path.translate(m) for m in self.maps)
         family = self.family(path[:6])
-        if family in self.excluded or key in self.paths or self.families[family] >= (8 if self.scoring else 4):
+        if family in self.excluded or key in self.paths or self.families[family] >= (8 if self.preset else 4):
             self.retries[game["id"]] += 1
             return False
         if not opening:
