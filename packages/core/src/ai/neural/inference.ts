@@ -25,7 +25,7 @@ let module: WebAssembly.Module | undefined;
 export function builtinPredictor(bytes: Uint8Array, layout: Layout, dual: boolean): Predictor | undefined {
   let check = 0;
   for (const b of bytes) check = (31 * check + b) >>> 0;
-  const kind = ['graph', 'local-full', 'local-light', 'standard-full', 'standard-light'].indexOf(layout.kernel);
+  const kind = ['graph', 'local-full', 'local-light', 'standard-full', 'standard-light', 'cross-full'].indexOf(layout.kernel);
   if (kind < 0 || layout.check !== check || !!layout.policy !== dual) return;
   if (!module) {
     try { module = compile(__UTTT_INFERENCE__); }
@@ -46,13 +46,14 @@ export function builtinPredictor(bytes: Uint8Array, layout: Layout, dual: boolea
     at += size;
   }
   engine.pack(kind);
-  const input = new Float32Array(memory, engine.features(), 171 * GRAPH_WIDTH);
-  const links = new Int32Array(memory, engine.links(), 822 * 3);
+  const input = new Float32Array(memory, engine.features(), 315 * GRAPH_WIDTH);
+  const links = new Int32Array(memory, engine.links(), 1686 * 3);
   const predict: Predictor = async ({ nodes, edges, cells }, output) => {
     const n = nodes.length / GRAPH_WIDTH, e = edges.length / 3;
     const standard = n === 171 && e === 822;
     const points = n === 163 && e === 774;
-    const supported = kind === 0 ? standard || points : layout.kernel.startsWith('standard-') ? standard : points;
+    const supported = kind === 0 ? standard || points : layout.kernel === 'cross-full' ? n === 315 && e === 1686 :
+      layout.kernel.startsWith('standard-') ? standard : points;
     if (cells.length !== 81 || !supported) {
       throw new Error('内置模型不支持此棋盘。');
     }

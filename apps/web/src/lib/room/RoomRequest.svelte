@@ -18,6 +18,7 @@
       const n = branchLength(archive, request.branch) - request.to;
       return `分支 ${request.branch} 撤至${request.to ? `第 ${request.to} 步` : '开局'}，删除 ${n} 步`;
     }
+    if (request.action === 'forkMove') return `申请从分支 ${request.branch} ${request.at ? `第 ${request.at} 步后` : '开局时'}新建分支，落在第 ${request.board + 1} 宫第 ${request.cell + 1} 格`;
     if (request.action === 'fork') return `从分支 ${request.branch} 第 ${request.at} 步${request.trial ? '进入共同推演' : '新建分支并切换'}`;
     if (request.action === 'switch') return `切换至${isTrialName(request.branch) ? '推演' : '分支'} ${request.branch} 的第 ${branchLength(archive, request.branch)} 步`;
     if (request.action === 'delete') {
@@ -25,6 +26,8 @@
       const n = descendantsOf(archive, request.branch).length - 1;
       return `删除分支 ${request.branch}${n ? ` 及 ${n} 条子分支` : ''}，切回父分支`;
     }
+    if (request.action === 'substitute') return '申请' + (request.fork ? '新建分支后' : '') +
+      '替 AI 落在第 ' + (request.board + 1) + ' 宫第 ' + (request.cell + 1) + ' 格';
     if (request.action === 'swap') return '申请换边';
     if (request.member !== request.from) return `邀请 ${who(request.member)} 执`;
     if (archive.config.seats[request.player].kind === 'ai') return '申请接替 AI 执';

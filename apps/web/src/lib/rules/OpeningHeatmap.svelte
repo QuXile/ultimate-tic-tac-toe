@@ -36,7 +36,10 @@
   });
   const lines = $derived(gridPaths(width, height, grid.cols, grid.rows));
   const excluded = $derived(squares.cells.map(s => masks && !(masks[s.board]! & 1 << s.cell)));
-  const slashes = $derived(squares.cells.map((s, i) => excluded[i] ? `M${s.x + .21} ${s.y + .79}l.58-.58` : '').join(''));
+  const slashes = $derived(squares.cells.map(({ x, y }, i) => {
+    if (!excluded[i]) return '';
+    return prefs.colorBlind ? `M${x + .58} ${y + .92}l.34-.34` : `M${x + .21} ${y + .79}l.58-.58`;
+  }).join(''));
   const tools = $derived(params.ruleTools);
   const map = $derived(rankOpenings(grid, report));
   const bands = $derived(Array.from(map.shades, ([shade, cells]) => ({
@@ -102,10 +105,23 @@
           <pattern id={pattern} width="1" height="1" patternUnits="userSpaceOnUse">
             <circle cx=".5" cy=".5" r=".09" fill="var(--line-strong)"/>
           </pattern>
+          {#if prefs.colorBlind}
+            {#each [0, 1] as player}
+              <pattern id="{pattern}-{player}" width="1" height="1" patternUnits="userSpaceOnUse"
+                fill="none" stroke="var(--fg)" stroke-width=".065" stroke-linecap="round">
+                {#if player === 0}<path d="M.33 .33l.34 .34m0-.34L.33 .67"/>
+                {:else}<circle cx=".5" cy=".5" r=".2"/>{/if}
+              </pattern>
+            {/each}
+          {/if}
         </defs>
         <rect width={width} height={height} fill="url(#{pattern})"/>
         {#each bands as {shade, path} (shade)}
-          <path d={path} fill="color-mix(in srgb, var(--mark-{shade >= 0 ? 0 : 1}) {Math.abs(shade) * 2}%, var(--surface))"/>
+          {const player = $derived(shade >= 0 ? 0 : 1)}
+          <path d={path} fill="color-mix(in srgb, var(--mark-{player}) {Math.abs(shade) * (prefs.colorBlind ? 1.3 : 2)}%, var(--surface))"/>
+          {#if prefs.colorBlind && shade !== 0}
+            <path d={path} fill="url(#{pattern}-{player})"/>
+          {/if}
         {/each}
         <path d={lines.fine} stroke="var(--board-line)" vector-effect="non-scaling-stroke"/>
         <path d={lines.bold} stroke="var(--board-rail)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>

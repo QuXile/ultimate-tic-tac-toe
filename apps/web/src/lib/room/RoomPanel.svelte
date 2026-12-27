@@ -242,7 +242,7 @@
                   <div class="summary">
                     <strong>{game.ruleName} · {game.config.settings.cols}×{game.config.settings.rows} · 分支 {game.liveArchive.branch} · 第 {activeOf(game.liveArchive)} 步</strong>
                     {#if seats !== game.config.seats}
-                      <p>本地模型不会上传。开房后，它的座位改为人类，建议和评估仍可在本机使用。</p>
+                      <p>本地模型不会上传。开房后，它的座位改为人类，建议、评估和评级仍可在本机使用。</p>
                     {/if}
                     {#if seats.some(s => s.kind === 'ai')}
                       <label class="keep"><input type="checkbox" bind:checked={keepAI}/>保留当前 AI</label>

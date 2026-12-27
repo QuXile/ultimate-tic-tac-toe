@@ -10,24 +10,15 @@ import {
   type Option,
   type Snapshot,
   type Player,
-  type WinRateEstimate,
 } from '@uttt/core';
 
-import type { Calibration } from '../ai/calibration';
 import { forkAtOf } from './clock';
 import { blockedIn, reasonIn } from './gate';
 
 export interface Snap extends Omit<Snapshot<unknown>, 'display'> {
   readonly displayOutcome: Snapshot<unknown>['outcome'];
-  readonly rates: readonly (WinRateEstimate | undefined)[];
-  readonly rateWall: readonly (number | undefined)[];
-  readonly ratesHidden: WinRateHidden;
-  readonly calibration: Calibration;
   readonly showAhead: boolean;
 }
-
-export type WinRateHidden = null | 'idle' | 'trial';
-
 
 export interface CellView {
   readonly board: number;

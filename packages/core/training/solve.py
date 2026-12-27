@@ -135,7 +135,9 @@ def distinct_branches(dataset, data, mask, exclude):
     paths = read(dataset / "paths.json")
     for key in exclude:
         path = folder(key)
-        if (path / "test.json").exists():
+        if (path / "starts.json").exists():
+            paths.extend(row["moves"] for row in read(path / "starts.json"))
+        elif (path / "test.json").exists():
             for split in ("select", "test"):
                 file = path / f"{split}.json"
                 if file.exists():

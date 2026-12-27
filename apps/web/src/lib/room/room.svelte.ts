@@ -101,18 +101,21 @@ export class RoomClient {
   get mayPropose(): boolean { return !this.guest || this.mine !== null; }
   get trial(): boolean { return !!this.view && isTrial(this.view.game.archive); }
   get opponent(): boolean { return !!this.view && gameVoters(this.view.places, this.id).length > 0; }
+  get awaitingSubstitute(): boolean { return !!this.view?.requests.some(r => r.action === 'substitute'); }
   get negotiating(): boolean { return !!this.view?.requests.some(r => r.action !== 'sit'); }
   get inviting(): boolean { return !!this.view?.requests.some(r => r.action === 'sit' && r.from === this.id); }
   get needsApproval(): boolean { return this.guest && !!this.view?.options.approveSeats; }
   get sitLabel(): string { return this.needsApproval ? '申请入座' : this.spectator ? '入座' : '移座'; }
   get sitDisabled(): boolean { return this.locked || (this.needsApproval && this.inviting); }
-  get hintRestriction(): string | null {
+  get hintRestriction(): string | null { return this.hintBlock(false); }
+
+  hintBlock(ai: boolean): string | null {
     if (this.connecting || this.offline) return '正在连接房间，建议暂不可用';
     if (this.hostAway) return '正在等待房主重连';
     if (this.view?.options.allowHints === false) {
       return this.host ? '请先在联机设置中允许落子建议' : '房主未开启落子建议';
     }
-    return this.spectator && !(this.host && this.trial) ? '观战时无法查看落子建议' : null;
+    return this.spectator && !(this.host && (this.trial || ai)) ? '观战时无法查看落子建议' : null;
   }
   get ratesAllowed(): boolean { return this.view?.options.allowRates !== false; }
   get canPause(): boolean {
@@ -144,6 +147,10 @@ export class RoomClient {
   occupant(player: Player): Member | undefined {
     const id = this.view?.places[player];
     return id ? this.member(id) : undefined;
+  }
+
+  get canSubstitute(): boolean {
+    return !this.view || !this.waiting && !this.negotiating && (this.host || this.canPause);
   }
 
   controls(player: Player): boolean {

@@ -12,6 +12,7 @@ def layout(path, entry):
     kernel = {
         ("graph-v1", 64, 5): "graph",
         ("local-routes-v1", 64, 5): "local-full",
+        ("cross-routes-v1", 64, 5): "cross-full",
         ("local-routes-v1", 48, 4): "local-light",
         ("standard-routes-v1", 64, 5): "standard-full",
         ("standard-routes-v1", 48, 5): "standard-light",
@@ -45,12 +46,25 @@ def layout(path, entry):
     if route:
         width, depth = spec["width"], spec["depth"]
         hidden = 2*width
-        transpose = tensors.pop(matrices[0])
-        if not (numpy_helper.to_array(transpose) == numpy_helper.to_array(tensors['model.lines']).T).all():
-            raise ValueError(path)
+
+        def line_map(name, shape):
+            matrix = numpy_helper.to_array(tensors[name])
+            matches = {k for k in matrices if k in tensors and tuple(tensors[k].dims) == shape[::-1]}
+            if matrix.shape != shape or len(matches) != 1:
+                raise ValueError(f"{path} 的 {name} 维度不匹配")
+            transpose = tensors.pop(matches.pop())
+            if not (numpy_helper.to_array(transpose) == matrix.T).all():
+                raise ValueError(f"{path} 的 {name} 与转置不匹配")
+
+        line_map('model.lines', (8, 9))
         add('model.lines', 8, 9)
+        channels = 72 if kernel.startswith('standard-') else 32
+        if kernel == "cross-full":
+            channels = 48
+            line_map('model.spanning', (152, 81))
+            del tensors['model.spanning']
         matrices = [k for k in matrices if k in tensors]
-        add(matrices[0], 72 if kernel.startswith('standard-') else 32, width)
+        add(matrices[0], channels, width)
         add('model.project.bias', width)
         parts = (('pair', width, hidden), ('board.0', 3*width, width),
                  ('board.2', width, hidden), ('mix', width, width))
@@ -115,4 +129,4 @@ def layouts(root, models):
 if __name__ == '__main__':
     root = Path('apps/web/models/builtin')
     table = layouts(root, json.loads((root / 'manifest.json').read_text(encoding="utf-8"))["models"])
-    (root / 'layout.json').write_text(json.dumps(table, separators=(',', ':'))+'\n', encoding='utf-8')
+    (root / 'layout.json').write_text(json.dumps(table, separators=(',', ':')) + '\n', encoding='utf-8', newline='\n')

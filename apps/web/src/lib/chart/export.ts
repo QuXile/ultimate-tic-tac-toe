@@ -1,4 +1,4 @@
-import { DOT_LIMIT, PAINT, STROKE, strokeOf, type ChartBlock, type ChartSeries } from './view';
+import { PAINT, STROKE, strokeOf, type ChartBlock, type ChartSeries } from './view';
 import { BOX, PAD, PLOT, boxX, boxY, polylineOf, seriesGeometry, xTicks, yTicks } from './geometry';
 import { MARK_O_R, MARK_STROKE, MARK_X } from '../markGeometry';
 
@@ -18,6 +18,7 @@ const EXPORT = {
 } as const;
 
 interface ExportPalette {
+  readonly colorBlind?: boolean;
   readonly surface: string;
   readonly ink: string;
   readonly ink2: string;
@@ -28,7 +29,7 @@ interface ExportPalette {
   readonly font: string;
 }
 
-export function readPalette(style: CSSStyleDeclaration): ExportPalette {
+export function readPalette(style: CSSStyleDeclaration, colorBlind: boolean): ExportPalette {
   const read = (name: string): string => {
     const value = style.getPropertyValue(name).trim();
     if (value === '') throw new Error(`取不到颜色 ${name}`);
@@ -37,6 +38,7 @@ export function readPalette(style: CSSStyleDeclaration): ExportPalette {
   const font = style.getPropertyValue('--font').trim();
   if (font === '') throw new Error('取不到字体 --font');
   return {
+    colorBlind,
     surface: read('--surface'),
     ink: read('--fg'),
     ink2: read('--fg-2'),
@@ -94,24 +96,6 @@ export async function pngOf(svg: string): Promise<string> {
   if (!context) throw new Error('画布不可用');
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL('image/png');
-}
-
-export function exportName(startedAt: number | null, branch: string, part: string): string {
-  if (startedAt !== null && !Number.isFinite(startedAt)) {
-    throw new Error(`存档的开局时间 ${String(startedAt)} 无效`);
-  }
-  const stamp = startedAt === null ? [] : [stampOf(startedAt)];
-  return `uttt-chart-${[...stamp, safePart(branch), safePart(part)].join('-')}.png`;
-}
-
-function stampOf(ms: number): string {
-  const at = new Date(ms);
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return `${String(at.getFullYear())}${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}`;
-}
-
-function safePart(raw: string): string {
-  return raw.replace(/[\\/:*?"<>|\s]+/g, '_');
 }
 
 function titleOf(block: ChartBlock, top: number, palette: ExportPalette): string {
@@ -205,24 +189,27 @@ function plotOf(block: ChartBlock, steps: number, palette: ExportPalette, top: n
   }
 
   for (const series of block.series) {
-    const geometry = seriesGeometry(series, block);
+    const geometry = seriesGeometry(series, block, palette.colorBlind);
     const color = colorOf(series, palette);
-    // 走右轴、以及"和棋"那条：虚线 —— 线型与线宽都取自 `chart/view.ts`（与屏幕上的行内属性是同一份）
     const stroke = strokeOf(series);
     const paint = `fill="none" stroke="${escapeAttr(color)}" stroke-width="${String(stroke.width)}" stroke-linecap="round" stroke-linejoin="round"` +
       (stroke.dash === null ? '' : ` stroke-dasharray="${stroke.dash}"`);
     for (const run of geometry.runs) {
       if (run.length < 2) continue;
-      // 与屏幕同一处（`chart/geometry.ts` 的 `polylineOf`）
       parts.push(`<polyline points="${polylineOf(run)}" ${paint} />`);
     }
-    // 圆点：与屏幕同一条判据（`DOT_LIMIT` 以内画全部点，长了就只画孤点）
-    for (const [x, y] of steps + 1 <= DOT_LIMIT ? geometry.dots : geometry.isolated) {
-      parts.push(`<circle cx="${String(boxX(x))}" cy="${String(boxY(y))}" r="${String(PAINT.dotR)}" fill="${escapeAttr(color)}" />`);
+    for (const { x, y, ring } of geometry.dots) {
+      const cx = boxX(x), cy = boxY(y), r = PAINT.dotR;
+      const dot = ring
+        ? `fill="${escapeAttr(palette.surface)}" stroke="${escapeAttr(color)}" stroke-width="${PAINT.ringWidth}"`
+        : `fill="${escapeAttr(color)}"`;
+      if (block.key === 'loss') parts.push(`<line x1="${cx}" x2="${cx}" y1="${boxY(0)}" y2="${cy}" stroke="${escapeAttr(color)}" stroke-width="2" opacity=".55"/>`);
+      parts.push(geometry.square
+        ? `<rect x="${cx-r}" y="${cy-r}" width="${2*r}" height="${2*r}" ${dot}/>`
+        : `<circle cx="${cx}" cy="${cy}" r="${r}" ${dot}/>`);
     }
   }
 
-  // 整块没有曲线时（未开局 / 推演 / 估算关掉）：把那一句说明画在绘图区正中 —— 与屏幕说的是同一句话
   if (block.series.length === 0 && block.emptyText !== '') {
     parts.push(
       `<text x="${String(PAD.left)}" y="${String(PAD.top + PLOT.h / 2)}" font-size="${String(EXPORT.noteSize)}" ` +

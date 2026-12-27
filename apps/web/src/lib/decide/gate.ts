@@ -1,6 +1,5 @@
 import { asBoardId, asCellId, atBranchEnd, cellIndex, type BoardBan } from '@uttt/core';
 import { playerName } from '../settings/format';
-import { currentSeat, primaryAction } from './status';
 import type { Ctx, Snap } from './snap';
 
 type ReasonKind =
@@ -11,10 +10,6 @@ type ReasonKind =
   | 'over'
   | 'reviewing'
   | 'idle'
-  | 'paused'
-  | 'ai-thinking'
-  | 'ai-staged'
-  | 'ai-turn'
   | 'stuck'
   | 'not-routed'
   | 'illegal'
@@ -30,40 +25,16 @@ const STOPPED_TEXT = '对局中断。可按「继续」重试或更换棋手。'
 
 export function blockedIn(snap: Snap, trial: boolean): Reason | null {
   const { archive } = snap;
-  if (snap.error !== null) {
-    return { kind: 'stopped', message: STOPPED_TEXT, detail: snap.error };
-  }
   if (snap.displayOutcome !== null) {
     return { kind: 'over', message: '本局已结束，可在棋谱中回看。' };
   }
-
-  if (snap.run !== 'playing') {
-    const label = primaryAction(snap).label;
-    const lead = label === '开始' ? '对局未开始' : label === '重新开始' ? '本局已结束' : '对局已暂停';
-    return {
-      kind: snap.run === 'idle' ? 'idle' : 'paused',
-      message: `${lead}，按「${label}」后落子。`,
-    };
-  }
-
   if (snap.reviewing || !atBranchEnd(archive)) {
-    return {
-      kind: 'reviewing',
-      message: trial
-        ? `正在回看推演第 ${archive.cursor} 步，回到最新一步后可继续试走。`
-        : `正在回看第 ${archive.cursor} 步，回到最新一步后可继续落子。`,
-    };
+    return trial ? { kind: 'reviewing', message: '不能在推演中再建分支。请回到推演末尾继续试走。' } : null;
   }
-
-  if (!trial && snap.legal.length > 0) {
-    const seat = currentSeat(snap);
-    if (seat?.kind === 'ai') {
-      if (snap.thinking) return { kind: 'ai-thinking', message: 'AI 思考中，无需操作。' };
-      if (snap.staged) return { kind: 'ai-staged', message: 'AI 思考完成，无需操作。' };
-      return { kind: 'ai-turn', message: '轮到 AI 落子，无需操作。' };
-    }
+  if (!trial && archive.config.seats[snap.current].kind === 'ai') {
+    return snap.run === 'idle' ? { kind: 'idle', message: '首手由 AI 执子，开局后可替它落子。' } : null;
   }
-  return null;
+  return snap.error === null ? null : { kind: 'stopped', message: STOPPED_TEXT, detail: snap.error };
 }
 
 export function banLabel(ban: BoardBan) {

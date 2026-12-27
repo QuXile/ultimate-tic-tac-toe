@@ -29,7 +29,7 @@ export function modelAssets(dev: boolean): Plugin {
     configureServer(server) {
       server.middlewares.use('/models', (req, res, next) => {
         const path = files.get(req.url?.split('?')[0]?.slice(1) ?? '');
-        if (path && req.method === 'GET') serveModel(path, res);
+        if (path && (req.method === 'GET' || req.method === 'HEAD')) serveModel(path, res);
         else next();
       });
     },

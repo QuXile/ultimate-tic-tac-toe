@@ -1,13 +1,14 @@
 import {
   PREFS_KEY, gameRule, appSettingDefaults, normalizeAppSettings,
   resolveAiSettings, resolveAppSettings, validateConfig, withDefaults,
-  type AIFactory, type AISeat, type AnyRule, type NamedPreset, type Seat, type Seats, type Settings,
+  type AIFactory, type AISeat, type AnyRule, type NamedPreset, type Player, type Seat, type Seats, type Settings,
 } from '@uttt/core';
-import { params, type SeatTarget } from './params.svelte';
+import { params } from './params.svelte';
+import { checkedRating, ratingDefaults } from './ai/ratingSettings';
 import { readPresets } from './settings/presets';
 import { browserStorage, readValues, record } from './storage';
 
-function aiKey(target: SeatTarget, ai: string): string {
+function aiKey(target: Player, ai: string): string {
   return `${target}:${ai}`;
 }
 
@@ -30,13 +31,13 @@ function readSeats(rule: AnyRule, raw: unknown): Seats {
 class Prefs {
   settings = $state.raw<Settings>(gameRule.defaults());
   seats = $state.raw<Seats>(readSeats(gameRule, null));
-  hint = $state.raw<AISeat>()!;
   presets = $state.raw<Record<string, readonly NamedPreset[]>>({});
+  rating = $state.raw<Settings>(ratingDefaults);
   appSettings = $state.raw<Settings>(appSettingDefaults());
   options = $derived(resolveAppSettings(this.appSettings));
   readonly draft = $derived(validateConfig(gameRule, this.settings, this.seats));
   dark = $state(false);
-  calibration = $state(true);
+  colorBlind = $state(false);
   readonly #aiSettings: Record<string, Settings> = {};
   #validSettings: Settings = this.settings;
 
@@ -49,14 +50,16 @@ class Prefs {
     }
 
     for (const [group, list] of Object.entries(record(saved['presets']))) this.presets[group] = readPresets(list);
-    for (const [key, value] of Object.entries(record(saved['aiSettings']))) this.#aiSettings[key] = readValues(value);
+    for (const [key, value] of Object.entries(record(saved['aiSettings']))) {
+      if (/^[01]:/.test(key)) this.#aiSettings[key] = readValues(value);
+    }
     this.settings = this.#validSettings = withDefaults(gameRule.settings(), readValues(saved['settings']));
     this.seats = readSeats(gameRule, saved['seats']);
-    const engine = gameRule.ais.find(ai => ai.id === saved['hintEngine']) ?? gameRule.ais.find(ai => ai.id === 'mcts')!;
-    this.hint = this.aiSeat('hint', engine);
+    const rating = checkedRating(readValues(saved['rating']));
+    if (rating.ok) this.rating = rating.values;
     this.appSettings = normalizeAppSettings(saved as Settings);
     this.dark = saved['dark'] === true;
-    this.calibration = saved['calibration'] !== false;
+    this.colorBlind = saved['colorBlind'] === true;
   }
 
   setAppSettings(changes: Settings): void {
@@ -64,8 +67,10 @@ class Prefs {
     this.save();
   }
 
-  setCalibration(enabled: boolean): void {
-    this.calibration = enabled;
+  setRating(changes: Settings): void {
+    const next = checkedRating({ ...this.rating, ...changes });
+    if (!next.ok) return;
+    this.rating = next.values;
     this.save();
   }
 
@@ -84,16 +89,10 @@ class Prefs {
     return true;
   }
 
-  aiSeat(target: SeatTarget, factory: AIFactory): AISeat {
+  aiSeat(target: Player, factory: AIFactory): AISeat {
     const stored = this.#aiSettings[aiKey(target, factory.id)];
     const settings = resolveAiSettings(factory, stored);
     return { kind: 'ai', aiId: factory.id, settings };
-  }
-
-  setHint(seat: AISeat): void {
-    this.hint = seat;
-    this.#aiSettings[aiKey('hint', seat.aiId)] = seat.settings;
-    this.save();
   }
 
   setSeats(seats: Seats): void {
@@ -108,8 +107,9 @@ class Prefs {
   save(presets = this.presets) {
     try {
       browserStorage.setItem(PREFS_KEY, JSON.stringify({
-        settings: this.#validSettings, seats: this.seats, hintEngine: this.hint.aiId,
-        presets, aiSettings: this.#aiSettings, dark: this.dark, calibration: this.calibration,
+        settings: this.#validSettings, seats: this.seats,
+        presets, rating: this.rating, aiSettings: this.#aiSettings,
+        dark: this.dark, colorBlind: this.colorBlind,
         ...this.appSettings,
       }));
       return true;

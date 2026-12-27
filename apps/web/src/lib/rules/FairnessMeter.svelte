@@ -91,10 +91,6 @@
   .summary > span:first-child { display: flex; align-items: center; gap: 6px; margin-right: auto; font-weight: 600; color: var(--fg); white-space: nowrap; }
   .summary > span:first-child :global(svg) { color: var(--accent); }
   .reading { display: contents; }
-  .summary:hover:enabled, .summary[aria-expanded=true]:enabled { background: var(--accent-soft); color: var(--accent-strong); }
-  .summary[aria-expanded=true] { box-shadow: inset 3px 0 var(--accent); }
-  .summary > :global(svg) { flex: none; transition: transform var(--dur); }
-  .summary:hover:enabled > :global(svg) { transform: translateX(-2px); }
   small { font-size: var(--fs-xs); }
   @container (max-width: 355px) {
     .summary { font-size: var(--fs-xs); gap: 4px; padding-inline: 6px; }

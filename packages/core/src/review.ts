@@ -1,105 +1,247 @@
-import type { Position } from './engine';
-import { cellIndex } from './grid';
-import { commonRules as rule } from './mechanics/moves';
-import type { Move, Player } from './types';
-import { other } from './types';
+import type { ModelPrediction } from './types';
 
-type OutcomeScore = 0 | 0.5 | 1;
-type Estimate = (child: Position, player: Player, round: number) => number;
-type Line = { reply: number; finish: number | null };
-interface Evidence {
-  score?: OutcomeScore;
-  lines?: Line[];
-  concedes?: boolean;
-  losingReply?: number;
+export type Probabilities = ModelPrediction['probabilities'];
+
+export const GRADE_NAMES = {
+  best: '最佳', excellent: '优秀', good: '良好', inaccuracy: '不精确',
+  mistake: '失误', blunder: '严重失误', forced: '强制', equal: '同结果', unrated: '未定',
+} as const;
+export type Grade = keyof typeof GRADE_NAMES;
+export const LOSS_LIMITS = [2, 5, 10, 20] as const;
+
+export type RatingMethod =
+  | { engine: 'mcts'; strategy: string; iterations: number; weakIterations: number }
+  | { engine: 'gnn'; model: string; symmetric: boolean; visits: number; exploration: number };
+
+export interface RatingOptions {
+  method: RatingMethod;
+  proofNodes: number;
+  share: number;
+  stepMs: number;
+  totalMs: number;
 }
 
-function result(s: Position, p: Player) {
-  if (s.settled?.kind === 'win') return s.settled.winner === p ? 1 : 0;
-  if (s.settled?.kind === 'draw') return .5;
+export interface RatingPolicy {
+  reversal: number;
+  tolerance: number;
 }
 
-// 穷举对手的每个应手。找到一条可赢的变化，并不能排除其他防守。
-function tactics(child: Position, p: Player): Evidence {
-  const score = result(child, p);
-  if (score !== undefined) return { score };
-  const grid = child.grid;
-  const id = (m: Move) => cellIndex(grid, m.board, m.cell);
-  const lines: Line[] = [];
-  let forced = true, concedes = true;
-  for (const reply of rule.legal(child, grid)) {
-    const next = rule.apply(child, grid, reply);
-    const end = result(next, p);
-    if (end === 0) return { score: 0, losingReply: id(reply) };
-    if (!forced) continue;
-    if (next.owners[reply.board] !== other(p) || child.owners[reply.board] === other(p)) concedes = false;
-    const finish = next.settled ? null : rule.legal(next, grid).find(m => result(rule.apply(next, grid, m), p) === 1);
-    if (end !== 1 && !finish) forced = false;
-    else lines.push({ reply: id(reply), finish: finish ? id(finish) : null });
+interface Scores {
+  rates?: Probabilities;
+  msPerPlayout?: number;
+  correction?: { rates: Probabilities; estimate: number; first: number; second: number };
+  rawRates?: Probabilities;
+  weak?: number;
+  impressions?: number[];
+  estimate?: number;
+  first?: number;
+  second?: number;
+}
+
+export interface Estimates {
+  values: Scores[];
+  proven?: number[];
+  units: number;
+  weakUnits: number;
+}
+
+export interface Proof {
+  bounds: ([low: number, high: number, steps?: number] | undefined)[];
+  nodes: number;
+}
+
+export interface RatingCandidate extends Scores {
+  id: number;
+  low: number;
+  high: number;
+  score?: number;
+  exact: boolean;
+  steps?: number;
+  propagated?: boolean;
+}
+
+export interface RatingAnalysis {
+  choices: RatingCandidate[];
+  proved: number;
+  nodes: number;
+  units: number;
+  weakUnits: number;
+  elapsedMs: number;
+}
+
+type Reason = 'equal' | 'flat' | 'shallow' | 'unstable' | 'incomplete' | 'conflict';
+export interface Assessment {
+  actual: RatingCandidate;
+  best?: RatingCandidate;
+  grade: Grade;
+  brilliant: boolean;
+  tempo?: 'fastest' | 'longest';
+  exact: boolean;
+  loss: number | null;
+  reason?: Reason;
+  checks?: readonly [number, number];
+}
+
+export interface RatedStep extends Assessment {
+  analysis: RatingAnalysis;
+  choices: Assessment[];
+}
+
+function candidate(id: number, data: Scores, low: number, high: number, steps?: number): RatingCandidate {
+  if (low > high) throw Error('同一局面的终局证明冲突，请重新分析。');
+  const exact = low === high;
+  const bound = (v?: number) => exact ? low : v === undefined ? undefined : Math.max(low, Math.min(high, v));
+  return { id, ...data, low, high, exact, steps, score: bound(data.estimate ?? data.weak), first: bound(data.first), second: bound(data.second) };
+}
+
+function timing(c: RatingCandidate) {
+  return !c.steps || c.score === .5 ? 0 : c.score === 1 ? 1 / c.steps : c.steps;
+}
+
+function compare(a: RatingCandidate, b: RatingCandidate) {
+  // 同为零分时，尚未排除保和机会的走法优先于已证必负。
+  return (b.score ?? -1) - (a.score ?? -1) || (a.score === 0 ? +a.exact - +b.exact : +b.exact - +a.exact) ||
+    timing(b) - timing(a) || a.id - b.id;
+}
+
+export function combineRatings(ids: number[], proof: Proof | undefined, estimates: Estimates, elapsedMs: number): RatingAnalysis {
+  const { values, units, weakUnits } = estimates;
+  let proved = 0;
+  const choices = ids.map((id): RatingCandidate => {
+    const verdict = estimates.proven?.[id];
+    const [lower, upper, steps] = proof?.bounds[id] ?? [0, 1];
+    const c = candidate(id, values[id] ?? {}, Math.max(lower, verdict ?? 0), Math.min(upper, verdict ?? 1), steps);
+    if (c.exact) proved++;
+    return c;
+  });
+  choices.sort(compare);
+  return { choices, proved, nodes: proof?.nodes ?? 0, units, weakUnits, elapsedMs };
+}
+
+// 校准改变排序与评分，不改变样本或证明。始终由原始分析投影，切换时不重复校准。
+export function calibrateAnalysis(analysis: RatingAnalysis): RatingAnalysis {
+  if (!analysis.choices.some(c => c.correction)) return analysis;
+  const choices = analysis.choices.map(c => c.correction
+    ? candidate(c.id, { ...c, ...c.correction, correction: undefined, rawRates: c.rates }, c.low, c.high, c.steps)
+    : c);
+  return { ...analysis, choices: choices.sort(compare) };
+}
+
+export function retainProofs(analysis: RatingAnalysis, previous?: RatingAnalysis): RatingAnalysis {
+  if (!previous) return analysis;
+  const known = new Map(previous.choices.map(c => [c.id, c]));
+  const choices = analysis.choices.map(c => {
+    const old = known.get(c.id);
+    if (!old) return c;
+    const low = Math.max(c.low, old.low), high = Math.min(c.high, old.high);
+    return candidate(c.id, c, low, high, c.steps ?? old.steps);
+  });
+  return { ...analysis, choices: choices.sort(compare), proved: choices.filter(c => c.exact).length };
+}
+
+function bestTempo(choices: RatingCandidate[], best: RatingCandidate): Assessment['tempo'] {
+  if (!best.exact || !best.steps || best.score === .5) return;
+  let different = false;
+  for (const c of choices) {
+    if (c.high < best.score!) continue;
+    if (!c.exact || !c.steps) return;
+    if (c.steps !== best.steps) different = true;
   }
-  return forced && lines.length ? { score: 1, lines, concedes } : {};
+  if (different) return best.score === 1 ? 'fastest' : 'longest';
 }
 
-function band(loss: number) {
-  return loss < .02 ? '接近最佳' : loss < .05 ? '好棋' : loss < .1 ? '不精确' : loss < .2 ? '失误' : '严重失误';
+function band(loss: number): Grade {
+  const delta = loss * 100 + 1e-9;
+  const [good, inaccuracy, mistake, blunder] = LOSS_LIMITS;
+  return loss === 0 ? 'best' : delta < good ? 'excellent' : delta < inaccuracy ? 'good' :
+    delta < mistake ? 'inaccuracy' : delta < blunder ? 'mistake' : 'blunder';
 }
 
-// 求解器必须给出整组合法走法的结果。估计和证明都从落子方的视角计分。
-export function reviewPosition(s: Position, estimate: Estimate, solved?: ReadonlyMap<number, OutcomeScore>) {
-  const { grid, current: p } = s;
-  if (s.settled) throw Error('对局已经结束。');
-  const legal = rule.legal(s, grid);
-  if (solved && solved.size !== legal.length) throw Error('求解结果与合法走法不符。');
-  let bestA = 0, bestB = 0;
-  const groups = rule.symmetryGroups(s, grid, legal);
-  const choices = groups.flatMap(group => {
-    let shared: [number, number] | undefined;
-    return group.map(move => {
-      const id = cellIndex(grid, move.board, move.cell);
-      const child = rule.apply(s, grid, move);
-      const proof = tactics(child, p);
-      const known = solved?.get(id);
-      if (solved && (known === undefined || proof.score !== undefined && proof.score !== known))
-        throw Error('战术结论、合法走法与求解结果不一致。');
-      const exact = known ?? proof.score;
-      const [a, b] = exact === undefined
-        ? shared ??= [estimate(child, p, 0), estimate(child, p, 1)] : [exact, exact] as const;
-      if (!(a >= 0 && a <= 1 && b >= 0 && b <= 1)) throw Error('落子估值超出范围。');
-      bestA = Math.max(bestA, a);
-      bestB = Math.max(bestB, b);
-      const lines = child.local[p] + child.spanning[p] - s.local[p] - s.spanning[p];
-      const tags: string[] = [];
-      if (proof.lines) tags.push('三手内必胜');
-      if (proof.concedes) tags.push('让宫制胜');
-      if (child.end === 'unavailable') tags.push('主动结算');
-      if (lines > 1) tags.push('一手多线');
-      if (child.settled && exact === 1) tags.push('直接获胜');
-      return { id, a, b, score: (a + b) / 2, exact: exact !== undefined, tags, lines: proof.lines, losingReply: proof.losingReply };
-    });
-  });
-  const complete = choices.every(c => c.exact);
-  const best = Math.max(...choices.map(c => c.score));
-  const top = choices.filter(c => c.score === best);
-  const same = complete && top.length === choices.length;
-  const bestKnown = complete || top.some(t => t.exact && t.score === 1);
-  const rated = choices.map(({ a, b, ...c }) => {
-    const loss = best - c.score;
-    const proven = c.exact && bestKnown;
-    const tags = c.tags;
-    let grade: string;
-    if (choices.length === 1) grade = '强制';
-    else if (same) grade = best === 0 ? '已无解' : '结果相同';
-    else if (proven) {
-      grade = loss ? '严重失误' : '最佳';
-      if (loss) tags.unshift(best === 1 ? '错失胜机' : '痛失和局');
-      else if (complete && top.length === 1) tags.unshift(best === 1 ? '唯一胜着' : '唯一保和');
-      if (loss && c.losingReply !== undefined) tags.push('漏防');
-      if (!loss && complete && top.length === 1 && c.lines && tags.includes('让宫制胜')) grade = '妙手候选';
-    } else {
-      const unstable = Math.abs((bestA - a) - (bestB - b)) >= .05;
-      grade = unstable ? '待复核' : band(loss);
+// 初看和复查只在各自内部比较。要求真正反超初看首选，排除并列与微小波动。
+function isBrilliant(choices: RatingCandidate[], move: RatingCandidate, exact: boolean, gap: number) {
+  if (!gap || move.weak === undefined || choices.some(c => c.weak === undefined || c.score === undefined)) return false;
+  const high = Math.max(...choices.map(c => c.weak!));
+  if (high - move.weak + 1e-10 < gap) return false;
+  return choices.every(c => {
+    if (c === move) return true;
+    const favorite = c.weak === high;
+    if (favorite && c.impressions && move.impressions) {
+      const samples = move.impressions;
+      if (c.impressions.filter((v, i) => v - samples[i]! >= gap / 2).length < 3) return false;
     }
-    return { ...c, grade, proven, loss: same || choices.length === 1 ? null : loss };
+    const lead = favorite ? gap : Math.min(.05, gap);
+    if (move.score! - c.score! + 1e-10 < lead) return false;
+    if (exact) return c.exact;
+    return move.first !== undefined && move.second !== undefined && c.first !== undefined && c.second !== undefined &&
+      move.first - c.first + 1e-10 >= lead && move.second - c.second + 1e-10 >= lead;
   });
-  return { complete, best, choices: rated.sort((a, b) => b.score - a.score || a.id - b.id) };
+}
+
+export function assessMoves(analysis: RatingAnalysis, policy: RatingPolicy): Assessment[] {
+  const { choices, proved } = analysis;
+  const best = choices[0];
+  if (!best) return [];
+  if (choices.length === 1) return [{ actual: best, best, grade: 'forced', brilliant: false, exact: best.exact, loss: null }];
+  const full = proved === choices.length;
+  const optimal = best.exact && choices.every(c => c.high <= best.score!);
+  const preferred = optimal && bestTempo(choices, best);
+  const incomplete = choices.some(c => c.score === undefined);
+  const shallow = choices.some(c => !c.exact && c.estimate === undefined);
+  const tied = best.score === choices.at(-1)!.score;
+  const checked = choices.every(c => c.first !== undefined && c.second !== undefined);
+  const first = checked ? Math.max(...choices.map(c => c.first!)) : 0;
+  const second = checked ? Math.max(...choices.map(c => c.second!)) : 0;
+
+  return choices.map((actual): Assessment => {
+    const exact = actual.exact && optimal;
+    const tempo = preferred && actual.score === best.score && actual.steps === best.steps ? preferred : undefined;
+    let checks: [number, number] | undefined;
+    const skip = (reason: Reason): Assessment => ({
+      actual, grade: reason === 'equal' ? 'equal' : 'unrated', brilliant: false, tempo, exact, reason, checks, loss: null,
+    });
+    if (!exact && incomplete) return skip('incomplete');
+    if (!exact && shallow) return skip('shallow');
+    if ((full || !exact) && tied) return skip(full ? 'equal' : 'flat');
+    if (!exact && checked) {
+      checks = [first - actual.first!, second - actual.second!];
+      if (Math.abs(checks[0] - checks[1]) > policy.tolerance + 1e-10) return skip('unstable');
+    }
+    const loss = best.score! - actual.score!;
+    // 只解出比较双方中的一着时，不能仅靠替换它的分数把实着判成失误。
+    const mistake = LOSS_LIMITS[2] / 100;
+    if (!exact && actual.exact !== best.exact && loss + 1e-10 >= mistake &&
+        best.estimate !== undefined && actual.estimate !== undefined && best.estimate - actual.estimate + 1e-10 < mistake)
+      return skip('conflict');
+    const deepEnough = !actual.impressions || actual.impressions.length === 4 && (exact || analysis.units >= 3 * analysis.weakUnits);
+    const brilliant = actual === best && deepEnough && isBrilliant(choices, actual, exact, policy.reversal);
+    return { actual, best, grade: band(loss), brilliant, tempo, exact, loss, checks };
+  });
+}
+
+// 只沿当前分支的连续实着反推。对方可以任选应手，两端都要取对方能达到的最大值。
+export function propagateProofs(entries: readonly (RatedStep | undefined)[], policy: RatingPolicy) {
+  const result = entries.slice();
+  for (let i = result.length - 2; i >= 0; i--) {
+    const step = result[i], replies = result[i + 1]?.analysis.choices;
+    if (!step || step.actual.exact || !replies?.length) continue;
+    const { actual } = step;
+    const low = Math.max(actual.low, 1 - Math.max(...replies.map(c => c.high)));
+    const high = Math.min(actual.high, 1 - Math.max(...replies.map(c => c.low)));
+    if (low > high || low === actual.low && high === actual.high) continue;
+    const updated = candidate(actual.id, actual, low, high);
+    updated.propagated = true;
+    const analysis = {
+      ...step.analysis, proved: step.analysis.proved + Number(updated.exact),
+      choices: step.analysis.choices.map(c => c.id === actual.id ? updated : c).sort(compare),
+    };
+    const choices = assessMoves(analysis, policy);
+    result[i] = { analysis, choices, ...choices.find(c => c.actual === updated)! };
+  }
+  return result;
+}
+
+export function assessMove(analysis: RatingAnalysis, id: number, policy: RatingPolicy): Assessment {
+  const result = assessMoves(analysis, policy).find(c => c.actual.id === id);
+  if (!result) throw Error('实着不在本局面的合法落点中。');
+  return result;
 }

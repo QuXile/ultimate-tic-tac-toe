@@ -1,8 +1,10 @@
 import type { Player } from '@uttt/core';
 
-export type SeatTarget = Player | 'hint';
-export type EvaluationTarget = 'default' | 'rates' | 'fairness' | 'heatmap';
-export type Detail = Player | 'fairness' | 'opening' | 'routing' | 'weights' | 'wins' | 'settling' | 'review';
+export type EvaluationTarget = 'rating' | 'fairness' | 'heatmap';
+export type AiTarget = Player | EvaluationTarget;
+export type Detail = Player | 'fairness' | 'opening' | 'routing' | 'weights' | 'wins' | 'settling' | 'review' | 'rating' | 'chart'
+  | 'method' | 'budget' | 'automation' | 'odds' | 'suggestions' | 'marks' | 'parameters' | 'search' | 'target'
+  | 'appearance' | 'play' | 'playback' | 'communication' | 'assistance' | 'access';
 
 type BannerKind = 'notice' | 'warning' | 'error';
 
@@ -15,7 +17,7 @@ interface Banner {
   readonly detail?: string;
 }
 
-type PanelKind = 'none' | 'rules' | 'settings' | 'saves' | EvaluationTarget | SeatTarget;
+type PanelKind = 'none' | 'rules' | 'settings' | 'saves' | AiTarget;
 
 interface ConfirmRequest {
   readonly player?: Player;
@@ -39,34 +41,26 @@ function ruleTools() {
 
 class Params {
   panel = $state<PanelKind>('none');
-  editorParent = $state<'none' | 'rules' | 'settings'>('none');
+  editorParent = $state<'none' | 'rules' | 'settings' | 'rating'>('none');
   inspectRules = $state(false);
-  detail = $state<{ name: Detail; pinned: boolean } | null>(null);
+  detail = $state.raw<{ name: Detail; pinned: boolean } | null>(null);
   ruleTools = $state(ruleTools());
+  networkSettings = $state(false);
   panelScroll = 0;
   panelTrigger: Element | null = null;
   banner = $state.raw<Banner | null>(null);
   confirm = $state<ConfirmRequest | null>(null);
-  chartOpen = $state(false);
+  #returnDetail: Detail | undefined;
   get evaluation() {
-    return this.panel === 'default' || this.panel === 'rates' || this.panel === 'fairness' || this.panel === 'heatmap' ? this.panel : null;
+    return this.panel === 'rating' || this.panel === 'fairness' || this.panel === 'heatmap' ? this.panel : null;
   }
   get aiEditor() {
-    return this.panel === 'hint' || typeof this.panel === 'number' ? this.panel : this.evaluation;
+    return typeof this.panel === 'number' ? this.panel : this.evaluation;
   }
 
   showDetail(name: Detail, pinned = true): void {
     this.detail = { name, pinned };
     if (name === 'opening' && pinned) this.ruleTools.mapRequested = true;
-  }
-
-  openChart(): void {
-    if (this.banner?.kind === 'notice') this.dismiss();
-    this.chartOpen = true;
-  }
-
-  closeChart(): void {
-    this.chartOpen = false;
   }
 
   #timer?: ReturnType<typeof setTimeout>;
@@ -75,9 +69,11 @@ class Params {
     if (this.editorParent !== 'none' && kind === this.editorParent) return this.back();
     this.inspectRules = false;
     this.detail = null;
+    this.#returnDetail = undefined;
     this.panelScroll = 0;
     this.editorParent = 'none';
     this.panel = this.panel === kind ? 'none' : kind;
+    if (this.panel === 'settings') this.networkSettings = false;
     if (this.panel === 'rules') this.ruleTools = ruleTools();
     if (this.panel !== 'none') {
       this.panelTrigger = document.activeElement;
@@ -85,22 +81,36 @@ class Params {
     }
   }
 
-  editAi(target: SeatTarget | EvaluationTarget): void {
-    if (!this.detail?.pinned) this.detail = null;
-    if (this.panel === 'rules' || this.panel === 'settings') this.editorParent = this.panel;
+  editAi(target: AiTarget, detail?: Detail): void {
+    if (this.panel === 'none') {
+      this.panelTrigger = document.activeElement;
+      this.confirm = null;
+      if (this.detail?.name === 'rating' && target === 'rating') this.editorParent = 'rating';
+    } else if (this.panel === 'rules' || this.panel === 'settings') {
+      this.editorParent = this.panel;
+      this.#returnDetail = this.detail?.name;
+    }
+    if (detail) this.showDetail(detail);
+    else if (target !== this.panel) this.detail = null;
     this.panel = target;
   }
 
   back(): void {
-    this.panel = this.aiEditor === null ? 'none' : this.editorParent;
-    if (this.panel !== 'rules') {
-      this.detail = null;
-      this.inspectRules = false;
+    if (this.editorParent === 'rating') {
+      this.closePanel();
+      this.showDetail('rating');
+      return;
     }
+    this.panel = this.aiEditor === null ? 'none' : this.editorParent;
+    if (this.panel !== 'rules') this.inspectRules = false;
+    this.detail = null;
+    if (this.#returnDetail && this.panel !== 'none') this.showDetail(this.#returnDetail);
+    this.#returnDetail = undefined;
     this.editorParent = 'none';
   }
 
   closePanel(): void {
+    this.#returnDetail = undefined;
     this.inspectRules = false;
     this.detail = null;
     this.editorParent = 'none';

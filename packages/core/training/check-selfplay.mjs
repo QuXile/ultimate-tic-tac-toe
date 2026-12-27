@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalizer, openingSets } from './prepare.mjs';
+import { arenaRules } from './arena.mjs';
 import { openingKey } from './corpus.mjs';
 import { coreModule, reference } from './reference.mjs';
 
@@ -20,9 +21,8 @@ const core = await import(coreModule());
 const rule = core.gameRule;
 async function verifyReport(dir, root) {
   const { task, config, id } = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-  assert(/^(standard|local-lines)\//.test(id), '该规则暂不支持对战报告');
   const api = await import(coreModule());
-  const plan = { rule: id.startsWith('standard/') ? 'standard-default' : 'scoring-uttt' };
+  const plan = { rule: arenaRules(id).preset };
   const { initial, advance, grid, rule } = reference(api, { plan });
   function replay(moves) {
     const end = moves.reduce(advance, initial);
@@ -68,7 +68,7 @@ async function verifyReport(dir, root) {
 
 const settings = dir => JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
 const plan = settings(dirs[0]);
-assert(['standard-default', 'scoring-uttt'].includes(plan.rule), '该规则暂不支持自弈');
+assert(['standard-default', 'scoring-uttt', 'scoring-cross-balanced'].includes(plan.rule), '该规则暂不支持自弈');
 const { grid, initial, advance, id } = reference(core, { plan: { rule: plan.rule } });
 const images = rule.legal(initial, grid).map(m => core.symmetricPositions(grid, m.board, m.cell));
 const maps = Array.from({ length: 8 }, (_, i) => images.map(row => row[i]));

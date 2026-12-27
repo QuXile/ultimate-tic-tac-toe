@@ -18,8 +18,6 @@ from opening_mix import OpeningMix, opening_schedule
 REFERENCE = HERE / "selfplay-reference.mjs"
 
 def packet(rule):
-    if rule not in ("standard", "local-lines"):
-        raise ValueError(f"本机自弈不支持 {rule}")
     return subprocess.check_output(["node", REFERENCE, "packet", "0", rule])
 
 

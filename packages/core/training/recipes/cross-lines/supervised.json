@@ -1,0 +1,19 @@
+{
+  "task": "train",
+  "title": "跨宫连线 · 224 条线、目标宫反击与逐着残局证明，随机初始化双头基线",
+  "arch": "cross-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "dataset": "cross-lines/datasets/dense-002",
+  "played": "cross-lines/labels/played-001",
+  "solved": ["cross-lines/labels/exact-001"],
+  "seed": 822100001,
+  "epochs": 24,
+  "patience": 7,
+  "batch": 512,
+  "weight": 0.45,
+  "valueWeight": 1.35,
+  "selectionValue": 2,
+  "rates": [0.0014, 0.0014]
+}

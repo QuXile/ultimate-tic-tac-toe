@@ -1,5 +1,5 @@
 import {
-  branchEndPosition, isTrial, type AIHost, type Player,
+  branchEndPosition, isTrial, previewPosition, type AIHost, type Player,
 } from '@uttt/core';
 import { checkedConfig, checkedOptions, checkedSeat, importGame, RoomError } from './handoff';
 import { Members } from './members';
@@ -179,12 +179,26 @@ export class Room {
         if (!this.#places.includes(command.member)) throw new RoomError('该成员已不在座位上。');
         return this.#moveTo(command.member, null);
       case 'reply': return this.#reply(id, command.id, command.accept);
-      case 'move': return this.#move(id, command.board, command.cell);
+      case 'move': return this.#move(id, command);
       case 'undo':
       case 'fork':
+      case 'forkMove':
       case 'switch':
       case 'delete':
         return this.#propose(id, command);
+      case 'substitute': {
+        if (id !== HOST && (!seated || !guestMayPause(this.#match.options, game.progress())))
+          throw new RoomError('仅房主和有暂停权限的棋手可申请代下。');
+        const { board, cell, fork } = command;
+        if (typeof fork !== 'boolean' || (id !== HOST && fork && !this.#match.options.allowBranches))
+          throw new RoomError('无法申请创建分支。');
+        if (this.#requests.some(r => r.action !== 'sit')) throw new RoomError('请先处理已有的对局请求。');
+        this.#requireReady();
+        const snap = game.snapshot();
+        if (snap.run !== 'paused' || snap.trial || snap.outcome || snap.archive.config.seats[snap.current].kind !== 'ai' ||
+            !snap.legal.some(m => m.board === board && m.cell === cell)) throw new RoomError('当前无法替 AI 在此落子。');
+        return this.#ask(id, { action: 'substitute', board, cell, fork }, gameVoters(this.#places, id));
+      }
       case 'swap':
         if (id !== HOST && !seated) throw new RoomError('观战时不能操作对局。');
         if (isTrial(game.state.archive)) throw new RoomError('请先退出推演，再交换双方。');
@@ -193,7 +207,10 @@ export class Room {
       case 'pause':
       case 'start':
         if (id !== HOST && (!seated || !guestMayPause(this.#match.options, game.progress()))) throw new RoomError('仅房主可操作。');
-        if (command.action === 'start' && !isTrial(game.state.archive)) this.#requireReady();
+        if (command.action === 'start' && !isTrial(game.state.archive)) {
+          if (this.#requests.some(r => r.action === 'substitute')) throw new RoomError('请先处理代下请求。');
+          this.#requireReady();
+        }
         return this.#play(command);
     }
     if (id !== HOST) throw new RoomError('仅房主可操作。');
@@ -232,7 +249,8 @@ export class Room {
         this.#requests = this.#requests.filter(r => {
           if (r.action === 'sit') return prior.approveSeats === next.approveSeats;
           if (r.action === 'undo') return next.allowUndo || isTrial(game.state.archive);
-          return r.from === HOST || next.allowBranches || (r.action !== 'fork' && r.action !== 'switch');
+          if (r.action === 'substitute') return r.from === HOST || next.guestPause && (!r.fork || next.allowBranches);
+          return r.from === HOST || next.allowBranches || (r.action !== 'fork' && r.action !== 'forkMove' && r.action !== 'switch');
         });
         this.#play({ action: 'options', options: next });
         if (prior.allowVoice && !next.allowVoice) this.talk.silence();
@@ -257,21 +275,24 @@ export class Room {
     }
   }
 
-  #move(id: number, board: number, cell: number): void {
+  #move(id: number, command: Extract<GameCommand, { action: 'move' }>): void {
     const game = this.#session;
+    const { board, cell, from } = command;
     const { run, archive, error } = game.state;
-    if (run !== 'playing' || error) throw new RoomError('此处不能落子。');
+    if (run !== (from ?? 'playing') || error) throw new RoomError('此处不能落子。');
+    if (from && id !== HOST && !guestMayPause(this.#match.options, game.progress())) throw new RoomError('仅房主可操作。');
     if (game.progress().outcome) throw new RoomError('本局已结束。');
     if (isTrial(archive)) {
       if (id !== HOST && !this.#places.includes(id)) throw new RoomError('观战时只能查看推演。');
     } else {
+      if (from) this.#requireReady();
       const mover = game.rule.current(branchEndPosition(game.rule, archive, game.grid));
       if (this.#places[mover] !== id || archive.config.seats[mover].kind !== 'human') {
         throw new RoomError('请在自己的回合落子。');
       }
     }
     if (!Number.isInteger(board) || !Number.isInteger(cell)) throw new RoomError('此处不能落子。');
-    this.#play({ action: 'move', board, cell });
+    this.#play(command);
   }
 
   #moveTo(id: number, to: Player | null): void {
@@ -315,6 +336,14 @@ export class Room {
     if (typeof decision === 'string') throw new RoomError(decision);
     if (!decision.live) return this.#play(edit);
     const { action, branch } = edit;
+    if (action === 'forkMove') {
+      const { at, board, cell } = edit;
+      const game = this.#session;
+      const preview = previewPosition(game.rule, { ...game.state.archive, branch }, at);
+      if (preview.outcome || !preview.legal.some(m => m.board === board && m.cell === cell))
+        throw new RoomError('这一步不能落在这里。');
+      return this.#ask(from, { action, branch, at, board, cell }, decision.voters);
+    }
     const request = action === 'fork' ? { action, branch, at: edit.at, trial: edit.trial } as const
       : action === 'undo' ? { action, branch, to: edit.to } as const : { action, branch };
     this.#ask(from, request, decision.voters);

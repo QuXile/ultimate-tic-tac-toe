@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, stat } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import type { Model } from './catalog';
@@ -23,6 +23,13 @@ export function serveModel(path: string, res: ServerResponse) {
   res.setHeader('Content-Type', type);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-cache');
+  if (res.req.method === 'HEAD') {
+    stat(path, (err, file) => {
+      if (err) res.writeHead(404).end();
+      else res.writeHead(200, { 'Content-Length': file.size }).end();
+    });
+    return;
+  }
   const stream = createReadStream(path);
   stream.on('error', () => res.headersSent ? res.destroy() : res.writeHead(404).end());
   res.on('close', () => stream.destroy());

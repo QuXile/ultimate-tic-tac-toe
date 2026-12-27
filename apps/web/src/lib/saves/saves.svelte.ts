@@ -1,6 +1,4 @@
 import {
-  bundleFileName,
-  suggestedFileName,
   ruleById,
   addSave,
   loadArchive,
@@ -21,7 +19,7 @@ import {
 import { browserStorage, newId } from '../storage';
 import { params } from '../params.svelte';
 import { SaveSync } from './saveSync';
-import { downloadText } from '../download';
+import { downloadText, exportName } from '../download';
 
 const DEBOUNCE_MS = 200;
 
@@ -121,7 +119,7 @@ class Saves {
     const rows = this.metas.filter(row => wanted.has(row.id));
     if (!rows.length) return params.error('选中的存档都已不存在。');
     const activeId = this.activeId !== null && wanted.has(this.activeId) ? this.activeId : null;
-    const name = bundleFileName(new Date(), 'json');
+    const name = exportName('saves', null);
     downloadText(name, serializeSaves({ activeId, rows }));
     params.notice(`已导出 ${rows.length} 份存档。`);
   }
@@ -156,7 +154,7 @@ class Saves {
   }
 
   exportArchive(archive: Archive, startedAt: number): void {
-    const name = suggestedFileName(archive.config.ruleId, startedAt, 'json');
+    const name = exportName('save', startedAt);
     downloadText(name, JSON.stringify(saveArchive(archive)));
     params.notice(`已导出存档「${name}」。`);
   }

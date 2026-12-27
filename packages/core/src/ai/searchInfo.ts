@@ -57,8 +57,8 @@ export function mctsInfoText(report: MctsSearchReport): string {
 
   let text = `MCTS · ${parts.join('，')}。`;
   if (report.proof) {
-    const verdict = report.proof.kind !== 'win' ? '和棋' : report.proof.winner === report.player ? '必胜' : '必败';
-    text += `双方都采取最优走法时，本方${verdict}。`;
+    const verdict = report.proof.kind !== 'win' ? '必和' : report.proof.winner === report.player ? '必胜' : '必负';
+    text += `双方都采取最优走法时，本方${verdict}，步数未定。`;
   } else if (report.timedOut) text += '已达时间上限。';
   else if (report.nodeCapped) text += '已达节点上限。';
   return text;

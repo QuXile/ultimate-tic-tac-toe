@@ -1,13 +1,13 @@
 import {
-  branchPath, decodeMove, formatCount, formatElapsed, formatPercent1, outcomeAt,
+  branchPath, decodeMove, GRADE_NAMES, type RatedStep, formatElapsed, formatPercent1, outcomeAt,
   type AnyRule, type Archive, type Grid, type Option, type Player, type RuleCurve,
 } from '@uttt/core';
-import { rateSeries, type Snap } from '../decide';
-import { predictionLabel } from '../decide/rate';
+import type { Snap } from '../decide';
+import type { WinRateView } from '../decide/rate';
 import { playerName } from '../settings/format';
 
 export const DOT_LIMIT = 24;
-export const PAINT = { dotR: 2.6, axisFont: 11, gridWidth: 1 } as const;
+export const PAINT = { dotR: 2.6, ringWidth: 1.8, axisFont: 11, gridWidth: 1 } as const;
 export const STROKE = {
   grid: '2 4',
   solid: { dash: null, width: 2 },
@@ -20,11 +20,12 @@ export function strokeOf(series: ChartSeries) {
   return series.player === null ? STROKE.draw : STROKE.solid;
 }
 
-type YFormat = 'percent' | 'number' | 'elapsed';
+export type YFormat = 'percent' | 'points' | 'number' | 'elapsed';
 
 export function formatValue(value: number | null, format: YFormat): string {
   if (value === null) return '—';
   if (format === 'percent') return formatPercent1(value / 100);
+  if (format === 'points') return value.toFixed(1);
   if (format === 'elapsed') return formatElapsed(value);
   return String(Math.round(value));
 }
@@ -45,7 +46,9 @@ export interface ChartSeries {
 }
 
 export interface ChartBlock extends ChartScale {
-  readonly key: 'rate' | 'time' | 'rule';
+  readonly key: 'rate' | 'loss' | 'time' | 'rule';
+  readonly evidence?: readonly boolean[];
+  readonly labels?: readonly string[];
   readonly title: string;
   readonly series: readonly ChartSeries[];
   readonly yFormat: YFormat;
@@ -59,7 +62,7 @@ export interface ChartBlock extends ChartScale {
 const players = [0, 1] as const;
 const lines = new WeakMap<Archive['levels'], ReturnType<typeof buildLine>>();
 
-export function chartView(snap: Snap, rule: AnyRule, winRateOff: boolean) {
+export function chartView(snap: Snap, rule: AnyRule, rates: readonly WinRateView[], entries: readonly (RatedStep | undefined)[]) {
   const { archive, grid } = snap;
   let line = lines.get(archive.levels);
   if (!line || line.branch !== archive.branch || line.rule !== rule || line.settings !== archive.config.settings) {
@@ -68,8 +71,8 @@ export function chartView(snap: Snap, rule: AnyRule, winRateOff: boolean) {
   }
   return {
     steps: line.movers.length - 1, cursor: archive.cursor, movers: line.movers,
-    note: '横轴表示步数。双击任意一点，回看这一步落子后的局面。',
-    blocks: [rateBlock(snap, winRateOff), ...line.blocks],
+    note: '横轴为步数，双击图表回看对应局面。',
+    blocks: [...rates.length ? [rateBlock(rates)] : [], ...entries.length ? [lossBlock(entries, line.movers)] : [], ...line.blocks],
   };
 }
 
@@ -80,29 +83,45 @@ function buildLine(rule: AnyRule, archive: Archive, grid: Grid) {
   return { branch: archive.branch, rule, settings: archive.config.settings, blocks, movers };
 }
 
-function rateBlock(snap: Snap, off: boolean): ChartBlock {
-  const points = off ? [] : rateSeries(snap);
-  const ready = points.some(p => p.p0 !== null);
-  const hidden = points.find(p => p.hidden === 'trial');
-  const pending = points.filter(p => p.pending).length;
-  const calibrated = points.some(p => p.calibrated);
-  const mixed = calibrated && points.some((p, step) => p.p0 !== null && !snap.rates[step]?.decided && !p.calibrated);
-  const sample = ready && snap.rates.find((r, step) => r && !r.decided && points[step]?.p0 != null);
-  const method = sample && ('probabilities' in sample ? `${predictionLabel(sample)} · ${sample.model}` : sample.neural
-    ? `${sample.neural.model} 逐手对弈 · 每步访问 ${sample.neural.visits} 次 · 目标 ${sample.targetGames ?? sample.playouts} 局`
-    : sample.movePlayouts ? `MCTS 逐手对弈 · 每步最多 ${formatCount(sample.movePlayouts)} 次 · 目标 ${sample.targetGames ?? sample.playouts} 局`
-    : 'MCTS 快速模拟' + (mixed ? ' · 部分局面已校准' : calibrated ? ' · 已校准' : ''));
+function rateBlock(points: readonly WinRateView[]): ChartBlock {
+  const hidden = points.find(p => p.source === 'hidden');
+  const pending = points.filter(p => p.source === 'missing').length;
+  const ready = points.some(p => p.ready);
   return {
     key: 'rate', title: '胜率', min: 0, max: 100, yFormat: 'percent', breakAtGaps: true,
     series: !ready ? [] : [
-      { key: 'p0', player: 0, label: playerName(0), values: points.map(p => p.p0) },
-      { key: 'p1', player: 1, label: playerName(1), values: points.map(p => p.p1) },
-      { key: 'draw', player: null, label: '和棋', values: points.map(p => p.draws) },
+      { key: 'p0', player: 0, label: playerName(0), values: points.map(p => p.ready ? p.p0 : null) },
+      { key: 'p1', player: 1, label: playerName(1), values: points.map(p => p.ready ? p.p1 : null) },
+      { key: 'draw', player: null, label: '和棋', values: points.map(p => p.ready ? p.draws : null) },
     ],
-    legendNote: method || '',
-    emptyText: off ? '局面评估已关闭。' :
-      ready ? '' : points[0]?.title || '正在评估局面。',
-    partialText: ready ? [hidden?.title, pending ? `还有 ${pending} 个局面未完成评估。` : ''].filter(Boolean).join('') : '',
+    evidence: points.map(p => p.source === 'proved' || p.source === 'end'),
+    labels: points.map(p => p.label),
+    legendNote: '空心为估计，实心为已证或终局。',
+    emptyText: ready ? '' : hidden?.label ?? '暂无局面分析结果。',
+    partialText: ready ? [hidden?.label, pending && `还有 ${pending} 个局面未分析`].filter(Boolean).join(' · ') : '',
+  };
+}
+
+function lossBlock(entries: readonly (RatedStep | undefined)[], movers: readonly (Player | null)[]): ChartBlock {
+  const losses = movers.map((_, step) => {
+    const loss = entries[step - 1]?.loss;
+    return loss == null ? null : Math.round(loss * 1000) / 10;
+  });
+  const ready = losses.some(n => n !== null);
+  return {
+    key: 'loss', title: '着法损失', min: 0, max: Math.max(10, Math.ceil(Math.max(...losses.map(n => n ?? 0)) / 10) * 10),
+    yFormat: 'points', breakAtGaps: true,
+    series: ready ? players.map(player => ({
+      key: 'loss' + player, player, label: playerName(player),
+      values: losses.map((loss, step) => movers[step] === player ? loss : null),
+    })) : [],
+    evidence: movers.map((_, step) => !!entries[step - 1]?.exact),
+    labels: movers.map((_, step) => {
+      const row = entries[step - 1];
+      return row ? GRADE_NAMES[row.grade] + (row.loss === null ? ' · 不计分' : row.exact ? ' · 已证' : ' · 估计') : '';
+    }),
+    legendNote: '越低越好。空心为估计，实心为已证。',
+    emptyText: ready ? '' : '暂无可计分的着法。', partialText: '',
   };
 }
 

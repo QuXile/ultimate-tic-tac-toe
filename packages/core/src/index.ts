@@ -78,8 +78,6 @@ export { createRng, randomRng, randomUint32 } from './rng';
 
 export {
   budgetIsOff,
-  DEFAULT_PLAYOUTS,
-  DEFAULT_TIME_LIMIT_MS,
   addTally,
   ci95,
   decidedRate,
@@ -88,11 +86,10 @@ export {
   estimateWinRate,
   fairnessRates,
   MAX_PLAYOUTS, winRateOf,
-  worstCaseError95,
 } from './winRate';
 
 export { formatCount, formatElapsed, formatElapsedExact, formatMargin, formatPercent1, percent1 } from './format';
-export { DEFAULT_EVALUATION, EVALUATIONS, FAIRNESS_BATCH } from './evaluation';
+export { EVALUATIONS, FAIRNESS_BATCH } from './evaluation';
 
 export {
   APP_SETTINGS,
@@ -113,6 +110,7 @@ export { runSearchWorker, type WorkerScope } from './host/worker';
 export {
   WorkerAIHost,
   WorkerEstimateHost,
+  WorkerRatingHost,
   type EstimateHandle,
   type EstimateHost,
   type WorkerChannel,
@@ -125,7 +123,6 @@ export type { ActionResult, RunMode, SessionProgress, Snapshot } from './session
 export { checkVersion, loadArchive, saveArchive, unpack, validateArchive, type SavedGame } from './storage/save';
 export {
   addSave,
-  bundleFileName,
   EMPTY_SAVE_LIST,
   parseSaves,
   serializeSaves,
@@ -135,7 +132,6 @@ export {
   SAVES_KEY,
   STORAGE_PREFIX,
   setActiveSave,
-  suggestedFileName,
   type SaveList,
   type SaveRow,
 } from './storage/persist';
@@ -167,7 +163,12 @@ export {
 } from './presets';
 
 export { resolveAiSettings } from './ai';
-export { AI_LEVELS, STRONGEST, levelSettings } from './ai/util';
+export { AI_LEVELS, STRONGEST, levelSettings, modelExploration } from './ai/util';
+export { CALIBRATION_MIN, CALIBRATION_MAX, calibrationFor, calibrateMcts, type Calibration } from './ai/calibration';
+export {
+  GRADE_NAMES, LOSS_LIMITS, calibrateAnalysis, retainProofs, type Probabilities, assessMoves, assessMove, propagateProofs, type Assessment, type Grade, type RatedStep,
+  type RatingMethod, type RatingOptions, type RatingPolicy, type RatingCandidate, type RatingAnalysis,
+} from './review';
 export { mctsTreeBytes } from './ai/mcts';
 export { availableModels, evaluationIssue, matchIssue, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';
 export { builtinPredictor } from './ai/neural/inference';

@@ -21,6 +21,7 @@
     shrink: 'M4 8h4V4m8 0v4h4M4 16h4v4m8 0v-4h4',
     check: 'M5 12l5 5 9-10',
     down: 'M6 9l6 6 6-6',
+    rating: 'm12 2.8 2.8 5.7 6.3.9-4.55 4.45 1.07 6.25L12 17.15 6.38 20.1l1.07-6.25L2.9 9.4l6.3-.9Z',
     history: 'M5 4h14a2 2 0 0 1 2 2v13H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8m-8 5h5',
     hint: 'M9 17c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8ZM10 21h4',
     help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14m0 3h.01',
@@ -58,7 +59,7 @@
   };
   let { name, size = 17 }: { name: keyof typeof paths; size?: number } = $props();
 </script>
-<svg class={{ chevron: name === 'down' }} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+<svg class={{ chevron: name === 'down', 'chevron-left': name === 'chevronLeft' }} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
   stroke-width={name === 'pause' ? 3.5 : 1.8} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d={paths[name]} fill={name === 'play' ? 'currentColor' : 'none'} />
 </svg>

@@ -24,7 +24,7 @@ interface StatusLine {
   readonly blocked: string | null;
 }
 
-export function currentSeat(snap: Snap): Seat | undefined {
+function currentSeat(snap: Snap): Seat | undefined {
   return seatsAt(snap.archive, snap.archive.cursor)[snap.current];
 }
 
@@ -113,7 +113,7 @@ export function statusLine(snap: Snap): StatusLine {
   const seatKind = seat === undefined ? null : seat.kind === 'ai' ? 'ai' : 'human';
 
   const aiState =
-    seatKind !== 'ai' || midReview ? null : snap.thinking ? '思考中' : snap.staged ? '思考完成' : null;
+    seatKind !== 'ai' || midReview ? null : snap.thinking ? '思考中' : snap.staged ? (snap.run === 'paused' ? '等待继续' : '已选好落点') : null;
   return {
     phase,
     headline: aiState === null ? '轮到' : '',

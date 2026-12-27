@@ -1,17 +1,23 @@
 <script lang="ts">
-  import { describeSetting, withDefaults, type SettingDef, type SettingValue, type Settings } from '@uttt/core';
+  import type { Snippet } from 'svelte';
+  import SettingBar from './SettingBar.svelte';
+  import { checkSettings, describeSetting, withDefaults, type SettingDef, type SettingValue, type Settings } from '@uttt/core';
   import { unfold } from '../motion';
 
   let {
     defs,
     compact = false,
-    values,
-    errors = {},
+    values: source,
+    errors: externalErrors = {},
     disabled = false,
     reading = false,
     headings,
+    defaults = {},
+    scope,
+    help,
     onchange,
-    oncommit,
+    validate,
+    onapply,
     extraFor,
   }: {
     defs: readonly SettingDef[];
@@ -20,13 +26,35 @@
     errors?: Readonly<Record<string, string>>;
     disabled?: boolean;
     reading?: boolean;
+    defaults?: Settings;
+    scope?: string;
+    help?: Snippet;
     headings?: Readonly<Record<string, string>>;
-    onchange: (key: string, value: SettingValue) => void;
-    oncommit?: (key: string, value: SettingValue) => void;
+    onchange?: (key: string, value: SettingValue) => void;
+    validate?: (input: Settings) => ReturnType<typeof checkSettings>;
+    onapply?: (changes: Settings) => void | Promise<boolean>;
     extraFor?: (def: SettingDef, values: Settings) => string;
   } = $props();
 
-  const complete = $derived(withDefaults(defs, values));
+  // 即时保存的表单只在本组保留未通过校验的输入。规则页独立管理整份草稿。
+  let values = $derived(source);
+  const checked = $derived(onapply ? (validate?.(values) ?? checkSettings(defs, values)) : null);
+  const errors = $derived(checked?.errors ?? externalErrors);
+  const complete = $derived({ ...values, ...withDefaults(defs, values) });
+
+  const initial = $derived(withDefaults(defs, defaults));
+  const unchanged = $derived(defs.every(({ key }) => complete[key] === initial[key] && source[key] === initial[key]));
+
+  function apply(next: Settings) {
+    if (!onapply || defs.every(({ key }) => source[key] === next[key])) return;
+    const pending = onapply(withDefaults(defs, next));
+    pending?.then(ok => { if (!ok) values = source; });
+  }
+
+  function reset() {
+    values = { ...source, ...initial };
+    apply(initial);
+  }
 
   function longestNote(def: SettingDef) {
     if (compact || reading || typeof def.description !== 'function') return '';
@@ -37,8 +65,12 @@
 
   const prefix = $props.id();
   function update(def: SettingDef, value: SettingValue, settled = true) {
-    if (values[def.key] !== value) onchange(def.key, value);
-    if (settled) oncommit?.(def.key, value);
+    if (!onapply) {
+      if (values[def.key] !== value) onchange!(def.key, value);
+      return;
+    }
+    values = { ...values, [def.key]: value };
+    if (settled && checked?.ok) apply(checked.values);
   }
 
   function input(def: SettingDef, field: HTMLInputElement, settled: boolean) {
@@ -52,61 +84,70 @@
   }
 </script>
 
-{#each defs as def (def.key)}
-  {#if !def.visibleWhen || def.visibleWhen(complete)}
-    {const value = $derived(complete[def.key])}
-    {const error = $derived(errors[def.key])}
-    {const note = $derived(compact ? '' : describeSetting(def, values))}
-    {const extra = $derived(extraFor?.(def, values))}
-    {const id = $derived(prefix + '-' + def.key)}
-    {const attrs = $derived({ id, disabled, 'aria-invalid': !!error, 'aria-describedby': error || note || extra ? id + '-note' : undefined })}
-    {#snippet caption()}
-      {def.label}
-      {#if (def.type === 'int' || def.type === 'float') && def.min !== undefined && def.max !== undefined}
-        <small class="num" aria-hidden="true">{def.min} – {def.max.toLocaleString('zh-CN')}</small>
-      {/if}
-    {/snippet}
-    {#if headings?.[def.key]}<h4>{headings[def.key]}</h4>{/if}
-    <div class={['field', { switch: def.type === 'bool', compact, reading, invalid: !!error }]} transition:unfold>
-      {#if reading}
-        <span class="caption">{@render caption()}</span>
-        <strong class={['num', { off: value === false }]}>
-          {def.type === 'bool' ? value ? '已开启' : '已关闭' : def.options?.find(o => o.value === value)?.label ?? value}
-        </strong>
-      {:else}
-        <label for={id}>{@render caption()}</label>
-        {#if def.type === 'bool'}
-          <input {...attrs} class="toggle" type="checkbox" checked={value === true}
-            onchange={event => update(def, event.currentTarget.checked)} />
-        {:else if def.type === 'select'}
-          <select {...attrs} value={value}
-            onchange={event => update(def, def.options!.find(opt => String(opt.value) === event.currentTarget.value)!.value)}>
-            {#each def.options ?? [] as option (option.value)}
-              <option value={option.value}>{option.label}</option>
-            {/each}
-          </select>
-        {:else}
-          <input {...attrs} type="number" class="num" value={String(value)}
-            inputmode={def.type === 'float' ? 'decimal' : 'numeric'}
-            min={def.min} max={def.max} step={def.type === 'float' ? 'any' : 1}
-            oninput={event => input(def, event.currentTarget, false)}
-            onchange={event => input(def, event.currentTarget, true)}
-            onkeydown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
-            onblur={event => { if (!event.currentTarget.value) event.currentTarget.value = String(value); }}
-          />
+{#if onapply}
+  <SettingBar {scope} {reading} {help} disabled={disabled || unchanged} onreset={reset}/>
+  <div class="field-list">{@render fields()}</div>
+{:else}
+  {@render fields()}
+{/if}
+
+{#snippet fields()}
+  {#each defs as def (def.key)}
+    {#if !def.visibleWhen || def.visibleWhen(complete)}
+      {const value = $derived(complete[def.key])}
+      {const error = $derived(errors[def.key])}
+      {const note = $derived(compact ? '' : describeSetting(def, values))}
+      {const extra = $derived(extraFor?.(def, values))}
+      {const id = $derived(prefix + '-' + def.key)}
+      {const attrs = $derived({ id, disabled, 'aria-invalid': !!error, 'aria-describedby': error || note || extra ? id + '-note' : undefined })}
+      {#snippet caption()}
+        {def.label}
+        {#if (def.type === 'int' || def.type === 'float') && def.min !== undefined && def.max !== undefined}
+          <small class="num" aria-hidden="true">{def.min} – {def.max.toLocaleString('zh-CN')}</small>
         {/if}
-      {/if}
-      {#if note || extra || error}
-        {const reserve = $derived(longestNote(def))}
-        <span class="tone-note" id="{id}-note">
-          {#if reserve}<span class="reserve" aria-hidden="true">{reserve}</span>{/if}
-          <span class={{ reserve: !!error }} aria-hidden={!!error}>{note}{#if extra}<span class="extra">{extra}</span>{/if}</span>
-          {#if error}<span class="issue" role="alert">{error}</span>{/if}
-        </span>
-      {/if}
-    </div>
-  {/if}
-{/each}
+      {/snippet}
+      {#if headings?.[def.key]}<h4>{headings[def.key]}</h4>{/if}
+      <div class={['field', { switch: def.type === 'bool', compact, reading, invalid: !!error }]} transition:unfold>
+        {#if reading}
+          <span class="caption">{@render caption()}</span>
+          <strong class={['num', { off: value === false }]}>
+            {def.type === 'bool' ? value ? '已开启' : '已关闭' : def.options?.find(o => o.value === value)?.label ?? value}
+          </strong>
+        {:else}
+          <label for={id}>{@render caption()}</label>
+          {#if def.type === 'bool'}
+            <input {...attrs} class="toggle" type="checkbox" checked={value === true}
+              onchange={event => update(def, event.currentTarget.checked)} />
+          {:else if def.type === 'select'}
+            <select {...attrs} value={value}
+              onchange={event => update(def, def.options!.find(opt => String(opt.value) === event.currentTarget.value)!.value)}>
+              {#each def.options ?? [] as option (option.value)}
+                <option value={option.value}>{option.label}</option>
+              {/each}
+            </select>
+          {:else}
+            <input {...attrs} type="number" class="num" value={String(value)}
+              inputmode={def.type === 'float' ? 'decimal' : 'numeric'}
+              min={def.min} max={def.max} step={def.type === 'float' ? 'any' : 1}
+              oninput={event => input(def, event.currentTarget, false)}
+              onchange={event => input(def, event.currentTarget, true)}
+              onkeydown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+              onblur={event => { if (!event.currentTarget.value) event.currentTarget.value = String(value); }}
+            />
+          {/if}
+        {/if}
+        {#if note || extra || error}
+          {const reserve = $derived(longestNote(def))}
+          <span class="tone-note" id="{id}-note">
+            {#if reserve}<span class="reserve" aria-hidden="true">{reserve}</span>{/if}
+            <span class={{ reserve: !!error }} aria-hidden={!!error}>{note}{#if extra}<span class="extra">{extra}</span>{/if}</span>
+            {#if error}<span class="issue" role="alert">{error}{onapply ? ' 本组更改尚未生效。' : ''}</span>{/if}
+          </span>
+        {/if}
+      </div>
+    {/if}
+  {/each}
+{/snippet}
 
 <style>
   h4 {

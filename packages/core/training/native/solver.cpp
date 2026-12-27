@@ -4,6 +4,7 @@
 #include <io.h>
 #endif
 #include "../../native/search.hpp"
+#include "../../native/review.hpp"
 #include "selfplay_board.hpp"
 
 struct Task {
@@ -102,6 +103,7 @@ struct Exact {
 static bool solve(points::Engine &engine, const Task &task, Solved &out) {
   request.ply = request.side = 0;
   request.next = 9;
+  request.open[0] = request.open[1] = grid.full;
   memset(request.marks, 0, 81 * sizeof(int));
   Board board;
   Rng rng{task.seed};
@@ -132,6 +134,25 @@ static bool solve(points::Engine &engine, const Task &task, Solved &out) {
       out.value[moves[i]] = 2 - exact.after(board, moves[i], -1, 1);
     out.solved = !exact.aborted;
     out.nodes = exact.nodes;
+    return true;
+  }
+  if (request.crossK) {
+    request.open[0] = board.open[0];
+    request.open[1] = board.open[1];
+    request.work = request.cap;
+    int moves[9];
+    reply.count = board.legal(moves);
+    reply.nodes = reply.timedOut = 0;
+    for (int i = 0; i < reply.count; ++i) reply.children[i][0] = moves[i];
+    review::Solver solver;
+    solver.solve();
+    out.nodes = reply.nodes;
+    for (int i = 0; i < reply.count; ++i) {
+      const auto &c = reply.children[i];
+      if (c[1] != c[2]) return true;
+      out.value[c[0]] = 2 - c[1];
+    }
+    out.solved = 1;
     return true;
   }
   points::Board root;

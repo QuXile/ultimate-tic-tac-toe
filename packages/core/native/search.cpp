@@ -1,5 +1,6 @@
 #include "search.hpp"
 #include "neural.hpp"
+#include "review.hpp"
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 
@@ -10,6 +11,8 @@ EXPORT(search) int search(double exploration, int batch, double temperature, int
   continuation = path;
   return run(exploration, batch, temperature, timed);
 }
+
+EXPORT(analyze) int analyze() { return review::run(); }
 
 EXPORT(candidates) int candidates(int valueOnly) {
   grid.configure();

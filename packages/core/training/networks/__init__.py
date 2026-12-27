@@ -1,14 +1,15 @@
 import torch
 
-from workspace import NETWORK_RULES, folder, manifest, read, sha
+from workspace import RULES, folder, manifest, read, sha
 
+from .cross_lines import CrossNet
 from .graph import DualNet, ValueNet
 from .local_lines import LocalNet
 from .standard import StandardNet
 
 
 def create(rule, spec):
-    if rule not in NETWORK_RULES:
+    if rule not in RULES:
         raise ValueError(f"{rule} 尚未接入网络")
     arch, heads = spec["arch"], spec["heads"]
     args = spec["width"], spec["depth"]
@@ -18,6 +19,8 @@ def create(rule, spec):
         return (DualNet if heads == "dual" else ValueNet)(*args)
     if arch == "local-routes-v1" and rule == "local-lines" and heads == "dual":
         return LocalNet(*args)
+    if arch == "cross-routes-v1" and rule == "cross-lines" and heads == "dual":
+        return CrossNet(*args)
     if arch == "standard-routes-v1" and rule == "standard" and heads == "dual":
         return StandardNet(*args)
     raise ValueError(f"{rule} 不支持 {arch} 的 {heads} 网络")

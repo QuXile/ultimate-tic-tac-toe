@@ -4,8 +4,11 @@
 static bool prepareGame(const int *input, int words) {
   if (words * sizeof(int) != sizeof(request)) return false;
   std::memcpy(&request, input, sizeof(request));
-  if (request.cols != 3 || request.rows != 3 || request.k != 3 ||
-      (request.profile() != LinePlay && request.profile() != PointsPlay)) return false;
+  if (request.cols != 3 || request.rows != 3 || request.k != 3) return false;
+  const auto profile = request.profile();
+  if (profile == CrossPlay) {
+    if (!request.both(Never) || !request.end || request.ranking != ByMoves || request.fallback != 3) return false;
+  } else if (profile != LinePlay && profile != PointsPlay) return false;
   for (int i = 0; i < 9; ++i) if (request.routes[i] != i) return false;
   grid.configure();
   return true;
@@ -18,6 +21,7 @@ struct Board : Turn {
 
   int play(int m) {
     const int b = m / 9, c = m % 9;
+    if (request.crossK) return Turn::put(boards, b, c);
     auto &here = boards[b];
     const int made = here.put(side, c);
     int decision = None;
@@ -74,8 +78,9 @@ struct Board : Turn {
     if (grid.scoring) {
       global[1] = global[7] = 0;
       global[3] = global[10] = global[11] = global[17] = 1;
-      global[21] = local[side] / 72.f;
-      global[22] = local[side ^ 1] / 72.f;
+      global[12] = request.crossK != 0;
+      for (int i = 0; i < 2; ++i)
+        global[21 + i] = request.crossK ? crossPoints(boards, side ^ i) / float(grid.flat) : local[side ^ i] / 72.f;
     }
     global[23] = (ply / 2) / 81.f;
     global[24] = ((ply + 1) / 2) / 81.f;

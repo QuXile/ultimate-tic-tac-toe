@@ -8,9 +8,9 @@
   import { prefs } from '../prefs.svelte';
   import { newId } from '../storage';
 
-  let { group, label, builtin, draft, invalid, disabled = false, describe, onapply, accepts }: {
+  let { group, label, builtin, draft, disabled = false, describe, onapply, accepts }: {
     group: string; label: string; builtin: readonly NamedPreset[]; draft: Settings;
-    invalid: boolean; disabled?: boolean;
+    disabled?: boolean;
     describe: (settings: Settings) => string;
     onapply: (settings: Settings) => void;
     accepts?: (settings: Settings) => boolean;
@@ -19,8 +19,8 @@
   const visible = (p: NamedPreset) => accepts?.(p.settings) ?? true;
   const builtins = $derived(builtin.filter(visible));
   const presets = $derived([...builtins, ...custom.filter(visible)]);
-  const current = $derived(invalid ? undefined : currentPreset(presets, draft));
-  const canSave = $derived(!disabled && !invalid && !current);
+  const current = $derived(currentPreset(presets, draft));
+  const canSave = $derived(!disabled && !current);
   const menu = new Menu({
     count: () => presets.length,
     index: () => presets.findIndex(preset => preset.id === current?.id),
@@ -85,7 +85,7 @@
       <span class="muted">{label}</span><strong class="truncate">{current?.name ?? '自定义'}</strong>
       <Icon name="down" size={14}/>
     </button>
-    <button disabled={!canSave} title={invalid ? '请先修正设置' : current ? '当前设置已保存' : '保存为新预设'} onclick={() => void edit()}>
+    <button disabled={!canSave} title={current ? '当前设置已保存' : '保存为新预设'} onclick={() => void edit()}>
       <Icon name="plus" size={15}/>保存预设
     </button>
   </div>

@@ -115,9 +115,9 @@
   {#each sections as part (part.name)}
     <SideDetail name={part.name} title={part.title} icon={part.icon} width={428}>
       {#snippet trigger(props, pinned)}
-        <button class="summary" {...props} aria-label={(pinned ? '收起' : reading ? '查看' : '编辑') + part.title}>
+        <button class="summary" {...props} aria-label={(pinned ? '取消固定' : reading ? '查看' : '编辑') + part.title}>
           <span>{part.title}</span><span class="value" title={part.summary}>{part.summary}</span>
-          <Icon name={pinned ? 'chevronRight' : reading ? 'eye' : 'edit'} size={15}/>
+          <Icon name={pinned ? 'pin' : reading ? 'eye' : 'edit'} size={15}/>
         </button>
       {/snippet}
       <div class="editor">
@@ -234,10 +234,9 @@
   .summaries, .editor { display: grid; min-width: 0; gap: 5px; }
   .summary {
     grid-template-columns: auto minmax(0, 1fr) auto; display: grid; text-align: left; align-items: center;
-    min-height: 42px; padding: 6px 0; gap: 10px; background: none;
+    min-height: 42px; margin-inline: -5px; padding: 6px 5px; gap: 10px; background: none;
     color: var(--fg); border: none; font-weight: 500;
   }
-  .summary:hover, .summary[aria-expanded=true] { background: var(--accent-soft); box-shadow: 5px 0 var(--accent-soft), -5px 0 var(--accent-soft); }
   .summary :global(svg) { color: var(--accent-strong); }
   .value { color: var(--fg-2); font-weight: 400; text-align: right; font-size: var(--fs-sm); overflow-wrap: anywhere; }
   h3 { font-weight: 650; font-size: 15px; margin: 0; }

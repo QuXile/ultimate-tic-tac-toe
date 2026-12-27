@@ -15,7 +15,7 @@ const entries = source ? [{ verified: [], experimental: [], ...source.entry }] :
 const api = await load('.', `
   export { modelLoader } from './apps/web/models/loader';
   export { evaluator } from './apps/web/bench/measure.mjs';
-  export { calibrateMcts, calibrationFor } from './apps/web/src/lib/ai/calibration';
+  export { calibrateMcts, calibrationFor } from '@uttt/core';
 `, { __UTTT_MODELS__: JSON.stringify(entries) });
 const rule = api.gameRule;
 const settings = api.presetSettings(id.startsWith('local-lines/') ? 'scoring-default' : 'standard-default');

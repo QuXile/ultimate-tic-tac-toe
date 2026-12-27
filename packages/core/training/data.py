@@ -10,8 +10,11 @@ class Dataset:
         self.path = path
         self.device = device
         self.info = read(path / "dataset.json")
-        self.rule = {"standard-default": "standard", "scoring-uttt": "local-lines"}[self.info["plan"]["rule"]]
-        nodes, edges = {"standard": (171, 822), "local-lines": (163, 774)}[self.rule]
+        self.rule, nodes, edges = {
+            "standard-default": ("standard", 171, 822),
+            "scoring-uttt": ("local-lines", 163, 774),
+            "scoring-cross-balanced": ("cross-lines", 315, 1686),
+        }[self.info["plan"]["rule"]]
         if self.info["version"] != 1 or self.rule != path.parent.parent.name:
             raise ValueError("规则或局面编码版本不一致")
         self.cells = torch.arange(81, device=device, dtype=torch.int32)

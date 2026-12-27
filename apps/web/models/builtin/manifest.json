@@ -216,6 +216,30 @@
       },
       "sha256": "976b03ac55adf597cb61b87e64bb20ec8adab74a1dadb96c0267c3e54ce5e1ae",
       "asset": "local-lines/models/scoring-value-m3"
+    },
+    {
+      "id": "cross-lines-routes-raw-001",
+      "name": "跨宫指引网络",
+      "heads": "dual",
+      "network": {
+        "arch": "cross-routes-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "verified": [
+        "scoring-cross-balanced"
+      ],
+      "asset": "cross-lines/models/routes-raw-001",
+      "sha256": "627e5695d4257e73359e6eafc871f1f31385f91d8cf1f441240700be50ed7bf0",
+      "description": "分别识别宫内和跨宫的连线机会，比较一手多线、对方反击和送入满宫的后果。适用于 3×3 跨宫连线，可自定首步限制。推荐用高级档的 64 次访问。",
+      "architecture": "5 层 · 64 维 · 48 项特征 · 价值头与策略头",
+      "training": "用 10 万局教师对弈中的训练分区和已解残局训练，采用第 8 轮原始权重。",
+      "calibration": "价值与策略温度均为 1，未额外校正和棋率。",
+      "parameters": 207683,
+      "version": "第 8 轮",
+      "symmetric": true,
+      "validation": "4,890 局各取一帧，胜和负命中 84.6%，对数损失 0.3836。网页高级档各 512 局换边，对 Minimax 得分率 83.6%，对 MCTS 为 80.3%。"
     }
   ]
 }

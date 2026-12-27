@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { ratings } from '../ai/ratings.svelte';
+  import RatingMark from './RatingMark.svelte';
+  import { gradeText } from './ratingText';
   import SideDetail from '../SideDetail.svelte';
   import OpeningGuide from '../rules/OpeningGuide.svelte';
   import Icon from '../Icon.svelte';
@@ -6,8 +9,8 @@
   import BranchPicker from './BranchPicker.svelte';
   import { onDestroy, tick } from 'svelte';
   import { MAX_NOTE_LENGTH, VIEW_SETTINGS, formatElapsed, formatPercent1 } from '@uttt/core';
-  import { ratePct } from '../decide';
-  import { stepInputValue } from '../settings/format';
+  import { ratePct, rateUnderline } from '../decide';
+  import StepNavigator from './StepNavigator.svelte';
   import { game } from '../game.svelte';
   import Mark from '../Mark.svelte';
   import { params } from '../params.svelte';
@@ -21,7 +24,9 @@
 
   const shared = $derived(game.shared);
   const readOnly = $derived(game.room.guest);
-  const showRates = $derived(!game.winRateOff);
+  const showRates = $derived(ratings.showRates);
+  const marked = $derived(!ratings.hidden && !!prefs.rating['history'] && !!(ratings.count || ratings.pending));
+  let ratingPanel = $state<ReturnType<typeof SideDetail>>();
   const HOVER_DELAY_MS = 500;
 
   interface NoteRow {
@@ -71,7 +76,7 @@
     const target = event.currentTarget as HTMLElement;
     hoverTimer = setTimeout(() => {
       hoverTimer = undefined;
-      if (!target.isConnected || editing !== null) return;
+      if (!target.isConnected || editing !== null || params.detail) return;
       const latest = rows[row.step - 1];
       if (!latest || latest.move !== row.move) return;
       const rect = target.getBoundingClientRect();
@@ -165,7 +170,7 @@
   });
 
   $effect(() => {
-    if (params.panel !== 'none' || params.chartOpen) hideHover();
+    if (params.panel !== 'none' || params.detail?.name === 'chart' || params.detail?.name === 'rating') hideHover();
   });
 
   $effect(() => {
@@ -199,18 +204,6 @@
     hideHover();
     game.setPosition(Math.min(total, Math.max(0, step)));
   }
-
-  function onInput(event: Event): void {
-    const step = stepInputValue((event.currentTarget as HTMLInputElement).value);
-    if (step !== null) go(step);
-  }
-
-  function onBlur(event: FocusEvent): void {
-    (event.currentTarget as HTMLInputElement).value = String(cursor);
-  }
-  $effect(() => {
-    if (params.detail?.name === 'review' && (guide || params.panel !== 'none' || params.chartOpen)) params.detail = null;
-  });
 </script>
 
 <svelte:window onresize={hideHover}/>
@@ -224,24 +217,30 @@
       {#if guide}棋谱 <Icon name="arrow" size={15}/>{:else}<Icon name="help" size={16}/>{/if}
     </button>
     {#if !guide}
-      <SideDetail name="review" title="回看设置" icon="history" width={354}>
+      <SideDetail name="chart" title="对局图表" icon="chart" width={746} alignTop scroll={false}>
         {#snippet trigger(props)}
-          <button class="help" title="回看设置" aria-label="回看设置" {...props}><Icon name="adjust" size={16}/></button>
+          <button class="tool" disabled={!game.hasMatch} title="对局图表" {...props}><Icon name="chart" size={16}/>图表</button>
         {/snippet}
-        {#await import('../settings/AppFields.svelte') then { default: AppFields }}
-          <AppFields title="本机回看" defs={VIEW_SETTINGS} compact />
+        {#await import('../chart/ChartPanel.svelte') then { default: ChartPanel }}
+          <ChartPanel/>
         {/await}
       </SideDetail>
-      <button class="chart" disabled={!game.hasMatch} title="查看这条分支的图表" onclick={() => params.openChart()}>
-        <Icon name="chart" size={16}/>图表
-      </button>
+      <SideDetail bind:this={ratingPanel} name="rating" title="着法分析" icon="rating" width={696} alignTop scroll={false}>
+        {#snippet trigger(props)}
+          <button class={['tool', 'rating-trigger', { busy: ratings.pending && !ratings.paused, ready: ratings.count }]}
+            title="着法分析" aria-label="着法分析" {...props}><Icon name="rating" size={16}/>分析</button>
+        {/snippet}
+        {#await import('./RatingPanel.svelte') then { default: RatingPanel }}
+          <RatingPanel/>
+        {/await}
+      </SideDetail>
     {/if}
   </header>
 
   {#if guide}
     <div class="guide-body scroll-y"><OpeningGuide /></div>
   {:else}
-    <div class={['entries scroll-y', { noRates: !showRates }]} bind:this={viewport} bind:clientHeight={viewHeight} onscroll={hideHover}>
+    <div class={['entries scroll-y', { noRates: !showRates, marked }]} bind:this={viewport} bind:clientHeight={viewHeight} onscroll={hideHover}>
       {#if total === 0}
         <div class="empty">
           <svg width="66" height="48" viewBox="0 0 66 48" fill="none"
@@ -260,6 +259,7 @@
         <div class="labels" aria-hidden="true">
           <span>步</span>
           <span>落子</span>
+          <span class="grade-label">{marked ? '评级' : ''}</span>
           {#if showRates}
             {#each [0, 1] as const as player}
               <span class="metric" title={shared ? '本机评估的胜率' : '落子后的预计胜率'}><span class="stone"><Mark {player}/></span>胜率</span>
@@ -279,23 +279,40 @@
                 <span class="n">{row.step}</span>
                 <span class="move">
                   <span class="stone"><Mark player={row.player} hollow={row.hollow} /></span>
-                  <span class="truncate">{row.text}</span>
+                  <span class={['coordinate', { long: row.text.length > 5 }]}>{row.text}</span>
+                  <span class="short" title={row.text}>{row.short}</span>
                   {#if row.hollow}<span class="sr-only">推演</span>{/if}
                 </span>
+                <span aria-hidden="true"></span>
                 {#if showRates}
                   {#each [0, 1] as const as player (player)}
-                    {const pct = $derived(ratePct(row.rate, player))}
-                    <span class={['rate', { dim: pct === null }]} aria-busy={row.rate.pending}
-                      title={row.rate.title}>
+                    {const rate = $derived(ratings.rates[row.step]!)}
+                    {const pct = $derived(ratePct(rate, player))}
+                    <span class={['rate', rateUnderline(rate), { dim: pct === null }]} aria-busy={ratings.waiting(row.step)}
+                      title={rate.title}>
                       <span class="sr-only">{player ? '后手' : '先手'}胜率</span>
                       {pct === null ? '—' : formatPercent1(pct / 100)}
                     </span>
                   {/each}
                 {/if}
                 <span class="time truncate" title={row.timeTitle}>
-                  {row.thinkingMs === null ? '—' : formatElapsed(row.thinkingMs)}
+                  {row.manual ? '人类' : row.thinkingMs === null ? '—' : formatElapsed(row.thinkingMs)}
                 </span>
               </button>
+              {const grade = $derived(marked && ratings.entries[row.step - 1])}
+              {#if grade}
+                {const label = $derived('第 ' + row.step + ' 步 · ' + gradeText(grade))}
+                <button class="badge" title={label} aria-haspopup="dialog" aria-controls={ratingPanel?.id}
+                  aria-expanded={params.detail?.name === 'rating' && ratings.selected === row.step} aria-label={label + '，查看评级'}
+                  onpointerenter={event => {
+                    hideHover();
+                    ratingPanel?.preview(event, () => ratings.preview(row.step));
+                  }}
+                  onpointerleave={event => { ratings.endPreview(); ratingPanel?.leave(event); }}
+                  onclick={event => { hideHover(); ratings.select(row.step); ratingPanel?.toggle(event); }}>
+                  <RatingMark grade={grade.grade} exact={grade.exact} brilliant={grade.brilliant} tempo={grade.tempo}/>
+                </button>
+              {/if}
               {#if !readOnly || row.note}
                 <button type="button" class={['note', { noted: row.note !== '' }]}
                   aria-label="{readOnly ? '查看' : '修改'}第 {row.step} 步的备注" title={row.note || (readOnly ? '无备注' : '添加备注')}
@@ -335,35 +352,27 @@
     {/if}
 
     <div class="progress">
-      <button type="button" class="step" disabled={cursor === 0}
-        aria-label="上一步" onclick={() => go(cursor - 1)}>
-        <Icon name="chevronLeft"/>
-      </button>
-      <div class="track-wrap">
-        <div class="track" aria-hidden="true">
-          {#each track.segments as seg (seg.kind)}
-            <span class="seg {seg.kind}" style:width={seg.share * 100 + '%'}></span>
+      <StepNavigator value={cursor} max={total} onselect={go} previous="上一步" next="下一步"
+        label="跳转步数" detail={game.speculating ? '推演分支' : ''}>
+        {#snippet track()}
+          {#each game.track.segments as seg (seg.kind)}
+            <span class={seg.kind} style:width={seg.share * 100 + '%'}></span>
           {/each}
-        </div>
-        <input type="range" min="0" max={Math.max(1, total)} step="1" value={cursor} disabled={total === 0}
-          aria-label="跳转步数" aria-valuetext="第 {cursor} 步，共 {total} 步"
-          oninput={(event) => go(Number(event.currentTarget.value))} />
-      </div>
-      <button type="button" class="step" disabled={cursor === total}
-        aria-label="下一步" onclick={() => go(cursor + 1)}>
-        <Icon name="chevronRight"/>
-      </button>
-      <button class="step" disabled={!game.reviewing} aria-label="回到最新一步" title="回到最新一步" onclick={() => game.goLive()}>
-        <Icon name="latest" size={16}/>
-      </button>
-      <div class="stepper num">
-        <input class="num" type="number" min="0" max={total} step="1" disabled={total === 0}
-          value={cursor} aria-label="跳转步数" oninput={onInput} onblur={onBlur} />
-        <span aria-hidden="true">/ {total}</span>
-        <span class="sr-only" role="status" aria-live="polite">
-          第 {cursor} 步，共 {total} 步{game.speculating ? '，推演分支' : ''}。
-        </span>
-      </div>
+        {/snippet}
+        {#snippet extra()}
+          <button class="step latest" disabled={!game.reviewing} aria-label="回到最新一步" title="回到最新一步" onclick={() => game.goLive()}>
+            <Icon name="latest" size={16}/>
+          </button>
+        {/snippet}
+      </StepNavigator>
+      <SideDetail name="review" title="回看设置" icon="history">
+        {#snippet trigger(props)}
+          <button class="step" title="回看设置" aria-label="回看设置" {...props}><Icon name="adjust" size={16}/></button>
+        {/snippet}
+        {#await import('../settings/AppFields.svelte') then { default: AppFields }}
+          <AppFields title="本机回看" defs={VIEW_SETTINGS} />
+        {/await}
+      </SideDetail>
     </div>
 
     <footer>
@@ -379,7 +388,7 @@
         </button>
       {/if}
       <button type="button" class="record" disabled={!game.hasMatch}
-        title="导出当前分支的棋谱" onclick={() => game.exportLog()}>
+        title="导出当前分支的棋谱" onclick={() => game.exportLog(ratings.rates, marked ? ratings.entries.map(e => e && gradeText(e)) : undefined)}>
         <Icon name="download" size={16}/>
         导出棋谱
       </button>
@@ -395,7 +404,7 @@
     font-size: 13px;
   }
   .log.guide { grid-template-rows: auto minmax(0, 1fr); container-type: inline-size; }
-  header, footer, .stepper, .move, .metric, .note-actions, .note-tip-hints {
+  header, footer, .move, .metric, .note-actions, .note-tip-hints {
     display: flex; align-items: center; gap: 7px;
   }
   header, footer, .progress { padding-inline: var(--panel-x); }
@@ -407,48 +416,66 @@
     background: var(--accent-soft); color: var(--accent-strong);
   }
   .switch, .record, .guide-link { margin-left: auto; }
-  .chart, .switch, .record { padding-inline: 8px; margin-right: -6px; }
-  .chart { flex: none; }
+  .tool, .switch, .record { padding-inline: 8px; }
+  .rating-trigger, .switch, .record { margin-right: -6px; }
+  .tool { flex: none; }
   .help { flex: none; width: 30px; color: var(--fg-2); }
-  .help[aria-expanded=true] { color: var(--accent-strong); background: var(--accent-soft); }
+  .tool[aria-expanded=true], .step[aria-expanded=true] { color: var(--accent-strong); }
   .switch { color: var(--accent-strong); }
+  .rating-trigger { position: relative; }
+  .rating-trigger.ready { color: var(--accent); }
+  .rating-trigger.busy::after {
+    content: ''; position: absolute; top: 4px; right: 2px; width: 6px; height: 6px;
+    background: var(--accent); border-radius: 50%; animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .grade-label { white-space: nowrap; text-align: center; }
+  .badge {
+    position: relative; grid-area: 1 / 4; place-self: center; height: 28px; width: 100%; padding: 0;
+    border: 0; background: transparent; transition: transform var(--dur) var(--settle);
+  }
+  .badge:hover:not(:disabled) { transform: scale(1.12); background: transparent; }
 
   .entries {
     --pad: var(--panel-x);
     --label-height: 32px;
     --note: 30px;
-    --fields: max(9%, 25px) minmax(0, 1fr) repeat(2, max(17%, 47px)) max(16%, 40px);
+    --grade: 0px;
     position: relative; container-type: inline-size; contain: strict; scroll-padding-top: var(--label-height);
     overflow-anchor: none;
   }
-  .entries.noRates { --fields: 12% minmax(0, 1fr) 22%; }
+  .entries.marked { --grade: 29px; }
+  .noRates :is(.labels, li, .row) { --fields: 10% minmax(0, 1fr) var(--grade) 18%; }
   .empty {
     display: flex; align-items: center; justify-content: center; flex-direction: column;
     gap: 8px; height: 100%; min-height: 42px; color: var(--fg-3); border-top: 1px solid var(--line);
   }
   .empty svg { min-height: 0; }
-  .labels, .row {
-    display: grid; align-items: center; grid-template-columns: var(--fields);
-    min-width: 0; width: 100%; gap: 0; text-align: left;
-    padding: 0 calc(var(--pad) + var(--note)) 0 var(--pad);
+  .labels, .row, li {
+    --fields: max(7%, 25px) minmax(0, 1fr) var(--grade) repeat(2, max(14%, 47px)) max(13%, 40px);
+    display: grid; align-items: center; grid-template-columns: var(--pad) var(--fields) calc(var(--pad) + var(--note));
+    min-width: 0; width: 100%; gap: 0; text-align: left; padding: 0;
   }
+  :is(.labels, .row) > :first-child { grid-column: 2; }
   .labels {
     position: sticky; top: 0; z-index: 1; background: var(--surface-2); box-shadow: 0 -1px var(--surface-2);
     height: var(--label-height); font-size: 12px; color: var(--fg-2);
   }
   .metric { justify-content: end; gap: 3px; }
   .time, .rate { text-align: right; }
-  .rate[aria-busy=true]:not(.dim) { text-decoration: underline dotted; text-underline-offset: 3px; }
   .stone { display: flex; width: 16px; height: 16px; flex: none; }
   .stone :global(.mark.hollow > *) { stroke-width: 1.25; }
   .list { margin: 0; padding: 0; list-style: none; }
   li { position: relative; }
   .row {
+    grid-area: 1 / 1 / 2 / -1;
     height: 38px; border: 0; border-radius: 0; background: transparent;
     font-weight: 450; color: var(--fg-2); outline-offset: -2px;
   }
   li:has(.note:hover) .row, .row:hover:not(:disabled) { background: var(--surface-2); }
   .n, .time, .dim { color: var(--fg-3); }
+  .short { display: none; }
+  .coordinate, .short { line-height: 1.15; text-wrap: balance; }
   .move { gap: 5px; color: var(--fg); font-size: var(--fs-md); }
   .time { font-size: 12px; }
   li.ahead .row { opacity: .63; }
@@ -467,7 +494,7 @@
   @media (hover: hover) {
     li:not(:hover, :focus-within) .note:not(.noted) { opacity: 0; }
   }
-  .note-editor { display: grid; gap: 8px; padding: 6px var(--pad) 14px; animation: appear var(--dur) var(--ease); }
+  .note-editor { grid-column: 1 / -1; display: grid; gap: 8px; padding: 6px var(--pad) 14px; animation: appear var(--dur) var(--ease); }
   li:has(.note-editor) .note { display: none; }
   textarea {
     min-height: 76px; resize: vertical; font: inherit; padding: 8px; color: var(--fg);
@@ -485,40 +512,14 @@
   }
   .note-tip-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 102px; overflow: hidden; }
   .note-tip-hints { margin-top: 7px; color: var(--fg-3); font-size: 12px; gap: 16px; }
-  .progress {
-    display: grid; align-items: center; grid-template-columns: 30px minmax(0,1fr) 30px 26px auto;
-    gap: 4px; padding-block: 9px; border-top: 1px solid var(--line);
-  }
-  .stepper { margin-left: 6px; color: var(--fg-3); white-space: nowrap; }
-  .stepper > span[aria-hidden] { min-width: 4.2ch; }
-  .stepper input {
-    width: 42px; height: 30px; padding: 0; appearance: textfield;
-    text-align: center; color: var(--fg); font-weight: 600; border-color: var(--line);
-  }
-  .stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { appearance: none; margin: 0; }
-  .track-wrap { position: relative; display: grid; align-items: center; min-width: 0; }
-  .track {
-    position: absolute; inset-inline: 6px; height: 4px; display: flex; border-radius: 2px;
-    background: var(--track-bg); overflow: hidden; pointer-events: none;
-  }
+  .progress { display: flex; align-items: center; gap: 4px; padding-block: 9px; border-top: 1px solid var(--line); }
+  .step { width: 30px; }
+  .latest { width: 26px; }
   .real-shown { background: var(--track-real); }
   .real-hidden { background: var(--track-real-future); }
   .spec-shown { background: var(--track-spec); }
   .spec-hidden { background: var(--track-spec-future); }
-  .trial .track-wrap { --track-dot: var(--track-dot-spec); }
-  .track-wrap input {
-    position: relative; width: 100%; min-width: 0; height: 30px; margin: 0;
-    appearance: none; background: transparent; cursor: pointer;
-  }
-  .track-wrap input:disabled { visibility: hidden; }
-  .track-wrap input::-webkit-slider-thumb {
-    appearance: none; width: 14px; height: 14px; border-radius: 50%;
-    background: var(--track-dot); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line-strong);
-  }
-  .track-wrap input::-moz-range-thumb {
-    width: 10px; height: 10px; border-radius: 50%;
-    background: var(--track-dot); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line-strong);
-  }
+  .trial .progress { --track-dot: var(--track-dot-spec); }
   footer { padding-bottom: var(--panel-y); gap: 8px; }
   footer button { white-space: nowrap; padding: 0 10px; height: var(--control-h); }
   footer button:first-child { min-width: calc(5em + 43px); }
@@ -532,19 +533,34 @@
     .row { height: 35px; }
   }
   @container (max-width: 375px) {
-    .labels, .row { --pad: 12px; }
-    .entries :is(.labels, .row) { --note: 25px; }
+    .labels, li { --pad: 12px; --note: 25px; }
+    .marked :is(.labels, li) { --grade: 25px; }
     .note { right: 4px; }
     .row { font-size: 12px; }
     .move, .metric { gap: 2px; font-size: 12px; }
     .stone { width: 14px; height: 14px; }
+    .long { display: none; }
+    .long + .short { display: inline; }
+  }
+  @container (max-width: 325px) {
+    .labels, li { --pad: 6px; --note: 24px; }
+    .entries:not(.noRates) :is(.labels, .row, li) {
+      --fields: 22px minmax(0, 1fr) var(--grade) repeat(2, 45px) 42px;
+    }
+    .coordinate { display: none; }
+    .short { display: inline; }
+    .note { right: 1px; }
+    .time, .rate { font-size: 11px; }
   }
   @media (max-width: 380px), (min-width: 741px) and (max-width: 846px) {
     .log { font-size: 12px; }
     header { gap: 2px; }
     header h2 { margin-right: 3px; gap: 5px; }
     .help { width: 27px; }
-    .chart { padding-inline: 5px; gap: 4px; }
+    .tool { padding-inline: 4px; gap: 3px; }
+    .progress { gap: 2px; }
+    .step { width: 28px; }
+    .latest { width: 25px; }
     footer { gap: 5px; }
     footer button { padding: 0 7px; gap: 4px; }
     footer button:first-child { min-width: calc(5em + 35px); }

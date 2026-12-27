@@ -277,14 +277,46 @@ export class Session<S> {
     return this.#applyEdit(jumpTo(this.#state.archive, k));
   }
 
-  play(move: Move): ActionResult {
+  play(move: Move, from?: 'idle' | 'paused'): ActionResult {
     const { archive, run } = this.#state;
-    if (run !== 'playing') return { ok: false, error: '请先开始或继续对局。' };
+    if (run !== (from ?? 'playing')) return { ok: false, error: from ? '对局状态已变化。' : '请先开始或继续对局。' };
     if (atLiveEnd(archive)) {
       const current = this.#rule.current(branchEndPosition(this.#rule, archive, this.grid));
       if (archive.config.seats[current].kind === 'ai') return { ok: false, error: '轮到 AI 落子' };
+      const issue = from && this.#models && matchIssue(archive.config.seats, this.#models);
+      if (issue) return { ok: false, error: issue.message };
     }
     return this.#place(archive, move);
+  }
+
+  substitute(move: Move, fork: boolean): ActionResult {
+    const { archive, run } = this.#state;
+    if (run !== 'paused' || !atLiveEnd(archive)) return { ok: false, error: '请暂停并回到实战最新一步。' };
+    const grid = this.grid;
+    const player = this.#rule.current(branchEndPosition(this.#rule, archive, grid));
+    if (archive.config.seats[player].kind !== 'ai') return { ok: false, error: '当前并非 AI 回合。' };
+    return this.#manual(move, fork ? createBranch(archive, archive.cursor, false) : { ok: true, archive });
+  }
+
+  forkMove(move: Move, branch: string, at: number): ActionResult {
+    const { archive, run } = this.#state;
+    const length = branchLength(archive, branch);
+    if (run === 'idle' || !Number.isInteger(at) || at < 0 || at > length || (branch === archive.branch && at === length))
+      return { ok: false, error: '请先回看到可新建分支的位置。' };
+    return this.#manual(move, createBranch(archive, at, false, branch));
+  }
+
+  // 分支和落子一起提交。仅本手记为人类，不带入原回合的用时与搜索备注。
+  #manual(move: Move, next: EditResult): ActionResult {
+    if (!next.ok) return next;
+    const { archive } = next;
+    const grid = this.grid;
+    const player = this.#rule.current(branchEndPosition(this.#rule, archive, grid));
+    const { seats } = archive.config;
+    const result = play(this.#rule, archive, grid, move, undefined,
+      seats[player].kind === 'human' ? seats : withSeat(seats, player, { kind: 'human' }));
+    if (result.ok) this.#lastPlacedAt = this.#now();
+    return this.#applyEdit(result, 'paused');
   }
 
   #place(atEnd: Archive, move: Move, note?: string): ActionResult {
@@ -293,7 +325,7 @@ export class Session<S> {
     const result = play(this.#rule, atEnd, this.grid, move, spent);
     if (!result.ok) return { ok: false, error: result.error };
 
-    const { archive, run } = this.#state;
+    const { archive } = this.#state;
     let placed = result.archive;
     if (note) {
       const seat = placed.config.seats[optionAtCursor(placed)!.player];
@@ -301,7 +333,7 @@ export class Session<S> {
     }
     if (archive.cursor !== atEnd.cursor) placed = { ...placed, cursor: archive.cursor };
     this.#lastPlacedAt = now;
-    this.#commit({ archive: this.#resetClock(placed, run, now), run, pending: null, error: null });
+    this.#commit({ archive: this.#resetClock(placed, 'playing', now), run: 'playing', pending: null, error: null });
     this.#pump();
     return { ok: true };
   }

@@ -13,8 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[2]
 ROOT = Path(os.environ.get("UTTT_DATA_DIR") or PROJECT / "data").resolve()
-NETWORK_RULES = {"standard": "标准规则", "local-lines": "宫内连线"}
-RULES = {**NETWORK_RULES, "cross-lines": "跨宫连线"}
+RULES = {"standard": "标准规则", "local-lines": "宫内连线", "cross-lines": "跨宫连线"}
 KINDS = {"games": "原始棋谱", "datasets": "训练与评测局面", "labels": "补充标签", "runs": "训练实验",
          "models": "导出模型", "archive": "历史资料", "evaluations": "评测与对照"}
 STATE = {"queued": "待启动", "complete": "已完成", "running": "运行中", "paused": "已暂停", "failed": "中断", "archived": "已归档"}
@@ -97,7 +96,7 @@ def provenance(task):
     roots = [HERE, HERE.parent / "src", HERE.parent / "native", web / "models", web / "bench"]
     suffixes = {".ts", ".py", ".mjs", ".hpp", ".cpp", ".js", ".wasm", ".json"}
     sources = [p for base in roots for p in sorted(base.rglob("*")) if p.suffix in suffixes and ".test." not in p.name]
-    sources += [web / "src/workers/models.ts", web / "src/lib/ai/calibration.ts", HERE / "requirements.txt",
+    sources += [web / "src/workers/models.ts", HERE / "requirements.txt",
                 PROJECT / "pnpm-lock.yaml", PROJECT / "pnpm-workspace.yaml", PROJECT / "package.json",
                 HERE.parent / "package.json", web / "package.json", PROJECT / "tsconfig.json"]
     for path in sources:

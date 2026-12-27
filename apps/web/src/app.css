@@ -1,3 +1,5 @@
+@import './lib/board/grid.css';
+
 :root {
   color-scheme: light;
   --bg: #f3f5f5;
@@ -100,6 +102,46 @@
   --cell-last-bg: #493f24;
   --cell-last-ring: #deb64e;
   --scrim: #03090da6;
+}
+
+:root.colorblind {
+  --mark-0: #00538d;
+  --mark-1: #b06100;
+  --ink-0: #004574;
+  --ink-1: #854800;
+  --primary: #006368;
+  --primary-hover: #004e54;
+  --accent-strong: #004e54;
+  --accent-soft: #d9eeee;
+  --warn: #694c00;
+  --danger: #9c145e;
+  --danger-soft: #fcebf4;
+  --status-spec: #632885;
+  --fg-3: #53616b;
+  --board-rail: #82949e;
+  --board-line: #b5c3cb;
+  --cell-last-bg: #f3e7fb;
+  --cell-last-ring: #79369c;
+  --stone-ghost-opacity: .33;
+}
+
+:root.dark.colorblind {
+  --mark-0: #64b4ff;
+  --mark-1: #ffcc49;
+  --ink-0: #94ceff;
+  --ink-1: #ffda7c;
+  --accent: #62e3d6;
+  --accent-strong: #8ef4ec;
+  --accent-soft: #143e43;
+  --warn: #ffdfa1;
+  --danger: #ff9ace;
+  --danger-soft: #48273b;
+  --status-spec: #deacff;
+  --fg-3: #b6c4cb;
+  --board-rail: #78909c;
+  --board-line: #556b76;
+  --cell-last-bg: #412e50;
+  --cell-last-ring: #daafff;
 }
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
@@ -270,6 +312,14 @@ dialog h2 { font-size: 19px; font-weight: 650; margin: 0; text-wrap: balance; }
   }
   .side-col button:enabled:active, .segments input:active + span { filter: brightness(.94); }
 }
+.side-col button[aria-haspopup=dialog][aria-pressed] {
+  & > .chevron-left { flex: none; color: var(--fg-3); transition: transform var(--dur) var(--settle), color var(--dur); }
+  &:enabled:is(:hover, [aria-expanded=true]) {
+    background: var(--accent-soft);
+    & > .chevron-left { transform: translateX(-3px); color: var(--accent-strong); }
+  }
+  &[aria-pressed=true] { box-shadow: inset 2px 0 var(--accent); }
+}
 button[aria-expanded] > .chevron { transition: transform var(--reveal) var(--settle); }
 button[aria-expanded=true] > .chevron { transform: rotate(180deg); }
 .segments {
@@ -339,11 +389,31 @@ input.toggle:checked::after { transform: translateX(15px); }
   border-top: 1px solid var(--line);
 }
 .page-actions button { min-height: var(--control-h); padding: 6px 10px; white-space: nowrap; font-size: 13px; }
+.copies, .copies > span, .copies button { display: flex; align-items: center; }
+.copies { font-size: 13px; color: var(--fg-2); animation: panel-in var(--dur) var(--ease); }
+.copies > span { gap: 6px; margin-right: 4px; }
+.copies button { position: relative; flex: 1; justify-content: center; gap: 4px; padding-inline: 3px; font-weight: 550; }
+.copies button:hover:not(:disabled) { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
+.copies button.matched { color: var(--accent-strong); opacity: 1; cursor: default; border-color: var(--line); background: var(--surface-2); }
+.copies .mark { width: 17px; height: 17px; }
+.copies .done { display: flex; }
+@container (max-width: 366px) {
+  .copies > span svg { display: none; }
+  .copies { gap: 6px; }
+  .copies button { font-size: 12px; gap: 2px; }
+}
 .block {
   display: grid;
   gap: var(--sp-3);
   min-width: 0;
 }
+
+.rate-certain, .rate-alternate {
+  text-decoration: underline solid var(--accent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+}
+.rate-alternate { text-decoration-style: dotted; }
 
 .num {
   font-variant-numeric: tabular-nums;
@@ -356,8 +426,8 @@ input.toggle:checked::after { transform: translateX(15px); }
 }
 
 @keyframes appear { from { opacity: 0; } }
-@keyframes panel-in { from { opacity: .65; } }
-@keyframes menu-in { from { translate: 0 var(--enter-from, -4px); } }
+@keyframes panel-in { from { opacity: .6; translate: 4px 0; } }
+@keyframes menu-in { from { opacity: .45; translate: 0 var(--enter-from, -4px); } }
 
 @keyframes toast-drop {
   from {
@@ -394,6 +464,8 @@ input.toggle:checked::after { transform: translateX(15px); }
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-delay: 0ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }

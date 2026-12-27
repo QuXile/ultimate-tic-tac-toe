@@ -97,7 +97,7 @@ function nextGroup(run: Progress, goal: number) {
   return null;
 }
 
-export class Analysis {
+class Analysis {
   readonly #listeners = new Set<(value: AnalysisSnapshot) => void>();
   readonly #cache = new Map<string, Progress>();
   #pending?: EstimateHandle;
@@ -110,11 +110,9 @@ export class Analysis {
   #goal = 0;
   #error: string | null = null;
 
-  constructor(
-    private readonly kind: 'fairness' | 'heatmap',
-    private readonly createHost: (ruleId: string) => EstimateHost = id => createEstimateHost(id, kind),
-    private seed = randomUint32(),
-  ) {}
+  #seed = randomUint32();
+
+  constructor(private readonly kind: 'fairness' | 'heatmap') {}
 
   watch(rule: AnyRule, draft: Settings, budget: WinRateBudget, goal: number, active = true): void {
     const map = this.kind === 'heatmap';
@@ -144,9 +142,9 @@ export class Analysis {
       } : budget;
       let job: EstimateHandle | undefined;
       try {
-        const host = this.#host ??= this.createHost(rule.meta.id);
+        const host = this.#host ??= createEstimateHost(rule.meta.id, this.kind);
         const state = group.move ? rule.apply(run.state, run.grid, group.move) : run.state;
-        job = this.#pending = host.estimate({ settings, state, budget: batch, rngSeed: this.seed++ >>> 0 });
+        job = this.#pending = host.estimate({ settings, state, budget: batch, rngSeed: this.#seed++ >>> 0 });
         const result = await job.result;
         if (job !== this.#pending || !result) return;
         this.#pending = undefined;

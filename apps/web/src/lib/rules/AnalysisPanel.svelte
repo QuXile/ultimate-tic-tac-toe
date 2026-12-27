@@ -60,7 +60,7 @@
         </button>
       {/if}
       {#if allowed}
-        <button class="minor" aria-label={title + '设置'} title={title + '设置'} onclick={() => params.editAi(target)}>
+        <button class="minor" aria-label={title + '设置'} title={title + '设置'} onclick={() => params.editAi(target, 'method')}>
           <Icon name="adjust" size={16}/>
         </button>
       {/if}

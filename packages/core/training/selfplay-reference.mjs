@@ -2,26 +2,25 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { configuration as standard } from './corpus.mjs';
-import { configuration as local } from './scoring.mjs';
+import { arenaRules } from './arena.mjs';
 import { buildNative, nativeSearch } from './native.mjs';
 import { coreModule, reference, workerCount } from './reference.mjs';
 
-if (isMainThread) assert(['standard', 'local-lines', undefined].includes(process.argv[4]), '该规则暂不支持自弈');
-const scoring = isMainThread ? process.argv[4] === 'local-lines' : workerData.scoring;
+const domain = isMainThread ? process.argv[4] ?? 'standard' : workerData.domain;
+const { preset, configure } = arenaRules(domain);
 const source = isMainThread ? coreModule() : workerData.source;
 const core = await import(source);
-const { initial, advance } = reference(core, scoring ? { plan: { rule: 'scoring-uttt' } } : {});
+const { initial, advance } = reference(core, { plan: { rule: preset } });
 
 async function serve(algorithm, iterations) {
   assert(Number.isInteger(iterations) && iterations >= 1 && iterations <= core.STRONGEST.iterations);
-  const plan = (scoring ? local : standard)(source, core, 'native');
+  const plan = configure(source, core, 'native');
   const count = process.env.UTTT_WORKERS ? workerCount() : Math.min(6, workerCount());
   const workers = [];
   try {
     const native = buildNative(plan);
     await Promise.all(Array.from({ length: count }, async () => {
-      const w = new Worker(new URL(import.meta.url), { workerData: { source, native, iterations, scoring, algorithm } });
+      const w = new Worker(new URL(import.meta.url), { workerData: { source, native, iterations, domain, algorithm, strategy: plan.strategy } });
       workers.push(w);
       await once(w, 'message');
     }));
@@ -48,7 +47,7 @@ if (!isMainThread) {
   await search(initial, 1, core.createRng(1), 0, 1);
   parentPort.on('message', async ({ moves, seed }) => {
     const s = moves.reduce(advance, initial);
-    const m = await search(s, +(workerData.algorithm === 'mcts'), core.createRng(seed), workerData.iterations, workerData.iterations);
+    const m = await search(s, +(workerData.algorithm === 'mcts'), core.createRng(seed), workerData.iterations, workerData.iterations, undefined, workerData.strategy);
     parentPort.postMessage(m);
   });
   parentPort.postMessage(true);

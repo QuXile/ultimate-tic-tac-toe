@@ -1,4 +1,7 @@
-import type { Move, WinRateEstimate } from '../types';
+import type { Position } from '../engine';
+import { immediateProof, ratingIds, type RatingRequest } from '../ai/review';
+import { combineRatings, type RatingOptions, type Proof, type Estimates } from '../review';
+import type { Move, Settings, WinRateEstimate } from '../types';
 import type { AIHost, SearchHandle, SearchRequest } from '../aiHost';
 import type { AnyRule } from '../rule';
 import { chooseMove, type EstimateRequest } from '../ai/tasks';
@@ -238,4 +241,55 @@ export interface EstimateHost {
 
 export class WorkerEstimateHost extends Lane<EstimateRequest, WinRateEstimate> implements EstimateHost {
   estimate(request: EstimateRequest): EstimateHandle { return this.send(request); }
+}
+
+// 两路分别拥有搜索内存。用同一个绝对截止时间，排队、跨线程传递都算在内。
+export class WorkerRatingHost {
+  readonly #solver: Lane<RatingRequest, Proof | true>;
+  readonly #estimator: Lane<RatingRequest, Estimates | true>;
+
+  constructor(options: Options, readonly settings: Settings) {
+    this.#solver = new Lane(options);
+    this.#estimator = new Lane(options);
+  }
+
+  async prepare({ method, proofNodes }: RatingOptions) {
+    const ready = { rating: 'prepare', settings: this.settings } as const;
+    await Promise.all([
+      this.#estimator.send({ ...ready, model: method.engine === 'gnn' ? method.model : undefined }).result,
+      proofNodes && this.#solver.send(ready).result,
+    ]);
+  }
+
+  async analyze(state: Position, { method, proofNodes, share }: RatingOptions, ms: number) {
+    const start = performance.now(), origin = performance.timeOrigin + start;
+    const ids = ratingIds(state);
+    const solve = async () => {
+      if (!proofNodes) return immediateProof(state);
+      const result = await this.#solver.send({
+        rating: 'prove', state, nodes: proofNodes, until: ms ? origin + ms * (share || 1) : 0,
+      }).result;
+      if (!result || result === true) throw Error('分析已取消。');
+      return result;
+    };
+    const estimate = async (proof?: Proof): Promise<Estimates> => {
+      const weakOnly = proof && ids.every(id => {
+        const bound = proof.bounds[id];
+        return bound && bound[0] === bound[1];
+      });
+      const result = await this.#estimator.send({
+        rating: 'estimate', state, method, settings: this.settings, until: ms ? origin + ms : 0, weakOnly,
+      }).result;
+      if (!result || result === true) throw Error('分析已取消。');
+      return result;
+    };
+    const proof = solve();
+    const [bounds, estimates] = await Promise.all([proof, share ? proof.then(estimate) : estimate()]);
+    return combineRatings(ids, bounds, estimates, performance.now() - start);
+  }
+
+  dispose() {
+    this.#solver.dispose();
+    this.#estimator.dispose();
+  }
 }

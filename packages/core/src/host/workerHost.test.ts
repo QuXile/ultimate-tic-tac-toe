@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { gameRule as rule } from '../rules';
 import { scoring } from '../test/game';
-import { WorkerAIHost, WorkerEstimateHost, type WorkerChannel } from './workerHost';
+import { WorkerAIHost, WorkerEstimateHost, WorkerRatingHost, type WorkerChannel } from './workerHost';
 import { runSearchWorker, type WorkerScope } from './worker';
 
 const ruleId = rule.meta.id;
@@ -60,6 +60,32 @@ it('换座后，已取消的搜索不能把走法或备注交给下一手', asyn
   expect(await random.result).toBeNull();
   expect(moves).toContainEqual(await host.request({ ...search, aiId: 'random' }).result);
   host.dispose();
+});
+
+it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交半步结果', async () => {
+  const env = local();
+  const host = new WorkerRatingHost(env, settings);
+  const options = {
+    method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
+    proofNodes: 1_000, share: 0, stepMs: 0, totalMs: 0,
+  } as const;
+  await host.prepare(options);
+  const a = await host.analyze(state, options, 0);
+  expect(env.channels).toHaveLength(2);
+  expect(a.choices.map(c => c.id).sort()).toEqual(moves.map(m => m.board * state.grid.cells + m.cell).sort());
+  expect(a.choices.every(c => c.weak !== undefined && c.estimate !== undefined && !c.exact)).toBe(true);
+  const b = await host.analyze(state, { ...options, share: .5 }, 0);
+  expect(b.choices.map(c => c.id).sort()).toEqual(a.choices.map(c => c.id).sort());
+  expect(b.choices.every(c => c.rates && c.rates[0] + c.rates[1] + c.rates[2] === 1)).toBe(true);
+  // 只有一手时不比较损失，但仍需给走完这手后的棋盘提供胜和负。
+  const forced = rule.create({ ...settings, firstBoards: 'center', firstCells: 'center' });
+  const only = await host.analyze(forced, { ...options, proofNodes: 0 }, 0);
+  expect(only.choices).toHaveLength(1);
+  expect(only.choices[0]!.rates).toHaveLength(3);
+  const task = host.analyze(state, options, 0);
+  host.dispose();
+  await expect(task).rejects.toThrow('已取消');
+  expect(env.channels).toHaveLength(0);
 });
 
 it('估算中断或失败后，后续请求按原顺序收到自己的样本', async () => {

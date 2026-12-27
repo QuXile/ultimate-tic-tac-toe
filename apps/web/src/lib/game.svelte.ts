@@ -1,26 +1,27 @@
+import type { WinRateView } from './decide/rate';
 import {
-  ANY_OPENING, DEFAULT_EVALUATION, EVALUATIONS,
+  ANY_OPENING, EVALUATIONS,
   gameRule, ruleName,
   ROOT_BRANCH,
   activeOf,
-  branchLength,
+  branchLength, branchMoves,
   descendantsOf,
   isTrial,
   matchConfig,
   roomOptions,
   saveArchive,
-  suggestedFileName,
   validateConfig,
   type ActionResult,
   type Archive,
   type MatchConfig,
+  type Player,
   type Seat,
   type Seats,
   type SessionProgress,
   type Settings,
 } from '@uttt/core';
 
-import { downloadText } from './download';
+import { downloadText, exportName } from './download';
 import {
   clockView,
   historyRows,
@@ -34,7 +35,6 @@ import {
   seatsEditable,
   statusLine,
   undoPlan,
-  winRateView,
 } from './decide';
 import { followReview, LIVE_VIEW, reviewAt } from './decide/review';
 import { requestNotice, roomNotice } from './decide/room';
@@ -46,7 +46,7 @@ import { historyDecision, type Command, type GameCommand, type HistoryCommand } 
 import { tableFrame, sameRound, rememberRound } from './table';
 import { TableModel } from './table-model.svelte';
 import { createAIHost } from './host';
-import { params, type SeatTarget } from './params.svelte';
+import { params } from './params.svelte';
 import { prefs } from './prefs.svelte';
 import { saves } from './saves/saves.svelte';
 import { settingsEqual } from './settings/format';
@@ -72,10 +72,10 @@ class Game {
   get goals() { return this.position.goals; }
   catalog = $state.raw<readonly Model[]>(models);
   libraryError = $state('');
-  readonly #model = new TableModel(
-    player => !this.room.locked && this.room.controls(player),
-    () => this.room.ratesAllowed,
-    () => this.catalog,
+  readonly #model: TableModel = new TableModel(
+    player => !this.room.locked && (this.reviewing ? typeof this.forkDecision !== 'string'
+      : this.aiTurn ? this.room.canSubstitute
+      : this.room.controls(player) && (this.projection.run === 'playing' || this.canControl)),
   );
   get stats() { return this.#model.frame?.info ?? null; }
 
@@ -101,8 +101,6 @@ class Game {
         if (first || this.room.host || (params.panel !== 'rules' && params.panel !== 'settings')) params.closePanel();
         params.clearNoteBanner();
         this.clearBoardPreview();
-        params.closeChart();
-        this.#model.reset(view.game.archive.config);
         if (this.room.host && (nextRound || (restored && !sameRound(view.code, view.round, saves.activeId)))) {
           saves.beginRow();
         }
@@ -116,9 +114,7 @@ class Game {
           this.clearBoardPreview();
           params.clearNoteBanner();
         }
-        if (previous.options.allowRates !== view.options.allowRates) this.#model.updateOptions();
         if (!this.room.ratesAllowed) {
-          if (params.evaluation) params.back();
           if (params.detail?.name === 'fairness') params.detail = null;
           params.ruleTools.mapRequested = false;
         }
@@ -154,7 +150,6 @@ class Game {
       this.#review = LIVE_VIEW;
       if (view) {
         saves.flush();
-        params.closeChart();
         params.closePanel();
         if (host) {
           rememberRound(view.code, view.round, null);
@@ -181,7 +176,8 @@ class Game {
 
   get shared(): boolean { return this.room.view !== null; }
   get canControl(): boolean {
-    return !this.aiBlock && !this.room.locked && (!this.room.waiting || this.room.trial) && (!this.room.guest || this.room.canPause);
+    return !this.aiBlock && !this.room.locked && !this.room.awaitingSubstitute &&
+      (!this.room.waiting || this.room.trial) && (!this.room.guest || this.room.canPause);
   }
 
   async enterRoom(input: string | boolean, name: string) {
@@ -213,11 +209,10 @@ class Game {
     return result.ok;
   }
 
-  get hintSeat() { return prefs.hint; }
-  readonly hintModels = $derived(modelsFor(this.config.settings, this.catalog));
+  readonly analysisModels = $derived(modelsFor(this.config.settings, this.catalog));
   readonly fairnessConfig = $derived(this.room.guest || params.inspectRules ? this.config : prefs.draft.config);
   readonly fairnessModels = $derived(this.fairnessConfig
-    ? modelsFor(this.fairnessConfig.settings, this.catalog) : this.hintModels);
+    ? modelsFor(this.fairnessConfig.settings, this.catalog) : this.analysisModels);
   readonly heatmapConfig = $derived.by(() => {
     const live = this.room.guest || params.inspectRules;
     const settings = live ? this.config.settings : prefs.settings;
@@ -225,10 +220,9 @@ class Game {
       live ? this.config.seats : prefs.seats).config;
   });
   readonly heatmapModels = $derived(this.heatmapConfig
-    ? modelsFor(this.heatmapConfig.settings, this.catalog) : this.hintModels);
-  readonly seatModels = $derived(this.room.view?.models ?? this.hintModels);
+    ? modelsFor(this.heatmapConfig.settings, this.catalog) : this.analysisModels);
+  readonly seatModels = $derived(this.room.view?.models ?? this.analysisModels);
   readonly hostingSeats = $derived(roomSeats(this.config.seats));
-  modelsFor(target: SeatTarget) { return target === 'hint' ? this.hintModels : this.seatModels; }
 
   modelName(id: string) {
     return this.catalog.find(m => m.id === id)?.name ?? (isLocalModel(id) ? '本地模型 · ' + id.slice(6, 14) : id);
@@ -237,10 +231,9 @@ class Game {
   modelUse(id: string) {
     const uses = (s: Seat) => s.kind === 'ai' && s.aiId === 'gnn' && s.settings['model'] === id;
     if (this.#home?.session.state.archive.config.seats.some(uses) || this.config.seats.some(uses)) return '私人对战棋手';
-    if (uses(this.hintSeat)) return '落子建议';
+    if (prefs.rating['engine'] === 'gnn' && prefs.rating['gnn'] === id) return '局面分析';
     const raw = prefs.appSettings;
-    if (raw[DEFAULT_EVALUATION.engine] === 'gnn' && raw[DEFAULT_EVALUATION.model] === id) return '默认评估';
-    for (const [key, label] of [['rates', '局面胜率'], ['fairness', '公平性'], ['heatmap', '首步热力图']] as const) {
+    for (const [key, label] of [['fairness', '公平性'], ['heatmap', '首步热力图']] as const) {
       const p = EVALUATIONS[key];
       if (raw[p.engine] === 'gnn' && raw[p.model] === id) return label;
     }
@@ -257,15 +250,17 @@ class Game {
         const config = this.#home.session.state.archive.config;
         this.#home.session.setModels(modelsFor(config.settings, this.catalog));
       }
-      if (this.alive && prefs.options.winRateBudget.neural) this.#model.updateOptions();
     } catch {
       this.libraryError = '无法读取本地模型。请允许浏览器保存本站数据。';
     }
   }
 
+  readonly aiTurn = $derived(!this.reviewing && !this.speculating &&
+    this.config.seats[this.projection.current].kind === 'ai');
+
   readonly hintUnavailable = $derived.by(() => {
     const { room, projection: snap } = this;
-    const restriction = room.hintRestriction;
+    const restriction = room.hintBlock(this.aiTurn);
     if (restriction) return restriction;
     if (snap.error) return '对局中断，暂时无法查看建议';
     if (this.notStarted) return '开始对局后可查看建议';
@@ -274,20 +269,14 @@ class Game {
       if (this.reviewing) return '联机回看时无法查看建议';
       if (!room.trial && room.vacancy.length) return '等待双方入座';
       if (room.seatAway) return '等待棋手重连';
-      if (!room.controls(snap.current)) return '轮到你落子时可查看建议';
+      if (this.aiTurn) {
+        if (!room.canSubstitute) return room.negotiating ? '请先处理已有的对局请求' : '只有可代下的棋手能查看 AI 回合建议';
+      } else if (!room.controls(snap.current)) return '轮到你落子时可查看建议';
     }
-    if (!this.reviewing && !this.speculating && snap.archive.config.seats[snap.current].kind === 'ai') {
-      return '当前由 AI 落子';
-    }
-    return seatIssue(this.hintSeat, this.hintModels);
+    return null;
   });
 
-  seatFor(target: SeatTarget): Seat {
-    return target === 'hint' ? this.hintSeat : this.seats[target]!.seat;
-  }
-
-  seatAccess(target: SeatTarget) {
-    if (target === 'hint') return { editable: true, disabled: false };
+  get seatAccess() {
     const editable = this.seatsEditable && !this.room.guest;
     return { editable, disabled: !editable || this.room.locked };
   }
@@ -335,12 +324,6 @@ class Game {
     return seatsEditable(this.projection);
   }
 
-  readonly winRate = $derived(winRateView(this.projection));
-  get rateIssue() { return this.#model.rateIssue; }
-  retryRates() { this.#model.updateOptions(); }
-  get winRateOff(): boolean {
-    return this.#model.winRateOff;
-  }
 
   readonly clock = $derived(clockView(this.snap));
   get liveArchive(): Archive { return this.#model.frame!.live; }
@@ -367,19 +350,88 @@ class Game {
 
 
   play(board: number, cell: number): void {
-    if (this.room.locked || this.otherBranch) return;
+    if (this.room.locked || this.previewBoard || params.confirm) return;
     const reason = reasonFor(this.projection, board, cell);
-    if (reason.kind !== 'ok') {
-      if (this.room.guest && !this.room.canPause && (reason.kind === 'idle' || reason.kind === 'paused')) {
-        params.notice(reason.kind === 'idle' ? '等待房主开始对局。' : '对局已暂停，等待房主继续。');
-      } else params.notice(reason.message, reason.detail);
+    if (reason.kind !== 'ok') return params.notice(reason.message, reason.detail);
+    const player = this.projection.current;
+    if (this.reviewing) return this.#askForkMove(player, board, cell);
+    if (this.aiTurn) {
+      if (!this.room.canSubstitute) {
+        params.notice(this.room.negotiating ? '请先处理已有的对局请求。' :
+          this.room.waiting ? '请等待棋手入座或重连。' : '只有房主和有暂停权限的在座棋手能替 AI 落子。');
+        return;
+      }
+      void this.#askSubstitute(player, board, cell);
       return;
     }
-    if (!this.room.controls(this.projection.current)) {
+    if (!this.room.controls(player)) {
       params.notice(this.room.spectator ? '正在观战。' : '等待对方落子。');
       return;
     }
-    void this.#act({ action: 'move', board, cell });
+    const from = this.projection.run;
+    if (from === 'playing') return void this.#act({ action: 'move', board, cell });
+    const first = from === 'idle';
+    if (!this.canControl) return params.notice(this.aiBlock?.message || (this.room.waiting
+      ? '请等待棋手入座或重连。' : first ? '请等待房主开始对局。' : '请等待房主继续对局。'));
+    const label = first ? '开始并落子' : '继续并落子';
+    const before = this.turnKey;
+    params.ask({
+      player, title: first ? '开始对局并落子？' : '继续对局并落子？', severity: 'notice',
+      message: `第 ${this.track.cursor + 1} 步 · 第 ${board + 1} 宫第 ${cell + 1} 格`,
+      confirmLabel: label, run: () => {
+        if (this.projection.run !== from || this.reviewing || !this.canControl ||
+            !this.room.controls(player) || before !== this.turnKey) return params.warn('棋局已变化，请重新选择。');
+        void this.#act({ action: 'move', board, cell, from });
+      },
+    });
+  }
+
+  #askForkMove(player: Player, board: number, cell: number) {
+    const { branch, cursor: at } = this.archive;
+    const edit = { action: 'forkMove', branch, at, board, cell } as const;
+    const decision = this.#decision(edit);
+    if (typeof decision === 'string') return params.notice(decision);
+    const before = this.turnKey;
+    const vote = decision.voters.length > 0;
+    params.ask({
+      player, title: '新建分支并落子？', severity: 'notice',
+      message: `分支 ${branch} · 第 ${at + 1} 步 · 第 ${board + 1} 宫第 ${cell + 1} 格\n` +
+        '保留原分支，在新分支记为人类落子，之后保持暂停。' + (vote ? '须经相关棋手同意。' : ''),
+      confirmLabel: vote ? '申请分支落子' : '新建分支并落子', run: () => {
+        if (!this.reviewing || before !== this.turnKey) return params.warn('棋局已变化，请重新选择。');
+        this.#edit(edit);
+      },
+    });
+  }
+
+  // 暂停期间 AI 完成思考会更新房间版本，但不会改变落点所对应的局面。
+  get turnKey() {
+    const { view } = this.room;
+    const { branch, cursor } = this.archive;
+    return JSON.stringify([view?.code, view?.round, view?.places, this.liveArchive.branch, branchLength(this.liveArchive),
+      branch, branchMoves(this.archive).slice(0, cursor), this.config.seats[this.projection.current]]);
+  }
+
+  async #askSubstitute(player: Player, board: number, cell: number) {
+    const before = this.turnKey;
+    if (this.projection.run === 'playing' && !await this.#act({ action: 'pause' })) return;
+    const valid = () => this.projection.run === 'paused' && !this.reviewing && this.room.canSubstitute && before === this.turnKey;
+    if (!valid()) return params.warn('棋局已变化，请重新选择。');
+    const proposed = this.room.opponent;
+    const submit = async (fork: boolean) => {
+      if (!valid()) return params.warn('棋局已变化，请重新选择。');
+      if (!await this.#act({ action: 'substitute', board, cell, fork })) return;
+      params.notice(proposed ? '已申请代下，等待同意。' :
+        (fork ? '已新建分支并落子。' : '已代下。') + (this.projection.outcome ? '本局已结束。' : '点击「继续」恢复对局。'));
+    };
+    params.ask({
+      player, title: '替 AI 落一子？', severity: 'notice',
+      message: `第 ${this.track.cursor + 1} 步 · 第 ${board + 1} 宫第 ${cell + 1} 格\n仅此步记为人类，之后仍由 AI 执子。\n` +
+        (proposed ? '须经对方同意。' : '') + '确认或取消后，对局都不会自动继续。',
+      confirmLabel: '直接落子', run: () => void submit(false),
+      alt: this.room.guest && !this.room.view?.options.allowBranches ? undefined :
+        { label: '新建分支后落子', run: () => void submit(true) },
+    });
   }
 
   primary(): void {
@@ -425,6 +477,7 @@ class Game {
         if (!decision.live) params.notice(`分支 ${edit.branch} 已撤到第 ${edit.to} 步，实战不变。`);
       }
       if (this.shared && decision.live) return;
+      if (edit.action === 'forkMove') params.notice(`已在新分支 ${this.branchName} 落子，原分支不变。`);
       if (edit.action === 'fork') params.notice(edit.trial
         ? `已进入推演分支 ${this.branchName}。可以替双方试走，退出时会删除这条分支。`
         : `已从第 ${edit.at} 步新建分支 ${this.branchName}。`);
@@ -575,40 +628,36 @@ class Game {
     : this.speculating ? '退出后删除临时分支，保留原分支。'
     : this.shared ? '全员可见，房主和在座棋手都能替双方试走。' : '从当前这一步开始试走，其他分支不受影响。');
 
-  seatLabel(player: SeatTarget, seat: Seat | string): string {
+  seatLabel(player: Player, seat: Seat | string): string {
     const id = typeof seat === 'string' ? seat : seat.kind === 'human' ? 'human' : seat.aiId;
     if (typeof seat !== 'string' && seat.kind === 'ai' && seat.aiId === 'gnn') {
       const model = String(seat.settings['model'] ?? '');
-      if (model) return modelEntry(this.modelsFor(player), model)?.name ?? this.modelName(model);
+      if (model) return modelEntry(this.seatModels, model)?.name ?? this.modelName(model);
     }
-    if (id === 'human') return this.shared && !this.reviewing && player !== 'hint' ? this.room.occupant(player)?.name ?? '人类 · 空位' : '人类';
+    if (id === 'human') return this.shared && !this.reviewing ? this.room.occupant(player)?.name ?? '人类 · 空位' : '人类';
     if (id === 'dual') return '混合决策';
     return this.rule.ais.find(ai => ai.id === id)?.name ?? 'AI';
   }
 
-  setSeat(target: SeatTarget, seat: Seat): void {
-    if (target !== 'hint' && !this.seatsEditable) {
+  setSeat(target: Player, seat: Seat): void {
+    if (!this.seatsEditable) {
       params.warn('请先退出推演或回到最新一步，再修改座位。');
       return;
     }
-    if (this.seatAccess(target).disabled) return;
-    const issue = seatIssue(seat, this.modelsFor(target));
+    if (this.seatAccess.disabled) return;
+    const issue = seatIssue(seat, this.seatModels);
     if (issue) return params.warn(issue + '。');
-    if (target === 'hint') {
-      if (seat.kind === 'ai') prefs.setHint(seat);
-    } else {
-      const holder = this.room.occupant(target);
-      if (!holder) return void this.#act({ action: 'seat', player: target, seat });
-      if (seat.kind !== 'ai') return;
-      const who = holder.id === this.room.id ? '你' : `「${holder.name}」`;
-      params.ask({
-        player: target,
-        title: `由 ${this.seatLabel(target, seat)} 接手这个座位？`,
-        message: `${who}将转到观战席。对局会暂停，棋盘和棋谱保留。`,
-        confirmLabel: '切换为 AI',
-        run: () => void this.#act({ action: 'seat', player: target, seat, replace: holder.id }),
-      });
-    }
+    const holder = this.room.occupant(target);
+    if (!holder) return void this.#act({ action: 'seat', player: target, seat });
+    if (seat.kind !== 'ai') return;
+    const who = holder.id === this.room.id ? '你' : `「${holder.name}」`;
+    params.ask({
+      player: target,
+      title: `由 ${this.seatLabel(target, seat)} 接手这个座位？`,
+      message: `${who}将转到观战席。对局会暂停，棋盘和棋谱保留。`,
+      confirmLabel: '切换为 AI',
+      run: () => void this.#act({ action: 'seat', player: target, seat, replace: holder.id }),
+    });
   }
 
   async setNote(step: number, text: string): Promise<boolean> {
@@ -680,13 +729,9 @@ class Game {
     if (!settingsEqual(config.settings, this.config.settings)) this.#build({ ...config, seats: this.config.seats });
   }
 
-  #exportStamp(): number {
-    return this.saveStamp ?? Date.now();
-  }
-
   exportCurrentSave(): void {
     if (this.room.guest) return;
-    saves.exportArchive(this.liveArchive, this.#exportStamp());
+    saves.exportArchive(this.liveArchive, this.saveStamp ?? Date.now());
   }
 
   applyDraftAndReset(): void {
@@ -745,9 +790,9 @@ class Game {
     });
   }
 
-  exportLog(): void {
-    const name = suggestedFileName(this.rule.meta.id, this.#exportStamp(), 'txt');
-    downloadText(name, logText(this.projection));
+  exportLog(rates: readonly WinRateView[], grades?: readonly (string | undefined)[]): void {
+    const name = exportName('moves', this.saveStamp, this.branchName);
+    downloadText(name, logText(this.projection, rates, grades));
 
     params.notice(`已导出${this.speculating ? '推演' : ''}棋谱「${name}」。`);
   }
@@ -759,11 +804,8 @@ class Game {
       const options = roomOptions({ ...current, ...changes });
       if (this.room.guest || !await this.#act({ action: 'options', options })) return false;
     }
-    const previous = prefs.options;
     prefs.setAppSettings(changes);
     if (changes['showNoteBanner'] === false) params.clearNoteBanner();
-    if (previous.showSpecWinRate !== prefs.options.showSpecWinRate ||
-        JSON.stringify(previous.winRateBudget) !== JSON.stringify(prefs.options.winRateBudget)) this.#model.updateOptions();
     return true;
   }
 
@@ -800,7 +842,6 @@ class Game {
   #prepare(activeId?: string | null): void {
     if (params.aiEditor !== null) params.closePanel();
     const config = this.#session!.state.archive.config;
-    this.#model.reset(config);
     if (activeId !== undefined && activeId !== null) {
       if (saves.activeId !== activeId) saves.activate(activeId);
     } else {

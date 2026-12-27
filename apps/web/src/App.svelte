@@ -11,12 +11,14 @@
   import HistoryPanel from './lib/match/HistoryPanel.svelte';
   import InfoPanel from './lib/match/InfoPanel.svelte';
   import RoomRequest from './lib/room/RoomRequest.svelte';
+  import { ratings } from './lib/ai/ratings.svelte';
   import { game } from './lib/game.svelte';
   import { params } from './lib/params.svelte';
   import { saves } from './lib/saves/saves.svelte';
   import { canShare, desktop } from './lib/room/room.svelte';
   import { canSpeak } from './lib/room/talk.svelte';
 
+  ratings.connect();
   const compact = new MediaQuery('(max-width: 740px), (max-aspect-ratio: 1/1), (max-height: 560px)');
   const narrow = new MediaQuery('(max-width: 450px)');
   const room = game.room;
@@ -32,6 +34,7 @@
   const started = $derived(!game.notStarted);
   let guide = $state(game.notStarted);
   $effect.pre(() => { if (started) guide = false; });
+  $effect.pre(() => { if (params.detail?.name === 'rating') guide = false; });
   const talk = room.talk;
   const chatOpen = $derived(!!room.view && talk.open && !panelOpen);
   const micLabel = $derived(talk.micFull ? '麦位已满' : talk.voice?.mic === 'on' ? '关闭麦克风' : talk.voice?.mic === 'asking' ? '取消开麦' : '打开麦克风');
@@ -46,15 +49,15 @@
   $effect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', prefs.dark);
+    root.classList.toggle('colorblind', prefs.colorBlind);
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim());
   });
-  let chartWanted = $state(false);
-  $effect(() => { if (params.chartOpen) chartWanted = true; });
 </script>
 
 <svelte:window
   onfocus={() => { if (desktop && !room.ticket && !room.panel) void room.refreshLinks(); }}
   onpagehide={event => {
+    ratings.stop();
     room.talk.endVoice();
     if (event.persisted) saves.flush();
     else game.dispose();
@@ -76,7 +79,7 @@
             <button class="fold" aria-label="收起请求" title="收起后可在观战席处理"
               onclick={() => foldedRequest = proposal.expires}><Icon name="down" size={17}/></button>
           </div>
-        {:else if !params.chartOpen && !narrow.current}
+        {:else if !narrow.current}
           <Banner />
         {/if}
         {#if compact.current}<Controls compact />{/if}
@@ -129,7 +132,7 @@
         </div>
       </div>
     </header>
-    {#if narrow.current && !proposal && !params.chartOpen}
+    {#if narrow.current && !proposal}
       <div class={['notice', { caption: panelOpen && params.aiEditor === null }]}><Banner /></div>
     {/if}
     <main class="stage">
@@ -166,11 +169,6 @@
         </div>
       </aside>
     </main>
-    {#if chartWanted}
-      {#await import('./lib/chart/ChartDialog.svelte') then { default: ChartDialog }}
-        <ChartDialog />
-      {/await}
-    {/if}
     {#if room.panel || room.connecting}
       {#await import('./lib/room/RoomPanel.svelte') then { default: RoomPanel }}
         <RoomPanel />

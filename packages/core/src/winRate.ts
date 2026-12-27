@@ -6,16 +6,9 @@ import { MCTS_TUNING_DEFAULTS, mctsSearch } from './ai/mcts';
 import { Reply, search } from './ai/wasm';
 import type { Position } from './engine';
 
-export const DEFAULT_PLAYOUTS = 10_000;
-export const DEFAULT_TIME_LIMIT_MS = 350;
 export const MAX_PLAYOUTS = 4_000_000;
 
 const Z95 = 1.96;
-
-export function worstCaseError95(playouts: number): number | null {
-  if (!Number.isFinite(playouts) || playouts < 1) return null;
-  return Z95 * Math.sqrt(0.25 / playouts);
-}
 
 export function budgetIsOff({ playouts, timeLimitMs, neural }: WinRateBudget): boolean {
   return !neural && !(Number.isFinite(playouts) && playouts > 0 || Number.isFinite(timeLimitMs) && timeLimitMs > 0);

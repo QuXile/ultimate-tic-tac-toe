@@ -2,13 +2,13 @@ import type { AIFactory, Rule } from '../../rule';
 import { randomRng } from '../../rng';
 import type { SettingDef, Settings } from '../../types';
 import { noteInfoSetting, readNoteInfo } from '../searchInfo';
-import { NORMAL, POLICY_EXPLORATION, STRONGEST, TEMPERATURE, readNumber, requireCurrent, searchBudget, searchSettings } from '../util';
+import { NORMAL, STRONGEST, TEMPERATURE, modelExploration, readNumber, requireCurrent, searchBudget, searchSettings } from '../util';
 import type { Position } from '../../engine';
 import { neuralSearch } from './search';
 
 export const visits = { key: 'visits', default: NORMAL.visits, min: 2, max: STRONGEST.visits };
 export const exploration = {
-  key: 'exploration', label: '探索强度', type: 'float', default: POLICY_EXPLORATION, min: 0.1, max: 10,
+  key: 'exploration', label: '探索强度', type: 'float', default: modelExploration(), min: 0.1, max: 10,
   description: '数值越大，越愿意尝试尚未充分搜索的走法。',
 } as const;
 const MODEL_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;

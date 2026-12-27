@@ -1,3 +1,4 @@
+import { ratingTask, type RatingRequest } from '../ai/review';
 import { searchControl } from '../ai/util';
 import { enableSearch } from '../ai/wasm';
 import type { Move, WinRateEstimate } from '../types';
@@ -15,7 +16,7 @@ export type Reply<T> = { id: number } & ({ result: T; note?: string } | { error:
 interface Task {
   id: number;
   ruleId: string;
-  request: SearchRequest | EstimateRequest;
+  request: SearchRequest | EstimateRequest | RatingRequest;
   stop?: Int32Array;
 }
 
@@ -26,7 +27,7 @@ export function runSearchWorker(scope: WorkerScope, load?: ModelLoader): void {
   scope.addEventListener('message', async ({ data }) => {
     const { id, ruleId, request, stop } = data as Task;
     searchControl.stop = stop;
-    let reply: Reply<Move | WinRateEstimate>;
+    let reply: Reply<Move | WinRateEstimate | Awaited<ReturnType<typeof ratingTask>>>;
     try {
       searchControl.check();
       const rule = ruleById(ruleId);
@@ -39,7 +40,7 @@ export function runSearchWorker(scope: WorkerScope, load?: ModelLoader): void {
         reply = { id, result, note };
       } else {
         identity = '';
-        reply = { id, result: await evaluatePosition(rule, request, load) };
+        reply = { id, result: 'rating' in request ? await ratingTask(request, load) : await evaluatePosition(rule, request, load) };
       }
     } catch (error) {
       identity = '';

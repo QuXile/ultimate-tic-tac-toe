@@ -49,8 +49,8 @@ export function evaluator(load, settings) {
 
 export async function measure(load, model, cases) {
   const entry = models.find(m => m.id === model);
-  const scoring = entry?.verified.includes('scoring-default') || entry?.experimental.includes('scoring-default');
-  const settings = { ...presetSettings(scoring ? 'scoring-default' : 'standard-default'), ...ANY_OPENING };
+  const preset = entry?.verified[0] ?? entry?.experimental[0] ?? 'standard-default';
+  const settings = { ...presetSettings(preset), ...ANY_OPENING };
   const root = rule.create(settings);
   const { grid } = root;
   const openings = rule.symmetryGroups(root, grid, rule.legal(root, grid)).map(([m]) => rule.apply(root, grid, m));

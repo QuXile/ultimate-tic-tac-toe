@@ -81,7 +81,8 @@ export function switchBranch(archive: Archive, name: string): EditResult {
   return ok(next);
 }
 
-export function play<S>(rule: Rule<S>, archive: Archive, grid: Grid, move: Move, thinkingMs?: number): EditResult {
+export function play<S>(rule: Rule<S>, archive: Archive, grid: Grid, move: Move, thinkingMs?: number,
+    seats = archive.config.seats): EditResult {
   const cursor = archive.cursor;
   if (cursor !== branchLength(archive)) {
     return refused(archive, `正在回看第 ${cursor} 步，请先回到分支末尾再落子。`);
@@ -102,7 +103,6 @@ export function play<S>(rule: Rule<S>, archive: Archive, grid: Grid, move: Move,
 
   const levels = archive.levels.slice();
   const options = levels[cursor]?.options.slice() ?? [];
-  const seats = archive.config.seats;
   const time = thinkingMs === undefined ? undefined : clampThinking(thinkingMs);
   const index = options.findIndex(item => item.move === key && item.player === actor &&
     item.seats === seats && item.thinkingMs === time);

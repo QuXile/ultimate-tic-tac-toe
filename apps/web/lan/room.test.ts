@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Session, WorkerAIHost, asBoardId, asCellId, branchMoves, createArchive,
-  presetSettings, roomOptions, saveArchive, gameRule, type Archive, type MatchConfig, type Player,
+  presetSettings, roomOptions, saveArchive, gameRule, type AIHost, type Archive, type MatchConfig, type Player,
 } from '@uttt/core';
 import { RoomError } from './handoff';
 import { Room } from './room';
@@ -20,10 +20,10 @@ function makeHost(ruleId: string): WorkerAIHost {
   return new WorkerAIHost({ ruleId, createChannel: () => { throw new Error('双人局不应搜索'); } });
 }
 
-function table(archive: Archive = createArchive(config)) {
+function table(archive: Archive = createArchive(config), host: (id: string) => AIHost = makeHost) {
   const room = new Room('123456', {
     archive: saveArchive(archive), keepAI: true, options: roomOptions({}), started: archive.levels.length > 0,
-  }, makeHost);
+  }, host);
   const act = (who: number, command: Command) => room.act(who, room.view().revision, command);
   const sit = (who: number, player: Player, member = who) => act(who, { action: 'sit', player, member });
   const reply = (who: number, accept = true, id = room.view().requests[0]!.id) => act(who, { action: 'reply', id, accept });
@@ -31,6 +31,66 @@ function table(archive: Archive = createArchive(config)) {
 }
 
 describe('多人房间', () => {
+  it('开局或继续时一并落子须同时有控制权和当手执子权，非法落子不启动棋局', () => {
+    const { room, act, sit } = table();
+    const guest = room.join().id;
+    const first = { action: 'move', board: 0, cell: 1, from: 'idle' } as const;
+    expect(() => act(HOST, first)).toThrow(RoomError);
+    sit(guest, 1);
+    expect(() => act(guest, first)).toThrow(RoomError);
+    expect(room.view().game.run).toBe('idle');
+    act(HOST, first);
+    act(HOST, { action: 'pause' });
+    const next = { action: 'move', board: 1, cell: 2, from: 'paused' } as const;
+    expect(() => act(HOST, next)).toThrow(RoomError);
+    act(HOST, { action: 'options', options: roomOptions({ guestPause: false }) });
+    expect(() => act(guest, next)).toThrow(RoomError);
+    act(HOST, { action: 'options', options: roomOptions({ guestPause: true }) });
+    expect(() => act(guest, { ...next, board: 2 })).toThrow(RoomError);
+    expect(room.view().game.run).toBe('paused');
+    act(guest, next);
+    expect(room.view().game.run).toBe('playing');
+    expect(branchMoves(room.view().game.archive)).toEqual(['0-1', '1-2']);
+    room.leave(HOST);
+  });
+
+  it('回看分支落子按来源位置审批，收回权限或实战落子后原请求失效，同意时一次提交并暂停', () => {
+    const { room, act, sit, reply } = table();
+    const x = room.join().id, o = room.join().id, observer = room.join().id;
+    act(HOST, { action: 'stand', member: HOST });
+    sit(x, 0);
+    sit(o, 1);
+    expect(() => act(x, { action: 'move', board: 0, cell: 1, from: 'idle' })).toThrow(RoomError);
+    act(HOST, { action: 'start' });
+    act(x, { action: 'move', board: 0, cell: 1 });
+    const fork = { action: 'forkMove', branch: '1', at: 1, board: 1, cell: 4 } as const;
+    expect(() => act(o, fork)).toThrow(RoomError);
+    act(o, { action: 'move', board: 1, cell: 2 });
+    expect(() => act(observer, fork)).toThrow(RoomError);
+    expect(() => act(o, { ...fork, board: 2 })).toThrow(RoomError);
+    act(o, fork);
+    const old = room.view().requests[0]!;
+    expect(old).toMatchObject({ ...fork, voters: [x, HOST] });
+    act(x, { action: 'move', board: 2, cell: 3 });
+    expect(() => reply(HOST, true, old.id)).toThrow(RoomError);
+    act(o, fork);
+    act(HOST, { action: 'options', options: roomOptions({ allowBranches: false }) });
+    expect(room.view().requests).toEqual([]);
+    expect(() => act(o, fork)).toThrow(RoomError);
+    act(HOST, { action: 'options', options: roomOptions({ allowBranches: true }) });
+    act(o, fork);
+    reply(x);
+    const previous = room.view().game;
+    expect(previous.run).toBe('playing');
+    expect(previous.archive.branches).toHaveLength(1);
+    reply(HOST);
+    const { game } = room.view();
+    expect(game).toMatchObject({ run: 'paused', archive: { branch: '1-1', cursor: 2 } });
+    expect(branchMoves(game.archive)).toEqual(['0-1', '1-4']);
+    expect(branchMoves(game.archive, '1')).toEqual(['0-1', '1-2', '2-3']);
+    room.leave(HOST);
+  });
+
   it('只向主动收听的成员转发语音，关闭后重新允许也不能自动复用麦克风', () => {
     const { room, act } = table();
     function connect(id: number) {
@@ -243,6 +303,43 @@ describe('多人房间', () => {
     act(HOST, { action: 'seat', player: 1, seat: { kind: 'human' } });
     expect(() => reply(HOST, true, take)).toThrow(RoomError);
     room.leave(HOST);
+  });
+
+  it('代下须双方同意，观众不能发起，收回分支权限时取消待批请求', () => {
+    const { room, act, sit, reply } = table(createArchive(config), () => ({
+      request: () => ({ result: new Promise<never>(() => {}), cancel() {} }), dispose() {},
+    }));
+    const guest = room.join().id, spectator = room.join().id;
+    act(HOST, { action: 'stand', member: HOST });
+    sit(guest, 0);
+    act(HOST, { action: 'seat', player: 1, seat: { kind: 'ai', aiId: 'random', settings: {} } });
+    act(HOST, { action: 'start' });
+    act(guest, { action: 'move', board: 0, cell: 1 });
+    const move = { action: 'substitute', board: 1, cell: 2, fork: true } as const;
+    expect(() => act(HOST, move)).toThrow(RoomError);
+    act(HOST, { action: 'pause' });
+    expect(() => act(spectator, move)).toThrow(RoomError);
+    expect(() => act(HOST, { ...move, board: 2 })).toThrow(RoomError);
+    act(HOST, move);
+    expect(room.view().requests[0]?.voters).toEqual([guest]);
+    expect(() => act(HOST, { action: 'start' })).toThrow(RoomError);
+    reply(guest, false);
+    expect(branchMoves(room.view().game.archive)).toEqual(['0-1']);
+    const options = roomOptions({ guestPause: true, allowBranches: true });
+    act(HOST, { action: 'options', options });
+    act(guest, move);
+    const old = room.view().requests[0]!;
+    expect(old.voters).toEqual([HOST]);
+    act(HOST, { action: 'options', options: { ...options, allowBranches: false } });
+    expect(() => reply(HOST, true, old.id)).toThrow(RoomError);
+    expect(() => act(guest, move)).toThrow(RoomError);
+    act(guest, { ...move, fork: false });
+    reply(HOST);
+    const { game } = room.view();
+    expect(game.run).toBe('paused');
+    expect(branchMoves(game.archive)).toEqual(['0-1', '1-2']);
+    expect(game.archive.config.seats[1].kind).toBe('ai');
+    expect(game.archive.levels[1]!.options[0]!.seats[1].kind).toBe('human');
   });
 
   it('AI 只接替房主确认的棋手，邀请观众接手时保留 AI 直到同意', () => {

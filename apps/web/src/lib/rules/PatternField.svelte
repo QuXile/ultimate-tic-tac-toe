@@ -20,9 +20,9 @@
   {:else}
     <SideDetail {name} {title} icon={name === 'opening' ? 'board' : 'route'} width={wide ? 764 : 412}>
       {#snippet trigger(props, pinned)}
-        {const action = $derived(pinned ? '收起' : reading ? '查看' : '编辑')}
+        {const action = $derived(pinned ? '取消固定' : reading ? '查看' : '编辑')}
         <button class="entry" {...props} aria-label={action + title} {disabled}>
-          <span class="key">{title}<span><Icon name={pinned ? 'chevronRight' : reading ? 'eye' : 'edit'} size={14}/>{action}</span></span>
+          <span class="key">{title}<span><Icon name={pinned ? 'pin' : reading ? 'eye' : 'edit'} size={14}/>{action}</span></span>
           <span class={['tone-note num', { issue: error }]}>{error || summary}</span>
           {#if preview && !error}<span class="preview">{@render preview()}</span>{/if}
         </button>
@@ -46,7 +46,6 @@
     gap: 2px 6px; min-height: 46px; background: none; padding: 3px 6px; margin-left: -6px;
     color: var(--fg); border: none; font-weight: 500;
   }
-  .entry:hover:enabled, .entry[aria-expanded=true] { background: var(--accent-soft); }
   .key, .key span { display: flex; align-items: center; gap: 6px; }
   .key span { gap: 3px; color: var(--accent-strong); font-size: var(--fs-sm); white-space: nowrap; }
   .tone-note { display: block; grid-column: 1; text-wrap: pretty; font-weight: 400; }

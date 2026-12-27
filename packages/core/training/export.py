@@ -84,7 +84,9 @@ def export(job, data, net, details):
     onnx.checker.check_model(str(file))
     result = parity(file, web, data)
     cfg.update(checkpoint=cfg["model"], weights=details["sha256"], onnx="export/"+file.name)
-    preset = "standard-default" if data.rule == "standard" else "scoring-default"
+    preset = data.info["plan"]["rule"]
+    if preset == "scoring-uttt":
+        preset = "scoring-default"
     t = details["temperature"]
     info = f'价值温度 {t["value"]:.4f}'
     if spec["heads"] == "dual":

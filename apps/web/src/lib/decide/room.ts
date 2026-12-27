@@ -1,4 +1,4 @@
-import { activeOf, isTrial, isTrialName, type Player } from '@uttt/core';
+import { activeOf, decodeMove, optionOn, isTrial, isTrialName, type Player } from '@uttt/core';
 import { positionOf, type RoomView } from '../../../lan/protocol';
 
 export function requestNotice(previous: RoomView, view: RoomView, id: number, now: number): string | null {
@@ -6,6 +6,12 @@ export function requestNotice(previous: RoomView, view: RoomView, id: number, no
   if (!closed) return null;
   const before = previous.game.archive;
   const { archive } = view.game;
+  if (closed.action === 'substitute' && previous.round === view.round && activeOf(archive) === activeOf(before) + 1) {
+    const step = optionOn(archive, archive.branch, activeOf(before))!;
+    const move = decodeMove(step.move);
+    if (step.seats[step.player].kind === 'human' && closed.board === move.board && closed.cell === move.cell)
+      return '已替 AI 落下一子，本步记为人类。';
+  }
   if (closed.action !== 'sit' && before.branch === archive.branch && activeOf(archive) > activeOf(before)) {
     return '棋盘已有新落子，原请求已失效。';
   }

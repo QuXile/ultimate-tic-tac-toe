@@ -1,4 +1,6 @@
-import { aiPresetFor, type MatchConfig, type WinRateEstimate } from '@uttt/core';
+import type { MatchConfig } from '../archive';
+import { aiPresetFor } from '../presets';
+import type { WinRateEstimate } from '../types';
 
 export const CALIBRATION_MIN = 1_000;
 export const CALIBRATION_MAX = 100_000;

@@ -15,7 +15,9 @@
   } = $props();
 
   let page: HTMLElement;
-  const parent = $derived(params.editorParent === 'rules' ? '规则' : params.editorParent === 'settings' ? '设置' : null);
+  const parent = $derived(params.editorParent === 'rules' ? '规则' : params.editorParent === 'settings' ? '设置'
+    : params.editorParent === 'rating' ? '着法分析' : null);
+  const exitLabel = $derived(parent ? '返回' + parent : panel === 'seat' ? '返回棋谱' : '关闭');
   const remember = $derived(panel === 'rules' || panel === 'settings');
   onMount(() => {
     if (!page.contains(document.activeElement)) page.focus({ preventScroll: true });
@@ -39,16 +41,10 @@
 <button class="backdrop" tabindex="-1" aria-label="返回棋盘" onclick={() => params.closePanel()}></button>
 <section class={['drawer', { seat: panel === 'seat', rules: panel === 'rules' || params.editorParent === 'rules' }]} bind:this={page} tabindex="-1" aria-label={title}>
   <header>
-    {#if parent}
-      <button class="back" title="返回{parent}" aria-label="返回{parent}" onclick={() => params.back()}>
-        <Icon name="chevronLeft" size={19}/>
-      </button>
-    {/if}
     {#if panel === 'seat'}<AiTabs />{:else}<h2>{title}</h2>{/if}
-    {#if !parent}
-      <button title="返回对局" aria-label={panel === 'seat' ? '返回棋谱' : '关闭'}
-        onclick={() => params.closePanel()}><Icon name="close" size={20}/></button>
-    {/if}
+    <button title={exitLabel} aria-label={exitLabel} onclick={() => params.back()}>
+      <Icon name="close" size={20}/>
+    </button>
   </header>
   {#if panel === 'seat'}
     {@render children()}
@@ -70,10 +66,8 @@
   header { flex: none; align-items: center; justify-content: space-between; padding: 8px var(--panel-x); border-bottom: 1px solid var(--line); }
   .seat header { display: flex; gap: 8px; }
   h2 { font-size: 16px; margin: 0; }
-  header button { flex: none; display: grid; place-items: center; width: 34px; height: 34px; background: none; border: 0; padding: 0; color: var(--fg-2); }
+  header button { flex: none; display: grid; place-items: center; width: 34px; height: 34px; background: none; border: 0; margin-right: -6px; padding: 0; color: var(--fg-2); }
   header button:hover:not(:disabled) { color: var(--accent-strong); background: var(--accent-soft); }
-  header button:last-child { margin-right: -6px; }
-  .back { margin-left: -6px; }
   @media (max-width: 740px), (max-aspect-ratio: 1/1), (max-height: 560px) {
     .backdrop, .backdrop:hover:not(:disabled) {
       display: block; position: fixed; inset: var(--topbar-h) 0 0; z-index: var(--z-drawer);

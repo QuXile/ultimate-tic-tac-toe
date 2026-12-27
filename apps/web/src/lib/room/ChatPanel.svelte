@@ -41,7 +41,7 @@
   function latest() {
     following = true;
     list.scrollTop = list.scrollHeight;
-    if (visible && !room.panel && !params.confirm && !params.chartOpen) talk.read();
+    if (visible && !room.panel && !params.confirm) talk.read();
   }
 
   $effect(() => {

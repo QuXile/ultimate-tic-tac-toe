@@ -1,7 +1,7 @@
 #include <wasm_simd128.h>
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 using V = float __attribute__((vector_size(16)));
-// 3×3 内置图。最多 171 个节点，行数向上补为偶数。
+// 图网络的行数向上补为偶数。指引网络只对 81 个格传播消息。
 static constexpr int N = 172, K = 64, C = 81, F = 40;
 using Row = float[K];
 
@@ -95,20 +95,22 @@ template<int D, int L, int Channels = 32> struct RouteModel {
 static union {
   Model model;
   RouteModel<64,5> full;
+  RouteModel<64,5,48> cross;
   RouteModel<48,4> light;
   RouteModel<64,5,72> standard;
   RouteModel<48,5,72> standardLight;
 };
 static_assert(sizeof(full) == (206659 + 72) * 4);
+static_assert(sizeof(cross) == (207683 + 72) * 4);
 static_assert(sizeof(light) == (98547 + 72) * 4);
 static_assert(sizeof(standard) == (209219 + 72) * 4);
 static_assert(sizeof(standardLight) == (119283 + 72) * 4);
-enum Kernel { Graph, LocalFull, LocalLight, StandardFull, StandardLight };
+enum Kernel { Graph, LocalFull, LocalLight, StandardFull, StandardLight, Cross };
 static Kernel kernel;
 
 struct Edge { int source, dest, type; };
-static Edge edges[822];
-static float input[N][F], output[C+3];
+static Edge edges[1686];
+static float input[315][F], output[C+3];
 static Row x[N], z[N], msg[N], collected[N], local[N];
 
 EXPORT(weights) void *weights() { return &model; }
@@ -119,6 +121,7 @@ EXPORT(pack) void pack(int kind) {
   kernel = Kernel(kind);
   if (kernel == LocalFull) return full.pack();
   if (kernel == LocalLight) return light.pack();
+  if (kernel == Cross) return cross.pack();
   if (kernel == StandardFull) return standard.pack();
   if (kernel == StandardLight) return standardLight.pack();
   for (auto &p : model.layers) {
@@ -303,10 +306,13 @@ static void heads(int n, float value, float policy, const int *cells, int size) 
 
 static float maxOf(float a, float b) { return a > b ? a : b; }
 
-static void routeFeatures(float f[][32], const float (&lines)[8][9]) {
-  float room[9]{}, gain[9]{}, block[9]{}, sum[9][2]{}, close[9]{};
-  const float *global = input[162];
-  const float first = global[13], margin = __builtin_nearbyintf((global[34]-global[35])*72);
+template<int Channels>
+static void routeFeatures(float f[][Channels]) {
+  constexpr bool cross = Channels == 48;
+  constexpr int lines = cross ? 224 : 72;
+  float room[9]{}, gain[9]{}, block[9]{}, sum[9][2]{}, close[9]{}, reply[9]{};
+  const float *global = input[C+9+lines];
+  const float first = global[13], margin = __builtin_nearbyintf((global[34]-global[35])*lines);
   for (int i = 0; i < C; ++i) {
     auto &a = f[i];
     a[0] = input[i][8];
@@ -315,45 +321,59 @@ static void routeFeatures(float f[][32], const float (&lines)[8][9]) {
     a[3] = input[i][10];
     room[i/9] += a[2];
   }
-  for (int b = 0; b < 9; ++b) {
-    for (auto &line : lines) {
-      int me = 0, other = 0;
-      for (int c = 0; c < 9; ++c) if (line[c]) {
-        me += f[b*9+c][0] != 0;
-        other += f[b*9+c][1] != 0;
-      }
-      // 与 ScoreNet 的得分、阻挡、发展、限制、空线、争夺六项对齐。
-      static constexpr int fields[4][4] = {{9,8,6}, {7,10}, {5}};
-      const int j = fields[me][other];
-      if (j) for (int c = 0; c < 9; ++c) f[b*9+c][j] += line[c];
+  // 图中每线三对边，前 72 条在宫内，其余跨宫。
+  for (int l = 0; l < lines; ++l) {
+    const auto *edge = edges + 4*C + 6*l;
+    int me = 0, other = 0;
+    for (int k = 0; k < 6; k += 2) {
+      auto &a = f[edge[k].source];
+      me += a[0] != 0;
+      other += a[1] != 0;
     }
-    for (int c = 0; c < 9; ++c) {
-      auto &a = f[b*9+c];
-      const int target = edges[4*c+2].dest-C;
-      a[4] = b == target;
-      a[5] *= a[2]; a[6] *= a[2];
-      a[11] = room[b]/9;
-      const float left = room[target] - a[4]*a[2];
-      a[12] = left/9;
-      a[13] = left == 1;
-      a[14] = room[b] == 1;
-      a[15] = !left && a[2];
-      a[16] = a[15] && margin + a[5] > 0;
-      a[17] = a[15] && margin + a[5] == 0 && !first;
-      a[18] = first;
-      a[19] = margin/3;
-      a[20] = global[36] + global[37];
-      gain[b] = maxOf(gain[b], a[5]); block[b] = maxOf(block[b], a[6]);
-      sum[b][0] += a[5]; sum[b][1] += a[6];
-      if (a[15]) close[b] = maxOf(close[b], a[6]);
+    static constexpr int fields[4][4] = {{9,8,6}, {7,10}, {5}};
+    const int j = fields[me][other];
+    if (j) for (int k = 0; k < 6; k += 2) {
+      auto &a = f[edge[k].source];
+      a[j] += 1;
+      if constexpr (cross) if (j <= 8) a[(l < 72 ? 32 : 36) + j-5] += a[2];
     }
+  }
+  for (int i = 0; i < C; ++i) {
+    const int b = i/9, target = edges[4*(i%9)+2].dest-C;
+    auto &a = f[i];
+    a[4] = b == target;
+    a[5] *= a[2]; a[6] *= a[2];
+    a[11] = room[b]/9;
+    const float left = room[target] - a[4]*a[2];
+    a[12] = left/9;
+    a[13] = left == 1;
+    a[14] = room[b] == 1;
+    a[15] = !left && a[2];
+    a[16] = a[15] && margin + a[5] > 0;
+    a[17] = a[15] && margin + a[5] == 0 && !first;
+    a[18] = first;
+    a[19] = margin/3;
+    a[20] = global[36] + global[37];
+    gain[b] = maxOf(gain[b], a[5]); block[b] = maxOf(block[b], a[6]);
+    sum[b][0] += a[5]; sum[b][1] += a[6];
+    if (a[15]) close[b] = maxOf(close[b], a[6]+1);
+    if constexpr (cross) if (!a[4]) reply[b] = maxOf(reply[b], a[6]);
   }
   for (int i = 0; i < C; ++i) {
     const int b = i/9, c = i%9;
     auto &a = f[i], &back = f[9*c+b];
     a[21] = gain[c]; a[22] = block[c]; a[23] = sum[c][0]; a[24] = sum[c][1];
     a[25] = gain[b]; a[26] = block[b];
-    a[27] = back[0]; a[28] = back[1]; a[29] = back[5]; a[30] = back[6]; a[31] = close[c];
+    a[27] = back[0]; a[28] = back[1]; a[29] = back[5]; a[30] = back[6]; a[31] = maxOf(0, close[c]-1);
+    if constexpr (cross) {
+      const float active = a[2]-a[15];
+      const float end = maxOf(close[c], a[14] && !a[4] && back[2] ? 1+back[6] : 0)*active;
+      const float diff = margin+a[5]-(end-1);
+      a[40] = a[5] > 1; a[41] = a[6] > 1; a[42] = a[5]*a[6];
+      a[43] = (a[4] ? reply[c] : block[c])*active;
+      a[44] = end > 0; a[45] = end-a[44];
+      a[46] = a[44] && diff < 0; a[47] = a[44] && !diff && first;
+    }
   }
 }
 
@@ -501,7 +521,7 @@ template<int D, int L, int Channels>
 static float *inferRoute(const RouteModel<D,L,Channels> &route, float value, float policy, int legalOnly) {
   float f[C+1][Channels]{}, x[C+1][D], z[C+1][D]{}, msg[C+1][D];
   if constexpr (Channels == 72) standardFeatures(f, route.lines);
-  else routeFeatures(f, route.lines);
+  else routeFeatures(f);
   dense(C, f, route.project, route.bias, x);
   for (const auto &p : route.layers) propagate(p, x, z, msg);
   float summary[4*D]{}, v[2*D];
@@ -550,6 +570,7 @@ static float *inferRoute(const RouteModel<D,L,Channels> &route, float value, flo
 EXPORT(infer) float *infer(int n, int e, float value, float policy, int legalOnly) {
   if (kernel == LocalFull) return inferRoute(full, value, policy, legalOnly);
   if (kernel == LocalLight) return inferRoute(light, value, policy, legalOnly);
+  if (kernel == Cross) return inferRoute(cross, value, policy, legalOnly);
   if (kernel == StandardFull) return inferRoute(standard, value, policy, legalOnly);
   if (kernel == StandardLight) return inferRoute(standardLight, value, policy, legalOnly);
   int ids[C+10], size = 0;

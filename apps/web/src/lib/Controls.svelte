@@ -3,7 +3,7 @@
   import { params } from './params.svelte';
   import Icon from './Icon.svelte';
   let { compact = false } = $props();
-  const active = $derived(params.aiEditor === null ? params.panel : params.editorParent);
+  const active = $derived(params.aiEditor === null ? params.panel : params.editorParent === 'rating' ? 'none' : params.editorParent);
   const tabs = [
     { id: 'none', label: '对局', icon: 'board' },
     { id: 'rules', label: '规则', icon: 'rules' },

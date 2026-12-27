@@ -148,7 +148,6 @@ export interface SimulationEstimate extends FairnessTally {
   readonly decided: boolean;
   readonly engine?: 'mcts' | 'duel' | 'random' | 'verify';
   readonly movePlayouts?: number;
-  readonly targetGames?: number;
   readonly neural?: NeuralEvaluation;
   readonly q?: readonly [number, number];
   readonly nodes?: number;

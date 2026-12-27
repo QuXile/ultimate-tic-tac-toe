@@ -53,7 +53,7 @@ it('切换到纯价值模型时同步切换为搜索，旧的直接选点参数�
   expect(seatIssue({ ...seat, settings: switched }, list)).toBeNull();
 });
 
-it.each(['standard-default', 'scoring-default'])('%s 切换模型时保持四档棋力，不覆盖自定搜索量', id => {
+it.each(['standard-default', 'scoring-default', 'scoring-cross-balanced'])('%s 切换模型时保持四档棋力，不覆盖自定搜索量', id => {
   const spec = { name: '内置', verified: [id], experimental: [] };
   const list = modelsFor(presetSettings(id), [{ ...spec, id: 'pure', heads: 'value' }, { ...spec, id: 'both' }]);
   const switched = modelsFor(presetSettings(id), [{ ...spec, id: 'pure', heads: 'value', verified: [] }, { ...spec, id: 'both' }]);

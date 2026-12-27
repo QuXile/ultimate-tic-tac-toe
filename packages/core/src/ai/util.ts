@@ -51,13 +51,16 @@ export const AI_LEVELS = [
   { label: '极致', iterations: 8_000_000, depth: MAX_MOVES, nodeLimit: 256_000_000, visits: 16_384, valueVisits: 16_384 },
 ] as const;
 
-export const POLICY_EXPLORATION = 1.5;
+export function modelExploration(heads: 'dual' | 'value' = 'dual') {
+  return heads === 'value' ? .45 : 1.5;
+}
+
 export function levelSettings(level: typeof AI_LEVELS[number], profile: SearchProfile, heads?: 'dual' | 'value'): Settings {
   const easy = level.label === AI_LEVELS[0].label;
   const points = profile.strategy === 'points' || profile.strategy === 'cross';
   if (heads) return {
     budget: 'work', mode: 'puct', visits: heads === 'value' ? level.valueVisits : level.visits,
-    exploration: heads === 'value' ? .45 : POLICY_EXPLORATION,
+    exploration: modelExploration(heads),
     temperature: easy && heads === 'dual' ? (points ? 1.5 : 2) : 0,
   };
   return {

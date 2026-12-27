@@ -73,7 +73,7 @@ export function modelEntries(catalog: readonly Model[], list: ModelSet, remote: 
       status: !support ? 'incompatible' : support.verified ? 'verified' : 'untested',
       badge: localOnly ? '仅本机' : !support ? '规则不符' : support.verified ? '已验证' : '试用',
       description: item.description || (value ? '预测胜、和、负。用于落子时需要引导搜索。' : '预测胜、和、负及走法偏好，可直接选点或引导搜索。'),
-      note: localOnly ? '联机棋手由服务器计算。本地模型可用于私人对战、落子建议和本机评估。'
+      note: localOnly ? '联机棋手由服务器计算。本地模型可用于私人对战、着法分析和其他本机评估。'
         : !support ? '不支持当前规则。可查看模型资料，无法用于本局。'
         : !support.verified ? '该模型尚未验证当前规则下的棋力与预测准确性。' : undefined,
       facts: [

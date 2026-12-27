@@ -38,14 +38,16 @@ function serve(): void {
     }
     const path = req.url?.split('?')[0] ?? '';
     if (path === rooms.path) return rooms.handle(req, res);
-    if (path.startsWith('/models/') && req.method === 'GET') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    if (path.startsWith('/models/')) {
       const file = assets.get(path.slice('/models/'.length));
       if (file) return serveModel(file, res);
     }
     const file = path === '/' || path === '/index.html' ? (desktopOwner(req) ? owner : index) : files.get(path);
-    if (req.method !== 'GET' || !file) return res.writeHead(404).end();
-    res.writeHead(200, { ...isolationHeaders, 'Content-Type': file.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-    res.end(file.data);
+    if (!file) return res.writeHead(404).end();
+    res.writeHead(200, { ...isolationHeaders, 'Content-Type': file.type, 'Content-Length': file.data.length,
+      'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    res.end(req.method === 'HEAD' ? undefined : file.data);
   };
   const network = desktop ? new DesktopLan(servePage) : listener(servePage, tlsFiles());
   const { server } = network;

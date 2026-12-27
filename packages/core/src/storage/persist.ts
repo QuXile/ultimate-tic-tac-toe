@@ -9,17 +9,6 @@ export const STORAGE_PREFIX = `${SAVE_FORMAT.format}:v${SAVE_FORMAT.formatVersio
 export const SAVES_KEY = STORAGE_PREFIX + 'saves';
 export const PREFS_KEY = STORAGE_PREFIX + 'prefs';
 
-export function suggestedFileName(ruleId: string, stamp: number, extension: string): string {
-  const safeRule = ruleId.replace(/[^a-zA-Z0-9-]/g, '-');
-  const ext = extension.replace(/^\./, '');
-  return `uttt-${safeRule}-${stamp}.${ext}`;
-}
-
-export function bundleFileName(now: Date, extension: string): string {
-  const ext = extension.replace(/^\./, '');
-  return `uttt-saves-${now.toISOString().replace(/[:.]/g, '-')}.${ext}`;
-}
-
 export interface SaveRow {
   readonly id: string;
   readonly startedAt: number;

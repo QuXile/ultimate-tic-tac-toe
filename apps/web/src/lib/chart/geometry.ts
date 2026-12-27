@@ -1,4 +1,4 @@
-import { formatValue, type ChartBlock, type ChartSeries } from './view';
+import { DOT_LIMIT, formatValue, type ChartBlock, type ChartSeries, type YFormat } from './view';
 
 export const BOX = { w: 720, h: 240 } as const;
 export const PAD = { left: 46, right: 46, top: 12, bottom: 26 } as const;
@@ -23,12 +23,12 @@ export function boxX(frac: number, width = PLOT.w): number {
   return PAD.left + frac * width;
 }
 
-export function boxY(frac: number): number {
-  return PAD.top + (1 - frac) * PLOT.h;
+export function boxY(frac: number, height = PLOT.h): number {
+  return PAD.top + (1 - frac) * height;
 }
 
-export function polylineOf(run: readonly (readonly [number, number])[], width = PLOT.w): string {
-  return run.map(([x, y]) => `${boxX(x, width).toFixed(1)},${boxY(y).toFixed(1)}`).join(' ');
+export function polylineOf(run: readonly (readonly [number, number])[], width = PLOT.w, height = PLOT.h): string {
+  return run.map(([x, y]) => `${boxX(x, width).toFixed(1)},${boxY(y, height).toFixed(1)}`).join(' ');
 }
 
 type Point = readonly [number, number];
@@ -40,9 +40,11 @@ export function pointAt(series: ChartSeries, block: ChartBlock, step: number): P
   return [xOf(step, series.values.length - 1), yOf(value, scale.min, scale.max)];
 }
 
-export function seriesGeometry(series: ChartSeries, block: ChartBlock) {
+export function seriesGeometry(series: ChartSeries, block: ChartBlock, colorBlind = false) {
   const runs: Point[][] = [];
-  const dots: Point[] = [];
+  const dots: { x: number; y: number; ring: boolean }[] = [];
+  const square = colorBlind && series.player === 0;
+  const stride = Math.ceil(series.values.length / DOT_LIMIT);
   let run: Point[] | null = null;
   for (let step = 0; step < series.values.length; step++) {
     const point = pointAt(series, block, step);
@@ -55,10 +57,13 @@ export function seriesGeometry(series: ChartSeries, block: ChartBlock) {
       runs.push(run);
     }
     run.push(point);
-    dots.push(point);
+    const proven = block.evidence?.[step];
+    const isolated = block.breakAtGaps && series.values[step - 1] == null && series.values[step + 1] == null;
+    if (stride <= 1 || isolated || proven || colorBlind && step % stride === 0) {
+      dots.push({ x: point[0], y: point[1], ring: proven === false });
+    }
   }
-  const isolated = runs.filter(points => points.length === 1).flat();
-  return { runs, dots, isolated };
+  return { runs, dots, square };
 }
 
 export function xTicks(steps: number): readonly ChartTick[] {
@@ -73,7 +78,7 @@ export function xTicks(steps: number): readonly ChartTick[] {
   return out;
 }
 
-export function yTicks(min: number, max: number, format: 'percent' | 'number' | 'elapsed'): readonly ChartTick[] {
+export function yTicks(min: number, max: number, format: YFormat): readonly ChartTick[] {
   const textOf = (value: number): string => formatValue(value, format);
   const unit = format === 'elapsed' ? 100 : format === 'number' ? 1 : 0.1;
   const slackOf = (value: number): number => Math.abs(value - Math.round(value / unit) * unit);

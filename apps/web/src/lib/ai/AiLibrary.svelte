@@ -130,7 +130,7 @@
     <input type="file" accept=".onnx,.json" multiple hidden bind:this={input}
       onchange={e => { const file = e.currentTarget; if (file.files?.length) void install(Array.from(file.files)); file.value = ''; }}/>
     <button class="primary install" disabled={busy} onclick={() => input?.click()}><Icon name="upload" size={16}/>{busy ? '正在验证模型…' : '选择文件'}</button>
-    <p class="fine">清除网站数据会移除本地模型。联机时仅本机的建议和评估可使用它们。</p>
+    <p class="fine">清除网站数据会移除本地模型。联机时仅本机的建议、评估和评级可使用它们。</p>
   {:else}
     {#key item.id}
       <div class="detail">

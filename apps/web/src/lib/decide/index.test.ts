@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
-import { Session, presetSettings, gameRule as rule, type WinRateEstimate } from '@uttt/core';
-import { calibrationFor } from '../ai/calibration';
+import { Session, assessMoves, presetSettings, gameRule as rule, type RatingCandidate, type RatingAnalysis, type RatedStep } from '@uttt/core';
 import { chartView } from '../chart/view';
 import { chartSvg } from '../chart/export';
-import { boardCells, fairnessViewOf, historyRows, primaryAction, rateSeries, statusLine, undoPlan, winRateView, type Snap } from './index';
+import { boardCells, fairnessViewOf, historyRows, primaryAction, statusLine, undoPlan, type Snap } from './index';
+import { rateSeries, recommendation } from './rate';
+import { logText } from './actions';
 import { tableFrame } from '../table';
 import { followReview, LIVE_VIEW, reviewAt } from './review';
 
@@ -14,14 +15,9 @@ function game(settings = rule.defaults()) {
     seats: [{ kind: 'human' }, { kind: 'human' }],
   }, { now: () => now });
   session.start();
-  const rates: WinRateEstimate[] = Array.from({ length: 10 }, (_, n) => ({
-    playouts: 1000, wins: [n * 71, 300], draws: 700 - n * 71,
-    decided: false, elapsedMs: 1, plies: 0, truncated: false,
-  }));
   function snap(): Snap {
     const { base, displayOutcome } = tableFrame(session.progress());
-    return { ...base, displayOutcome, rates, rateWall: [],
-      ratesHidden: base.trial ? 'trial' : null, calibration: false, showAhead: true };
+    return { ...base, displayOutcome, showAhead: true };
   }
   function play(steps: number) {
     for (let n = 0; n < steps; n++) {
@@ -72,6 +68,21 @@ it('撤销到开局仍是进行过的对局，状态和主操作一致', () => {
   expect([snap().run, primaryAction(snap()).kind, statusLine(snap()).phase]).toEqual(['paused', 'resume', 'paused']);
 });
 
+const move: RatingCandidate = { id: 0, low: 0, high: 1, exact: false, rates: [.4567, .2223, .321] };
+const analysis: RatingAnalysis = { choices: [move], nodes: 0, proved: 0, weakUnits: 0, units: 0, elapsedMs: 1 };
+const policy = { reversal: .1, tolerance: .06 };
+const opening = assessMoves(analysis, policy);
+
+it('首步同分但复查稳定性不同时，开局胜率和灯泡取同一个落点', () => {
+  const choices = assessMoves({ ...analysis, choices: [
+    { ...move, score: .5, estimate: .5, first: .37, second: .63, rates: [0, 1, 0] },
+    { ...move, id: 1, score: .5, estimate: .5, first: .5, second: .5, rates: [.5, 0, .5] },
+    { ...move, id: 2, score: .415, estimate: .415, first: .63, second: .2, rates: [.415, 0, .585] },
+  ] }, policy);
+  expect(recommendation(choices)?.actual.id).toBe(1);
+  expect(rateSeries(game().snap(), [], choices, null, {})[0]).toMatchObject({ p0: 50, p1: 50, draws: 0 });
+});
+
 it('从开局推演，棋盘、棋谱、图表与当前位置的读数同步', () => {
   const { session, play, snap } = game();
   session.createBranch(0, true);
@@ -83,9 +94,10 @@ it('从开局推演，棋盘、棋谱、图表与当前位置的读数同步', (
     const cells = boardCells(s).filter(c => c.step != null).sort((a, b) => a.step! - b.step!);
     expect(cells.map(c => [c.step, c.player, c.ahead, c.hollow]))
       .toEqual(rows.map(r => [r.step, r.player, r.ahead, r.hollow]));
-    expect(rateSeries(s).map(point => point.p0)).toEqual([0, null, null, null]);
-    expect(winRateView(s).ready).toBe(step === 0);
-    expect(rows.some(row => row.rate.ready)).toBe(false);
+    const rates = rateSeries(s, [move, move, move], opening, null, {});
+    expect(rates.map(point => point.source)).toEqual(['estimate', 'hidden', 'hidden', 'hidden']);
+    expect(rates[step]!.ready).toBe(step === 0);
+    expect(logText(s, rates)).not.toContain('45.7%');
   }
 });
 
@@ -102,10 +114,10 @@ it('棋谱与图表使用相同的胜率、积分、每手和累计用时，导�
     session.jumpTo(step);
     const s = snap();
     const row = historyRows(s)[step - 1]!;
-    const { blocks, steps } = chartView(s, rule, false);
+    const rates = rateSeries(s, Array(8).fill(move), opening, null, {});
+    const { blocks, steps } = chartView(s, rule, rates, []);
     const values = (key: string) => blocks.find(b => b.key === key)!.series.map(line => line.values[step]);
-    expect(row.rate).toEqual(winRateView(s));
-    expect(values('rate')).toEqual([row.rate.p0, row.rate.p1, row.rate.draws]);
+    expect(values('rate')).toEqual([45.7, 32.1, 22.2]);
     totals[row.player]! += row.thinkingMs!;
     expect(values('time')[row.player]).toBe(row.thinkingMs);
     expect(values('time').slice(2)).toEqual(totals);
@@ -123,58 +135,34 @@ it('同一批样本在图表、棋谱提示和公平性评估中按同一精度�
   play(1);
   const sample = { playouts: 2000, wins: [3, 5] as const, draws: 1992, plies: 10000,
     elapsedMs: 1, truncated: false, decided: false };
-  const s = { ...snap(), rates: [undefined, sample] };
+  const s = snap();
   const fair = fairnessViewOf({ points: [{ tally: sample, checks: [], tolerance: Infinity }],
     groups: [[0]], symmetry: [], covered: 1, settled: 0, state: 'running', elapsedMs: 1, error: null });
-  const point = rateSeries(s)[1]!;
+  const point = rateSeries(s, [{ ...move, rates: [.0015, .996, .0025] }], opening, null, {})[1]!;
   expect(point.p0).toBe(0.2);
   expect(fair.reading?.p0).toBe(point.p0);
-  expect(historyRows(s)[0]!.rate.title).toContain('0.2%');
+  expect(point.title).toContain('0.2%');
 });
 
-it('切换校准时棋谱缓存和图表跟随每一步的读数，保留原始模拟', () => {
+it('实着已证与评级已证独立，双方视角、剩余步数、终局和导出一致', () => {
   const { play, snap } = game();
   play(2);
-  const sample = { engine: 'mcts', wins: [4567, 3210], draws: 2223, playouts: 10000, nodes: 9910,
-    plies: 384000, elapsedMs: 10, truncated: false, decided: false } as const;
-  const raw = { ...snap(), rates: [undefined, sample, sample] };
-  const initial = historyRows(raw);
-  const config = { settings: { ...rule.defaults(), firstCells: 'center' } };
-  expect(calibrationFor(config, 'classic')).toBe(false);
-  const calibrated: Snap = { ...raw, calibration: calibrationFor(config) };
-  const rows = historyRows(calibrated);
-  const block = chartView(calibrated, rule, false).blocks[0]!;
-  expect(block.legendNote).toContain('已校准');
-  for (const { step, rate } of rows) {
-    expect(rate).toMatchObject({ p0: 33.1, p1: 15.9, draws: 51.1 });
-    expect(rate.title).toContain('原始模拟');
-    expect(rate).toEqual(winRateView(calibrated, step));
-    expect(block.series.map(line => line.values[step])).toEqual([rate.p0, rate.p1, rate.draws]);
-  }
-  expect(historyRows(raw)).toEqual(initial);
-  expect(winRateView(raw).p0).toBe(45.7);
-});
-
-it('逐手对弈、实际次数不足和终局保留原始结果', () => {
-  const { play, snap } = game();
-  play(3);
-  const sample = { engine: 'mcts', wins: [6000, 4000], draws: 0, playouts: 10000, plies: 300000,
-    elapsedMs: 10, truncated: false, decided: false } as const;
-  const s: Snap = { ...snap(), calibration: 'standard', rates: [sample, { ...sample, engine: 'duel' },
-    { ...sample, wins: [3, 2], playouts: 5, truncated: true },
-    { ...sample, wins: [10000, 0], decided: true }] };
-  expect(rateSeries(s).map(p => p.calibrated)).toEqual([true, false, false, false]);
-  expect(chartView(s, rule, false).blocks[0]!.legendNote).toContain('部分局面');
-  expect(winRateView(s).p0).toBe(100);
-});
-
-
-it('宫内连线从第七手开始校准，将后手视角的预测换回棋谱顺序', () => {
-  const sample = { engine: 'mcts', wins: [392, 9127], draws: 481, playouts: 10000, plies: 300000,
-    elapsedMs: 10, truncated: false, decided: false } as const;
-  const settings = { ...presetSettings('scoring-default'), firstBoards: '*', firstCells: '*' };
-  const s: Snap = { ...game().snap(), calibration: calibrationFor({ settings }), rates: Array(42).fill(sample) };
-  expect(winRateView(s, 6)).toMatchObject({ p0: 3.9, p1: 91.3, calibrated: false });
-  expect(winRateView(s, 7)).toMatchObject({ calibrated: true });
-  expect(winRateView(s, 41)).toMatchObject({ p0: .6, draws: 2.5, p1: 96.8, calibrated: true });
+  const win = { ...move, exact: true, low: 1, high: 1, steps: 4 };
+  const s = snap();
+  const rates = rateSeries(s, [win, win], opening, null, { preferProof: true });
+  expect(rates[1]).toMatchObject({ p0: 100, p1: 0, source: 'proved' });
+  expect(rates[2]).toMatchObject({ p0: 0, p1: 100, source: 'proved' });
+  expect(rates[2]?.title).toContain('还需 3 步');
+  expect(logText(s, rates)).toContain('后手必胜 · 还需 3 步');
+  const estimated = rateSeries(s, [win, win], opening, { kind: 'draw' }, { preferProof: false });
+  expect(estimated[1]).toMatchObject({ p0: 45.7, source: 'estimate', alternateProof: true });
+  expect(estimated[1]?.title).toContain('先手必胜');
+  expect(estimated[2]).toMatchObject({ draws: 100, source: 'end' });
+  const a: RatedStep = { actual: win, analysis, grade: 'good', choices: [], brilliant: false, loss: .032, exact: false };
+  const b: RatedStep = { ...a, loss: 0, grade: 'best', exact: true };
+  const { blocks } = chartView(s, rule, rates, [a, b]);
+  expect(blocks[0]?.evidence).toEqual([false, true, true]);
+  expect(blocks[1]?.evidence).toEqual([false, false, true]);
+  expect(blocks[1]?.series.map(l => l.values)).toEqual([[null, 3.2, null], [null, null, 0]]);
+  expect(chartView(s, rule, [], []).blocks.map(b => b.key)).not.toContain('rate');
 });

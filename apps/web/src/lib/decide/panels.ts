@@ -1,35 +1,26 @@
 import { atLiveEnd, describeMove, formatElapsedExact, noteKeyAfter, seatsAt, type Option, type Player, type Seat } from '@uttt/core';
 import { NO_TIME_TEXT } from './clock';
-import { rateHiddenAt, winRateView, type WinRateView } from './rate';
 import { ctxOf, hollowAt, type Snap } from './snap';
 
 interface HistoryRow {
   readonly step: number;
   readonly move: string;
   readonly text: string;
+  readonly short: string;
   readonly player: Player;
+  readonly manual: boolean;
   readonly thinkingMs: number | null;
   readonly note: string;
   readonly timeTitle: string;
-  readonly rate: WinRateView;
   readonly onCursor: boolean;
   readonly ahead: boolean;
   readonly hollow: boolean;
 }
 
-interface RowMemo {
-  readonly estimate: Snap['rates'][number];
-  readonly wallMs: number | undefined;
-  readonly hidden: ReturnType<typeof rateHiddenAt>;
-  readonly calibration: Snap['calibration'];
-  readonly row: HistoryRow;
-}
-
-const history = new WeakMap<Option, RowMemo>();
+const history = new WeakMap<Option, HistoryRow>();
 
 export function historyRows(snap: Snap): readonly HistoryRow[] {
   const ctx = ctxOf(snap);
-  const { calibration } = snap;
   const { cursor, notes } = snap.archive;
   let noteKey = '';
   return ctx.path.map(({ level, option, key, move, player }) => {
@@ -37,26 +28,21 @@ export function historyRows(snap: Snap): readonly HistoryRow[] {
     const onCursor = step === cursor;
     const ahead = step > cursor;
     const hollow = hollowAt(ctx, level);
-    const hidden = rateHiddenAt(ctx, level);
-    const estimate = snap.rates[step];
-    const wallMs = snap.rateWall[step];
     if (notes) noteKey = noteKeyAfter(noteKey, key);
     const note = notes?.[noteKey] ?? '';
-    const cached = history.get(option);
-    const old = cached?.row;
-    const sameRate = cached && cached.row.step === step && cached.estimate === estimate && cached.wallMs === wallMs &&
-      cached.hidden === hidden && cached.calibration === calibration;
-    if (sameRate && old?.onCursor === onCursor && old.ahead === ahead &&
+    const old = history.get(option);
+    if (old?.step === step && old.onCursor === onCursor && old.ahead === ahead &&
         old.hollow === hollow && old.note === note) return old;
 
+    const manual = !hollow && option.seats[player].kind === 'human' && option.thinkingMs == null;
     const row = {
-      step, move: key, player, onCursor, ahead, hollow, note,
+      step, move: key, player, onCursor, ahead, hollow, note, manual,
       text: old?.text ?? describeMove(move),
+      short: old?.short ?? `${move.board + 1}宫${move.cell + 1}格`,
       thinkingMs: option.thinkingMs ?? null,
-      timeTitle: old?.timeTitle ?? (option.thinkingMs == null ? NO_TIME_TEXT : formatElapsedExact(option.thinkingMs)),
-      rate: sameRate ? cached.row.rate : winRateView(snap, step),
+      timeTitle: manual ? '人类落子，未计时' : old?.timeTitle ?? (option.thinkingMs == null ? NO_TIME_TEXT : formatElapsedExact(option.thinkingMs)),
     };
-    history.set(option, { estimate, wallMs, hidden, calibration, row });
+    history.set(option, row);
     return row;
   });
 }

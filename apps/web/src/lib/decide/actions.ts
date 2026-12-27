@@ -12,6 +12,7 @@ import {
   undoPlan as archiveUndoPlan,
 } from '@uttt/core';
 import { playerName } from '../settings/format';
+import type { WinRateView } from './rate';
 import { historyRows } from './panels';
 import { ctxOf, type Snap } from './snap';
 
@@ -97,7 +98,7 @@ export function undoPlan(snap: Snap): UndoPlan | null {
   };
 }
 
-export function logText(snap: Snap): string {
+export function logText(snap: Snap, rates: readonly WinRateView[], grades?: readonly (string | undefined)[]): string {
   const { archive } = snap;
   const { ruleId, ruleVersion, settings } = archive.config;
   const rule = ruleById(ruleId);
@@ -119,8 +120,11 @@ export function logText(snap: Snap): string {
   ];
 
   for (const row of historyRows(snap)) {
-    const time = row.thinkingMs === null ? '' : `  (${formatElapsed(row.thinkingMs)})`;
-    lines.push(`${row.step}. ${playerName(row.player)} ${row.text}${time}`);
+    const time = row.manual ? '  (人类落子)' : row.thinkingMs === null ? '' : `  (${formatElapsed(row.thinkingMs)})`;
+    const grade = grades?.[row.step - 1];
+    const rate = rates[row.step];
+    const odds = rate?.ready ? '  [' + rate.label + ' · 先胜 ' + rate.p0.toFixed(1) + '% · 和 ' + rate.draws.toFixed(1) + '% · 后胜 ' + rate.p1.toFixed(1) + '%]' : '';
+    lines.push(`${row.step}. ${playerName(row.player)} ${row.text}${time}` + (grade ? '  [' + grade + ']' : '') + odds);
   }
   const end = branchEndPosition(rule, archive, snap.grid);
   const outcome = outcomeAt(rule, archive, snap.grid, end, branchLength(archive));

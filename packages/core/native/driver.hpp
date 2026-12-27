@@ -67,11 +67,16 @@ static void insert(Candidate *moves, int i, int m, int rank) {
   moves[i] = {m, rank};
 }
 
+template<class Engine> static Engine &minimaxEngine() {
+  static Engine engine;
+  return engine;
+}
+
 // 按深度提交整轮排序。超时只能返回上一轮，初始候选由正式规则给出。
 template<class Engine, class Board>
 static bool minimax(int batch, double temperature, bool deadline) {
   const int margin = temperature == 0 ? 0 : 1 + int(__builtin_ceil(40 * temperature));
-  static Engine engine;
+  Engine &engine = minimaxEngine<Engine>();
   Board root;
   root.init();
   const int n = rootMoves.count, limit = min(request.work, grid.n * grid.n - request.ply);

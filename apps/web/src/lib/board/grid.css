@@ -1,0 +1,47 @@
+.board-grid {
+  --paper: var(--surface);
+  --divider: var(--board-line);
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  gap: var(--inner);
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--corner);
+  overflow: hidden;
+  contain: layout paint;
+}
+.board-grid, button.board-grid:hover:not(:disabled) { background: var(--divider); }
+.board-grid::before {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+}
+.board-grid.targeted {
+  --paper: color-mix(in srgb, var(--turn) 13%, var(--surface));
+  --divider: color-mix(in srgb, var(--turn) 38%, var(--surface));
+}
+.board-grid.targeted::before {
+  content: '';
+  box-shadow: inset 0 0 0 var(--rim) var(--turn);
+}
+.board-grid > .cell, .board-grid > .cell:hover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 0;
+  background: var(--paper);
+}
+.board-grid > .cell:first-of-type { border-top-left-radius: var(--corner); }
+.board-grid > .cell.topRight { border-top-right-radius: var(--corner); }
+.board-grid > .cell.bottomLeft { border-bottom-left-radius: var(--corner); }
+.board-grid > .cell:last-of-type { border-bottom-right-radius: var(--corner); }
+.board-grid > .cell:is(.ghost, .played) {
+  background: color-mix(in srgb, var(--turn) 23%, var(--surface));
+  box-shadow: inset 0 0 0 var(--rim) var(--turn);
+}

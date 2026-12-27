@@ -7,6 +7,14 @@
   import type { CellView, Snap } from '../decide';
   import { playerName } from '../settings/format';
 
+  export type BoardNote = {
+    kind: 'preview' | 'suggestion' | 'tentative' | 'ban';
+    next?: boolean;
+    move: string;
+    destination?: string;
+    detail?: string;
+  };
+
   type Group = readonly CellView[];
 
   function groupRenderer() {
@@ -47,13 +55,14 @@
     const rule = ruleById(archive.config.ruleId);
     const state = position(rule, archive, grid, archive.cursor);
     const player = rule.current(state);
-    return (cell: CellView, engine?: string) => {
+    return (cell: CellView) => {
       const move = moveOf(cell);
       const next = rule.apply(state, grid, move);
       const legal = rule.legal(next, grid);
       const targets = new Set<number>();
       for (const candidate of legal) targets.add(candidate.board);
-      const parts = [(engine ? `${engine} 建议` : '') + describeMove(move)];
+      const parts = [];
+      let destination: string;
       const previous = state.owners[move.board];
       const owner = next.owners[move.board];
       if (previous !== owner) parts.push(owner === null ? '解除本宫归属' : previous === null ? '获得本宫归属' : '转移本宫归属');
@@ -65,30 +74,30 @@
         const after = rule.view(next, grid, []);
         if (after.endReason) parts.push(after.endReason);
         const outcome = rule.outcome(next, grid);
-        parts.push(outcome?.kind === 'win' ? outcome.winner === player ? '本步获胜' : '本步落败'
-          : outcome?.kind === 'draw' ? '和棋' : '本局结束');
+        destination = outcome?.kind === 'win' ? outcome.winner === player ? '本步获胜' : '本步落败'
+          : outcome?.kind === 'draw' ? '和棋' : '本局结束';
       } else {
-        parts.push(targets.size === 1
-          ? `对方到${ordinalOf(legal[0]!.board)}宫${engine ? '，可选 ' + legal.length + ' 格' : ''}`
-          : `对方可选 ${targets.size} 个宫`);
+        destination = targets.size === 1 ? ordinalOf(legal[0]!.board) + '宫' : targets.size === grid.boards ? '任意宫' : '可选 ' + targets.size + ' 宫';
       }
-      return { targets, message: parts.join(' · ') };
+      return { targets, move: describeMove(move), destination, effects: parts.join(' · ') };
     };
   }
 </script>
 
 <script lang="ts">
+  import { ratings } from '../ai/ratings.svelte';
+  import { prefs } from '../prefs.svelte';
+  import RatingMark from '../match/RatingMark.svelte';
+  import { gradeText, isKeyMove } from '../match/ratingText';
   import { game } from '../game.svelte';
   import Mark from '../Mark.svelte';
   import {
     boardMetrics, dotPath, entryCell, gridPaths, nextFocus, scorePaths, STEP_MIN_CELL_PX, winningPaths,
   } from './geometry';
 
-  let { suggestion, engine, showTargets, onRoute }: {
-    engine: string;
-    suggestion: Move | null;
+  let { showTargets, onRoute }: {
     showTargets: boolean;
-    onRoute: (message: string | null) => void;
+    onRoute: (note: BoardNote | null) => void;
   } = $props();
 
   const projection = $derived(game.projection);
@@ -102,6 +111,10 @@
   const cells = $derived(preview?.cells ?? game.cells);
   const trial = $derived(preview?.trial ?? game.speculating);
   const current = $derived(preview?.current ?? projection.current);
+  const replacing = $derived(!preview && game.aiTurn && game.room.canSubstitute && projection.run !== 'idle');
+  const clickHint = $derived(preview ? '' : game.reviewing ? '新建分支并落子' :
+    replacing ? (projection.run === 'playing' ? '暂停并确认代下' : '替 AI 落一子') :
+    projection.run === 'idle' ? '开始并落子' : projection.run === 'paused' ? '继续并落子' : '');
   const group = groupRenderer();
   const groups = $derived(group(cells, grid));
 
@@ -109,23 +122,72 @@
   let height = $state(0);
   const metrics = $derived(boardMetrics(width, height, grid.cols, grid.rows));
   const showSteps = $derived(metrics.cellPx >= STEP_MIN_CELL_PX);
+  const badgeSize = $derived(Math.min(22, Math.max(10, Math.round(metrics.cellPx * .29))));
+  const tags = $derived.by(() => {
+    if (!showSteps) return [];
+    const mode = prefs.rating['board'];
+    return cells.flatMap(cell => {
+      if (!cell.step) return [];
+      const grade = !cell.ahead && mode !== 'off' && (mode !== 'last' || cell.last) ? ratings.entries[cell.step - 1] : undefined;
+      const rating = grade && (mode !== 'key' || isKeyMove(grade)) ? grade : undefined;
+      return [{ cell, step: cell.step, rating, ...metrics.topLeft(cell.board, cell.cell) }];
+    });
+  });
   const scores = $derived(scorePaths(view, grid, metrics, game.goals.crossK));
   const victories = $derived(game.goals.winMacro ? winningPaths(view, { ...grid, k: game.goals.macroK }, metrics) : []);
 
+  const focused = $derived(view.selectable.length > 0 && view.selectable.length < grid.boards);
   const opening = $derived(!preview && !archive.cursor && projection.legal.length < cells.length);
   const idle = $derived(projection.run === 'idle' && !preview);
   const gridLines = $derived(gridPaths(grid.cols, grid.rows).fine);
   let aim = $state<number | null>(null);
+  let mouse = $state(false);
   let touchStart: number | null = null;
+  let pressedAt: string | undefined;
+  function pressKey() {
+    return projection.run + game.turnKey;
+  }
   const predict = $derived(routeFrom(archive, grid));
-  const advised = $derived(!preview && suggestion ? cells[suggestion.board * grid.cells + suggestion.cell] : null);
-  const advice = $derived(advised ? predict(advised, engine) : null);
+  const tentative = $derived(ratings.pick?.reason === 'unstable' || ratings.pick?.reason === 'shallow');
+  const recommendation = $derived(ratings.engine + (tentative ? ' 暂选' : ' 建议'));
+  const advised = $derived(!preview && ratings.pick ? cells[ratings.pick.actual.id] : null);
+  const advice = $derived(advised ? predict(advised) : null);
+  const mode = $derived(game.room.ratesAllowed ? prefs.appSettings['hintMarks'] : 'off');
+  const candidates = $derived.by(() => {
+    if (preview || !ratings.advice || mode === 'off') return;
+    return new Map(ratings.advice.filter(c => mode !== 'key' || isKeyMove(c)).map(c => [c.actual.id, c]));
+  });
+  const ties = $derived(ratings.advice?.filter(c => c.grade === 'best').length ?? 0);
   const hover = $derived(!preview && aim !== null ? cells[aim] : null);
   const route = $derived(hover?.legal && hover !== advised ? predict(hover) : advice);
-  $effect(() => {
-    const ban = hover && !hover.legal ? boards[hover.board]?.ban : null;
-    onRoute(hover && ban != null ? `第 ${hover.board + 1} 宫${banLabel(ban)}` : route?.message ?? null);
+
+  function describe(cell: CellView, result: ReturnType<typeof predict>, suggested: boolean): BoardNote {
+    const grade = candidates?.get(cell.index);
+    const label = grade && (grade.grade === 'best' && ties > 1 ? `${ties} 处并列` : '') + gradeText(grade);
+    const action = !suggested && clickHint ? '点击' + clickHint : '';
+    return {
+      kind: suggested ? tentative ? 'tentative' : 'suggestion' : 'preview',
+      move: result.move, destination: result.destination, next: result.targets.size > 0,
+      detail: [result.effects, label, action].filter(Boolean).join(' · '),
+    };
+  }
+  const suggestion = $derived(advised && advice ? describe(advised, advice, true) : null);
+  const inspection = $derived.by((): BoardNote | null => {
+    if (!hover || hover === advised) return null;
+    if (hover.legal && route) return describe(hover, route, false);
+    const ban = boards[hover.board]?.ban;
+    return ban != null ? { kind: 'ban', move: '第 ' + (hover.board + 1) + ' 宫', detail: banLabel(ban) } : null;
   });
+
+  // 棋盘立即跟手，只等指针停稳再换文字。切换局面时不能沿用旧提示。
+  let settled = $state.raw<{ cells: Group; note: BoardNote | null }>();
+  $effect(() => {
+    const next = { cells, note: inspection };
+    if (!mouse) { settled = next; return; }
+    const timer = setTimeout(() => settled = next, next.note ? 85 : 120);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => { onRoute(settled?.cells === cells ? settled.note ?? suggestion : suggestion); });
 
   let canvas: HTMLDivElement;
   let nav = $state<number | null>(null);
@@ -133,6 +195,15 @@
   const tabbable = $derived(nav !== null && nav < cells.length ? nav : entry);
 
   function keydown(event: KeyboardEvent, cell: CellView) {
+    mouse = false;
+    if (event.key === ' ' || event.key === 'Enter') {
+      if (event.repeat) event.preventDefault();
+      else {
+        pressedAt = pressKey();
+        touchStart = null;
+      }
+      return;
+    }
     const index = nextFocus(cell, grid, event.key, event.ctrlKey || event.metaKey);
     if (index === undefined) return;
     event.preventDefault();
@@ -145,27 +216,26 @@
   }
 
   function press(event: PointerEvent, cell: CellView) {
+    pressedAt = pressKey();
     touchStart = event.pointerType === 'touch' && cell.legal ? event.timeStamp : null;
-    if (touchStart !== null) aim = cell.index;
+    if (touchStart !== null) { mouse = false; aim = cell.index; }
   }
 
   function choose(event: MouseEvent, cell: CellView) {
+    mouse = false;
     aim = null;
+    const key = pressedAt;
+    pressedAt = undefined;
+    if ((event.detail || key !== undefined) && key !== pressKey()) return;
     if (event.detail && touchStart !== null && event.timeStamp - touchStart >= 400) return;
     game.play(cell.board, cell.cell);
-  }
-
-  function jump(event: MouseEvent | KeyboardEvent, step: number) {
-    event.stopPropagation();
-    event.preventDefault();
-    game.setPosition(step);
   }
 </script>
 
 <div class="canvas" bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height}>
   <div
     class={['macro', {
-      focused: view.selectable.length > 0 && view.selectable.length < grid.boards,
+      focused,
       compact: !showSteps,
     }]}
     style:width="{metrics.macroW}px"
@@ -180,10 +250,11 @@
       {const info = $derived(boards[board]!)}
       {const owner = $derived(info.owner)}
       {const ban = $derived(info.ban)}
-      {const diagram = $derived(!showTargets && (idle || !info.playable && groupCells.every(cell => cell.player === null)))}
+      {const diagram = $derived(!showTargets && !groupCells.some(c => c.legal) && (idle || !info.playable && groupCells.every(cell => cell.player === null)))}
       {const aimed = $derived(hover?.board === board && (hover.legal || hover === advised) ? hover.index : -1)}
       <div
-        class={['board', {
+        class={['board board-grid', {
+          targeted: focused && info.playable,
           playable: info.playable,
           owned: info.owner !== null,
           drawn: ban === 'full' && owner === null && !view.lines && !view.flatLines,
@@ -197,14 +268,14 @@
             <rect width="100%" height="100%"/>
           </svg>
         {/if}
+        {#if idle && showSteps}<span class="index num" aria-hidden="true">{board + 1}</span>{/if}
         {#if diagram}
           {const focus = $derived(groupCells[tabbable - board * grid.cells])}
           {const at = $derived(focus ?? groupCells[0]!)}
           {const mask = $derived(opening ? groupCells.reduce((m, c) => c.available ? m | 1 << c.cell : m, 0) : 0)}
-          {#if idle && showSteps}<span class="index num" aria-hidden="true">{board + 1}</span>{/if}
           <button class="diagram" data-board={board} tabindex={focus ? 0 : -1} aria-disabled="true"
             aria-label={idle ? describeMove(moveOf(at)) + (at.available ? `，首步可选，指向第 ${targets[at.cell]! + 1} 宫` : '，首步受限') : cellSpeech(at)}
-            onkeydown={e => keydown(e, at)} onclick={() => game.play(board, at.cell)}
+            onpointerdown={e => press(e, at)} onkeydown={e => keydown(e, at)} onclick={e => choose(e, at)}
             onfocusin={() => nav = at.index} onfocusout={() => nav = null}>
             <svg viewBox="0 0 {grid.cols} {grid.rows}" preserveAspectRatio="none" fill="none" aria-hidden="true">
               <path d={gridLines} stroke="var(--divider)" vector-effect="non-scaling-stroke"/>
@@ -219,6 +290,7 @@
         {:else}
           {#each groupCells as cell}
             {const advisedHere = $derived(advised?.index === cell.index)}
+            {const candidate = $derived(candidates?.get(cell.index))}
             {const dest = $derived(cell.available && !preview && cell.player === null ? targets[cell.cell]! + 1 : null)}
             <button
               type="button"
@@ -229,6 +301,8 @@
                 bottomLeft: cell.cell === grid.cells - grid.cols,
                 ghost: aimed === cell.index,
                 suggested: advisedHere,
+                graded: !!candidate,
+                numbered: showSteps && !!cell.step,
                 opening: opening && cell.available,
               }]}
               data-destination={showTargets && dest ? dest : undefined}
@@ -237,29 +311,37 @@
               aria-disabled={cell.legal ? undefined : 'true'}
               aria-label={cellSpeech(cell) + (owner !== null ? `，本宫归${playerName(owner)}` : '')
                 + (ban === null ? '' : '，' + (owner === null ? '本宫' : '') + banLabel(ban))
-                + (dest ? `，指向第 ${dest} 宫` : '') + (advisedHere ? `，${engine} 建议` : '')}
+                + (dest ? `，指向第 ${dest} 宫` : '') + (advisedHere ? `，${recommendation}` : '')
+                + (clickHint && cell.legal ? '，可' + clickHint : '')
+                + (candidate ? '，' + gradeText(candidate) : '')}
               onpointerdown={event => press(event, cell)}
               oncontextmenu={event => { if (touchStart !== null) event.preventDefault(); }}
               onclick={event => choose(event, cell)}
               onkeydown={event => keydown(event, cell)}
               onfocusin={event => {
                 nav = cell.index;
-                if (event.currentTarget.matches(':focus-visible')) aim = cell.index;
+                if (event.currentTarget.matches(':focus-visible')) { mouse = false; aim = cell.index; }
               }}
               onfocusout={() => { nav = null; aim = null; }}
-              onpointerover={event => { if (event.pointerType !== 'touch') aim = cell.index; }}
-              onpointerout={() => { aim = null; }}
+              onpointerenter={event => {
+                if (event.pointerType === 'touch') return;
+                mouse = event.pointerType === 'mouse';
+                aim = cell.index;
+              }}
+              onpointerleave={() => { if (aim === cell.index) aim = null; }}
             >
+              {#if candidate}
+                <span class="candidate">
+                  <RatingMark grade={candidate.grade} exact={candidate.exact} brilliant={candidate.brilliant} tempo={candidate.tempo} size={showSteps ? badgeSize : Math.min(16, metrics.cellPx * (advisedHere ? .43 : .72))}/>
+                </span>
+              {/if}
               {#if advisedHere}
-                {const col = $derived(cell.cell % grid.cols)}
                 <svg class="bulb" viewBox={showSteps ? '0 0 32 32' : '3 5 26 26'} aria-hidden="true"
-                  style:--dx={col === 0 ? 1 : col === grid.cols - 1 ? -1 : 0}
-                  style:--dy={cell.cell < grid.cols ? 1 : cell.cell >= grid.cells - grid.cols ? -1 : 0}
                   fill="none" stroke="currentColor"
                   stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   {#if showSteps}<path class="rays" d="M16 2v2M6.5 5.5 8 7M24 7l1.5-1.5M2 14h2m24 0h2"/>{/if}
                   <path fill="currentColor" d="M12.5 22C12.5 19 9 18 9 14a7 7 0 1 1 14 0c0 4-3.5 5-3.5 8Z"/>
-                  <path stroke="var(--surface)" stroke-width="1.7" d="m13.5 14.5 2.5 2.4 2.5-2.4M16 17v4"/>
+                  <path stroke="var(--bulb-cut, var(--surface))" stroke-width="1.7" d="m13.5 14.5 2.5 2.4 2.5-2.4M16 17v4"/>
                   <path d="M13 25.5h6M14.7 29h2.6"/>
                 </svg>
               {:else if aimed === cell.index}
@@ -268,20 +350,6 @@
                 <span class={['slot', { ahead: cell.ahead }]}>
                   <Mark player={cell.player} hollow={cell.hollow} />
                 </span>
-              {/if}
-
-              {#if showSteps && cell.step !== null}
-                <span
-                  class={['step num', { hollow: cell.hollow, ahead: cell.ahead }]}
-                  role="button"
-                  tabindex="-1"
-                  title={stepTitle(cell)}
-                  aria-label="跳到第 {cell.step} 步"
-                  onclick={event => jump(event, cell.step!)}
-                  onkeydown={event => {
-                    if (event.key === 'Enter' || event.key === ' ') jump(event, cell.step!);
-                  }}
-                >{cell.step}</span>
               {/if}
             </button>
           {/each}
@@ -318,10 +386,54 @@
         {/each}
       </svg>
     {/if}
+    {#each tags as { cell, step, rating, x, y } (step)}
+      <div class="tags" style:left={x + 'px'} style:top={y + 'px'}>
+        <button type="button" class={['step num', { hollow: cell.hollow, ahead: cell.ahead }]}
+          title={stepTitle(cell)} tabindex="-1" aria-label="跳到第 {step} 步" onclick={() => game.setPosition(step)}>{step}</button>
+        {#if rating}
+          {const label = $derived('第 ' + step + ' 步 · ' + gradeText(rating))}
+          <button type="button" class="rating" title={label} aria-label={label + '，查看评级'}
+            aria-haspopup="dialog" onclick={() => ratings.inspect(step)}>
+            <RatingMark grade={rating.grade} exact={rating.exact} brilliant={rating.brilliant} tempo={rating.tempo} size={badgeSize}/>
+          </button>
+        {/if}
+      </div>
+    {/each}
   </div>
 </div>
 
 <style>
+  .tags {
+    position: absolute; z-index: 3; width: var(--cell); pointer-events: none;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: var(--badge-inset) clamp(1px, var(--cell) * .1 - 2px, var(--badge-inset)) 0;
+  }
+  .tags button {
+    pointer-events: auto; position: relative; flex: none; padding: 0; min-height: 0; border: 0;
+    transition: transform var(--dur) var(--settle), background-color var(--dur), color var(--dur);
+  }
+  .rating { border-radius: 50%; box-shadow: 0 0 0 1px var(--surface); }
+  .rating:hover, .rating:focus-visible { transform: scale(1.14); }
+  .tags .step {
+    font-size: clamp(7px, var(--cell) * .2 + 2px, 12px); line-height: 1.17;
+    font-weight: 600; min-width: 1.24em; padding: .07em clamp(0px, var(--cell) * .1 - 3px, .19em);
+    color: var(--fg-2); background: var(--surface); border-radius: 3px;
+  }
+  .step.hollow { color: var(--status-spec); background: var(--status-spec-soft); }
+  .step.ahead { color: var(--fg-3); font-weight: 400; background: var(--surface-2); }
+  .tags .step:hover, .tags .step:focus-visible {
+    color: var(--accent-strong); background: var(--accent-soft); transform: scale(1.1); text-decoration: underline;
+  }
+  @media (pointer: coarse) {
+    .rating::before {
+      content: '';
+      position: absolute;
+      inset: -1px -1px auto auto;
+      width: min(28px, var(--cell) * .5);
+      height: min(28px, var(--cell) - 2px);
+    }
+  }
+
   .canvas {
     display: grid;
     place-items: center;
@@ -332,18 +444,15 @@
     contain: layout size;
   }
 
-  .macro,
-  .board {
+  .macro {
     display: grid;
     grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
     grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
     position: relative;
-  }
-
-  .macro {
     --corner: clamp(2px, calc(var(--cell) * .085), 6px);
     --stroke: clamp(2px, calc(var(--cell) * .075), 5px);
     --rim: clamp(1.5px, calc(var(--cell) * .045), 3px);
+    --badge-inset: calc(var(--rim) + 1.5px);
     gap: var(--outer);
     padding: var(--outer);
     border-radius: calc(var(--corner) + var(--outer));
@@ -353,35 +462,7 @@
     user-select: none;
   }
 
-  .board {
-    --paper: var(--surface);
-    --divider: var(--board-line);
-    gap: var(--inner);
-    min-width: 0;
-    min-height: 0;
-    background: var(--divider);
-    border-radius: var(--corner);
-    overflow: hidden;
-    contain: layout paint;
-  }
-
   .focused .board:not(.playable) { --paper: var(--surface-2); }
-  .focused .board.playable {
-    --paper: color-mix(in srgb, var(--turn) 13%, var(--surface));
-    --divider: color-mix(in srgb, var(--turn) 38%, var(--surface));
-  }
-
-  .board::before {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    z-index: 1;
-  }
-  .focused .board.playable::before {
-    content: '';
-    box-shadow: inset 0 0 0 var(--rim) var(--turn);
-  }
   .destination {
     --offset: calc(var(--rim) / 2);
     position: absolute;
@@ -434,20 +515,11 @@
 
   .playable .watermark { opacity: 0.12; }
 
-  .board .cell,
-  .board .cell:hover {
-    position: relative;
-    display: grid;
-    place-items: center;
+  .board .cell {
     width: 100%;
     height: 100%;
-    min-width: 0;
-    min-height: 0;
     padding: 0;
     border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: var(--paper);
     transition: background-color var(--dur) var(--ease);
     cursor: default;
     transform: none;
@@ -473,17 +545,18 @@
     opacity: .67;
     pointer-events: none;
   }
-  .board .cell:first-of-type { border-top-left-radius: var(--corner); }
-  .board .cell.topRight { border-top-right-radius: var(--corner); }
-  .board .cell.bottomLeft { border-bottom-left-radius: var(--corner); }
-  .board .cell:last-of-type { border-bottom-right-radius: var(--corner); }
   .board .cell.playable { cursor: pointer; }
-  .board .cell.ghost {
-    background: color-mix(in srgb, var(--turn) 23%, var(--surface));
-    box-shadow: inset 0 0 0 var(--rim) var(--turn);
-  }
   .board .cell:is(.ghost, .suggested)::after { display: none; }
   .ghost .slot { opacity: .58; }
+  .candidate {
+    position: absolute; z-index: 2; top: var(--badge-inset); right: var(--badge-inset); pointer-events: none;
+    border-radius: 50%; background: var(--surface);
+  }
+  .compact .cell:not(.suggested) .candidate { top: auto; right: auto; }
+  .compact .suggested .candidate { top: 0; right: 0; }
+  .compact .board .graded::after, .compact .graded .slot { display: none; }
+  .cell.ghost .bulb { color: var(--accent-strong); scale: 1.12; }
+  .cell.ghost .candidate { scale: 1.06; }
   .bulb {
     position: absolute;
     z-index: 1;
@@ -493,12 +566,14 @@
     pointer-events: none;
     background: radial-gradient(closest-side, color-mix(in srgb, currentColor 16%, transparent), transparent);
   }
-  .compact.focused .bulb {
-    --shift: min(1.75px, calc(var(--cell) * .125));
-    max-width: 70%;
-    translate: calc(var(--dx) * var(--shift)) calc(var(--dy) * var(--shift));
+  .compact .cell .bulb {
+    --bulb-cut: var(--accent-strong);
+    color: var(--surface); background: var(--bulb-cut); border-radius: 50%;
+    width: 76%;
   }
   @media (prefers-reduced-motion: no-preference) {
+    .bulb, .candidate { transition: scale var(--dur) var(--settle); }
+    .candidate { animation: arrive var(--dur) ease-out; }
     .bulb { animation: arrive var(--dur) ease-out, breathe 2.6s ease-in-out infinite; }
     .rays { animation: shine 2.6s ease-in-out infinite; }
   }
@@ -548,33 +623,12 @@
     pointer-events: none;
   }
 
+  .numbered .slot, .graded.ghost .slot {
+    translate: 0 clamp(0px, 6px - var(--cell) * .12, 3px);
+  }
   .compact .slot { inset: 7%; }
   .compact .slot :global(.mark.hollow > *) { stroke-width: 1.15; }
   .board .cell .slot.ahead { opacity: var(--stone-ghost-opacity); }
-
-  .step {
-    position: absolute;
-    top: max(6%, var(--rim));
-    left: max(6%, var(--rim));
-    padding: 0.08em 0.2em;
-    border-radius: 2px;
-    font-variant-numeric: tabular-nums;
-    font-size: clamp(8px, calc(var(--cell) * 0.16), 12px);
-    font-weight: 600;
-    line-height: 1.15;
-    color: var(--fg-2);
-    background: var(--surface-veil);
-  }
-
-  .step.hollow { color: var(--status-spec); background: var(--status-spec-soft); }
-  .step.ahead { opacity: 0.45; }
-  .step[role='button'] { cursor: pointer; }
-  .step[role='button']:hover {
-    color: var(--accent-strong);
-    background: var(--surface);
-    text-decoration: underline;
-    opacity: 1;
-  }
 
   .lines {
     pointer-events: none;
@@ -591,6 +645,8 @@
 
   .mark-0 { stroke: var(--mark-0); }
   .mark-1 { stroke: var(--mark-1); }
+  :global(.colorblind) .lines .mark-1 { stroke-dasharray: calc(var(--stroke) * 3) calc(var(--stroke) * 2); }
+  :global(.colorblind) .board.owned:not(.playable) .slot:not(.ahead) { opacity: .8; }
   .lines polyline { opacity: 0.65; }
   .lines .halo { stroke-width: calc(2.2 * var(--stroke)); stroke: var(--surface); opacity: 0.86; }
   .lines .victory { stroke-width: calc(1.4 * var(--stroke)); opacity: 1; }

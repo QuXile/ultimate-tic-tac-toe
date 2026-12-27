@@ -7,7 +7,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-from workspace import (HERE, NETWORK_RULES, PROJECT, ROOT, RULES, STATE, allocate, ascend, begin, check,
+from workspace import (HERE, PROJECT, ROOT, RULES, STATE, allocate, ascend, begin, check,
                        check_layout, finish, folder, index, manifest, now, provenance, read, reference_roles, scan, write)
 
 TASKS = {
@@ -15,7 +15,7 @@ TASKS = {
     "prepare": ("datasets", "sampled", "整理教师棋谱"),
     "played": ("labels", "played", "按局面汇总实着"),
     "match": ("evaluations", "teacher-match", "教师搜索换边对战"),
-    "web-duel": ("evaluations", "web-duel", "网页引擎等时换边对战"),
+    "web-duel": ("evaluations", "web-duel", "网页引擎换边对战"),
     "forecast": ("evaluations", "forecast", "网页引擎胜和负预测"),
     "calibrate": ("evaluations", "mcts-calibration", "拟合快速模拟校准系数"),
     "solve": ("labels", "solved", "精确残局求解"),
@@ -55,8 +55,9 @@ def resolve(key):
 def check_task(rule, task):
     if rule not in RULES:
         raise ValueError(f"请选择规则 {', '.join(RULES)}")
-    if rule not in NETWORK_RULES and task != "collect":
-        raise ValueError(f"{RULES[rule]}目前仅支持教师采集和棋谱校验")
+    if rule == "cross-lines" and task not in ("collect", "prepare", "played", "solve", "train", "evaluate", "benchmark",
+                                                "openings", "duel", "match", "export", "parity", "web-duel"):
+        raise ValueError(f"跨宫连线暂未接入 {task}")
 
 
 def run(job):
@@ -198,6 +199,11 @@ def settings(args):
     }
     if task in ("openings", "duel", "mix", "selfplay", "solve", "label", "evaluate", "export", "benchmark", "calibrate", "forecast"):
         defaults[task] = dict(dataset=f"{rule}/datasets/sampled-001")
+    if rule == "cross-lines":
+        if task == "prepare":
+            defaults[task].update(sampling="dense", exclude=["cross-lines/evaluations/holdout-001"])
+        elif task in ("played", "solve", "evaluate", "benchmark", "openings", "duel", "export"):
+            defaults[task].update(dataset="cross-lines/datasets/dense-002")
     if task == "match":
         defaults[task] = dict(games=60, start=0, seed=1843001, first=dict(engine=0, depth=10), second=dict(engine=1, iterations=65536))
     if task == "forecast":
@@ -215,7 +221,7 @@ def settings(args):
     if task == "label":
         defaults[task].update(model="mcts", visits=200000, per_stage=12500, seed=627301, extra=500000, role="best")
     if task == "solve":
-        defaults[task].update(split="train", low=49 if rule == "local-lines" else 0, high=80, remaining=14, min_remaining=1,
+        defaults[task].update(split="train", low=49 if rule != "standard" else 0, high=80, remaining=14, min_remaining=1,
                               cap=200000, samples=0, extra=0, seed=713311, workers=min(12, os.cpu_count() or 1))
     if task == "openings":
         defaults[task].update(seed=627881, count=1024)
@@ -233,7 +239,7 @@ def settings(args):
         "calibrate": "workers",
         "forecast": "limits workers",
         "match": "openings workers",
-        "web-duel": "openings workers model",
+        "web-duel": "openings workers model level",
         "solve": "exclude",
         "train": ("arch width depth heads dataset played seed batch epochs patience rates weight valueWeight "
                   "selectionValue amp capture parent role teachers distill solved branches search target mix mixValue"),
@@ -244,7 +250,7 @@ def settings(args):
         "selfplay": "model policy value exclude",
         "duel": "model policy value openings",
         "mix": "batches exclude",
-        "openings": "exclude plies",
+        "openings": "exclude plies balanced",
     }
     explicit = set(cfg)
     cfg = {**defaults.get(task, {}), **cfg}
@@ -275,6 +281,10 @@ def settings(args):
             raise ValueError("无效采样种子")
         if "budget" in cfg and not isinstance(cfg["budget"], dict):
             raise ValueError("budget 需要 JSON 对象，包含 depth、iterations、after、late")
+    if task == "web-duel" and "level" in cfg:
+        if "ms" in explicit:
+            raise ValueError("网页换边对战请选择固定档位 level 或每手限时 ms")
+        cfg.pop("ms")
     if task in ("evaluate", "forecast") and cfg["split"] not in ("val", "test"):
         raise ValueError("评测分区应为 val 或 test")
     if task == "calibrate":
@@ -287,6 +297,8 @@ def settings(args):
         raise ValueError("外部检验集只可用于 test，验证阶段请去掉 holdout")
     if task == "openings" and not (isinstance(cfg["count"], int) and cfg["count"] > 0):
         raise ValueError("起点数需要正整数")
+    if task == "openings" and type(cfg.get("balanced", False)) is not bool:
+        raise ValueError("balanced 需要 true 或 false")
     if task == "mix" and not cfg.get("batches"):
         raise ValueError("请用 batches 指定自弈批次")
     if task == "played":
@@ -304,6 +316,8 @@ def settings(args):
         if cfg["heads"] == "dual" and not cfg.get("played"):
             raise ValueError("双头训练需要实着标签 played")
     if task == "prepare":
+        if rule == "cross-lines" and "cross-lines/evaluations/holdout-001" not in cfg.get("exclude", []):
+            raise ValueError("跨宫分区需要隔离已登记的教师复核起点")
         base = cfg["sampling"]
         if base not in ("sampled", "dense"):
             raise ValueError("采样方式须为 sampled 或 dense")

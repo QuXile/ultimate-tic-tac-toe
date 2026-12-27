@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalizer, protectGames } from './prepare.mjs';
 import { coreModule, reference } from './reference.mjs';
+import { arenaRules } from './arena.mjs';
 import { openingKey } from './corpus.mjs';
 const [out, root] = process.argv.slice(2);
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const { id: key, task, config: cfg } = read(join(out, 'manifest.json'));
-assert(/^(standard|local-lines)\//.test(key), '该规则暂不支持自弈数据预处理');
+const { preset } = arenaRules(key);
 const scoring = key.startsWith('local-lines/');
 const dataset = join(root, cfg.dataset);
 const paths = read(join(dataset, 'paths.json'));
@@ -18,8 +19,8 @@ const canonical = canonicalizer(maps);
 const family = path => openingKey(maps, path);
 const core = await import(coreModule());
 const rule = core.gameRule;
-const { initial, grid, advance, id } = reference(core, scoring ? { plan: { rule: 'scoring-uttt' } } : {});
-const encode = core.graphEncoder(initial), scratch = new Float32Array((scoring ? 163 : 171) * 40);
+const { initial, grid, advance, id } = reference(core, { plan: { rule: preset } });
+const encode = core.graphEncoder(initial), scratch = encode(initial, rule.legal(initial, grid)).nodes;
 
 // 训练帧按行棋方编码，D4 去重键按固定先后手编码。
 function scan(name, visit) {
@@ -79,12 +80,16 @@ function openings() {
   const rng = core.createRng(cfg.seed);
   assert(levels.length && levels.every(n => Number.isInteger(n) && n >= 6 && n < 60));
   const rows = [];
+  const first = rule.create(core.presetSettings(preset));
+  const focus = rule.legal(first, first.grid).map(id);
+  const groups = cfg.balanced ? rule.symmetryGroups(initial, grid, rule.legal(initial, grid)) : null;
   for (let i = 0; i < cfg.count; ++i) {
     const length = levels[i % levels.length];
     const ai = engine.create({ budget:'work', depth:4, temperature:0 }, undefined, rng);
     for (let retry = 0; ; ++retry) {
       if (retry > 500) throw Error('独立起点不足');
-      const moves = [scoring ? [37,39,41,43][(i+(i>>3))%4] : rng.int(81)];
+      const group = groups?.[i % groups.length];
+      const moves = [group ? id(group[rng.int(group.length)]) : focus.length < 81 ? focus[(i+(i>>3)) % focus.length] : rng.int(81)];
       let s = advance(initial, moves[0]);
       while (moves.length < length && !rule.outcome(s, grid)) {
         const legal = rule.legal(s, grid);
@@ -96,6 +101,7 @@ function openings() {
       if (excluded.has(signature) || rule.outcome(s, grid) || rule.legal(s, grid).length < 3 ||
           Math.abs(s.scores[0]-s.scores[1]) > 1 || held.positions.has(canonical(s))) continue;
       excluded.add(signature);
+      held.positions.add(canonical(s));
       rows.push(moves);
       break;
     }

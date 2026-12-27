@@ -14,6 +14,7 @@ interface Engine {
   output(): number;
   setup(): void;
   search(exploration: number, batch: number, temperature: number, timed: number, path: number): number;
+  analyze(): number;
   evaluate(): number;
   candidates(valueOnly: number): number;
   neuralStart(seed: number, path: number, exploration: number, limit: number): number;
@@ -117,7 +118,7 @@ export function tacticalMoves(s: Position) {
 }
 
 const jobs = { minimax: 0, mcts: 1, policy: 2, estimate: 3, random: 4, label: 5 };
-export type SearchJob = keyof typeof jobs;
+type SearchJob = keyof typeof jobs;
 
 export function writeSearch(input: Int32Array, s: Position, job: SearchJob, work: number, seed: number, cap = 0, strategy: unknown = 'auto') {
   writePosition(input, s);
@@ -148,6 +149,21 @@ export function search(s: Position, job: SearchJob, work: number, rng: Rng | und
   const data = new Int32Array(engine.memory.buffer, engine.output(), REPLY_WORDS);
   rng?.restore?.(data[Reply.Seed]! >>> 0);
   return data;
+}
+
+export function reviewSearch(s: Position, work: number, limit: number) {
+  searchControl.check();
+  const engine = kernel();
+  roots.delete(engine);
+  const input = new Int32Array(engine.memory.buffer, engine.input(), REQUEST_WORDS);
+  writeSearch(input, s, 'estimate', work, 0);
+  clock = now;
+  deadline = limit;
+  const status = engine.analyze();
+  searchControl.check();
+  if (status < 0) throw Error('当前局面无法分析。');
+  if (!status) throw Error('分析内存不足，请调低计算上限。');
+  return new Int32Array(engine.memory.buffer, engine.output(), REPLY_WORDS);
 }
 
 export function readChoices(data: Int32Array, n: number) {
