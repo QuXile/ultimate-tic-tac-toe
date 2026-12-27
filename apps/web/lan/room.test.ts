@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Session, WorkerAIHost, asBoardId, asCellId, branchMoves, createArchive,
-  conquestRule, roomOptions, saveArchive, standardRule, type Archive, type MatchConfig, type Player,
+  presetSettings, roomOptions, saveArchive, gameRule, type Archive, type MatchConfig, type Player,
 } from '@uttt/core';
 import { RoomError } from './handoff';
 import { Room } from './room';
@@ -11,8 +11,8 @@ import { AUDIO_BYTES, packRoom, unpackRoom, HOST, type Command, type VoiceMode }
 import { tableFrame } from '../src/lib/table';
 
 const config: MatchConfig = {
-  ruleId: standardRule.meta.id, ruleVersion: standardRule.meta.version, maxMoves: 144,
-  settings: { ...standardRule.defaults(), cols: 4, rows: 3, k: 3 },
+  ruleId: gameRule.meta.id, ruleVersion: gameRule.meta.version, maxMoves: 144,
+  settings: { ...gameRule.defaults(), cols: 4, rows: 3, k: 3 },
   seats: [{ kind: 'human' }, { kind: 'human' }],
 };
 
@@ -285,7 +285,7 @@ describe('多人房间', () => {
     act(HOST, { action: 'move', board: 0, cell: 0 });
     act(guest, { action: 'pause' });
     expect(() => act(guest, { action: 'undo', branch: '1', to: 0 })).toThrow(RoomError);
-    const rules = { ruleId: conquestRule.meta.id, settings: conquestRule.defaults() };
+    const rules = { ruleId: gameRule.meta.id, settings: presetSettings('conquest-default') };
     expect(() => act(guest, { action: 'reset', rules })).toThrow(RoomError);
     expect(() => act(HOST, { action: 'reset', rules: { ...rules, settings: { firstCells: '999' } } })).toThrow(RoomError);
     expect(room.view()).toMatchObject({ round: 1, game: { run: 'paused', archive: { cursor: 1 } } });
@@ -297,7 +297,7 @@ describe('多人房间', () => {
   });
 
   it('开房和载入副本公开全部分支与备注，成员的回看位置互不影响', () => {
-    const local = new Session(standardRule, makeHost(config.ruleId), config);
+    const local = new Session(gameRule, makeHost(config.ruleId), config);
     local.start();
     local.play({ board: asBoardId(0), cell: asCellId(1) });
     local.play({ board: asBoardId(1), cell: asCellId(2) });

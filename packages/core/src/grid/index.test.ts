@@ -1,13 +1,19 @@
 import { expect, it } from 'vitest';
-import { asBoardId, asCellId, countOwnedThrough, decodeMove, flatCellIndexes, flatIndex, resolveGrid } from '.';
+import { asBoardId, asCellId, decodeMove, flatIndex, resolveGrid } from '.';
+import { gameRule as rule } from '../rules';
+import { scoring } from '../test/game';
 import { createRng } from '../rng';
 
 it('跨宫坐标可往返，增量得分与四个方向逐格计数一致', () => {
   const rng = createRng(539);
   for (const [cols, rows, k] of [[2, 2, 2], [3, 5, 3], [4, 3, 2], [5, 5, 4]] as const) {
     const g = resolveGrid({ cols, rows, k });
-    const indexes = flatCellIndexes(g);
-    const cells = Array.from({ length: g.boards * g.cells }, () => rng.int(3));
+    const indexes = new Int32Array(g.cells ** 2);
+    for (let b = 0; b < g.cells; ++b) for (let c = 0; c < g.cells; ++c)
+      indexes[flatIndex(g, asBoardId(b), asCellId(c))] = b * g.cells + c;
+    const state = rule.create({ ...scoring, cols, rows, k, firstBoards: '*', firstCells: '*', crossWeight: 1 });
+    const cells = state.cells.slice();
+    for (let i = 0; i < cells.length; ++i) cells[i] = rng.int(3) as 0 | 1 | 2;
     const width = cols * cols;
     const height = rows * rows;
     for (let i = 0; i < cells.length; i++) {
@@ -15,7 +21,7 @@ it('跨宫坐标可往返，增量得分与四个方向逐格计数一致', () =
       const c = asCellId(i % g.cells);
       const at = flatIndex(g, b, c);
       expect(indexes[at]).toBe(i);
-      if (!cells[i]) continue;
+      if (cells[i] !== 1) continue;
       let count = 0;
       for (const [dx, dy] of [[1, 0], [1, 1], [1, -1], [0, 1]] as const) {
         for (let start = 1 - k; start <= 0; start++) {
@@ -28,7 +34,9 @@ it('跨宫坐标可往返，增量得分与四个方向逐格计数一致', () =
           if (matches === k) count++;
         }
       }
-      expect(countOwnedThrough(cells, g, b, c, cells[i] === 1 ? 0 : 1, true)).toBe(count);
+      cells[i] = 0;
+      expect(rule.apply({ ...state, cells }, g, { board: b, cell: c }).scores[0]).toBe(count);
+      cells[i] = 1;
     }
   }
 });

@@ -1,5 +1,5 @@
 import { DEFAULT_MOVE_DELAY_MS } from './session';
-import { EVALUATIONS } from './evaluation';
+import { DEFAULT_EVALUATION, EVALUATIONS } from './evaluation';
 import { withDefaults } from './settings';
 import type { SettingDef, SettingValue, Settings, WinRateBudget } from './types';
 
@@ -10,7 +10,7 @@ export const MATCH_SETTINGS: readonly SettingDef[] = [
     type: 'int',
     default: DEFAULT_MOVE_DELAY_MS,
     min: 0,
-    max: 60_000,
+    max: 300_000,
     description: '从上一手落子算起的最短等待时间。设为 0 时，AI 想好就落子。',
   },
   { key: 'alternate', label: '新局自动换边', type: 'bool', default: false,
@@ -56,9 +56,9 @@ export const HINT_SETTINGS: readonly SettingDef[] = [
     type: 'float',
     default: 5,
     min: 0,
-    max: 3600,
+    max: 7_200,
     visibleWhen: values => values['autoHint'] === true,
-    description: '从本回合开始计时，暂停时停止计时。设为 0 时，AI 算好就显示。',
+    description: '从本回合开始计时，暂停时停止。根据上次用时等提前计算，若超时则算好再显示。设为 0 时立即开始计算。',
   },
 ];
 
@@ -90,6 +90,7 @@ export const APP_SETTINGS: readonly SettingDef[] = [
   ...MATCH_SETTINGS,
   ...ROOM_SETTINGS,
   ...HINT_SETTINGS,
+  ...DEFAULT_EVALUATION.all,
   ...Object.values(EVALUATIONS).flatMap(profile => profile.all),
   ...VIEW_SETTINGS,
 ];

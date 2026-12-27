@@ -1,5 +1,5 @@
 import type { Grid } from '@uttt/core';
-import type { AnalysisSnapshot, Sample } from '../fairness';
+import type { AnalysisSnapshot, Sample } from '../ai/fairness';
 
 export function openingResult(point?: Sample) {
   if (!point) return;

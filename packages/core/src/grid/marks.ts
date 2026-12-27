@@ -40,14 +40,10 @@ export function decodeMove(key: string): Move {
   return { board: asBoardId(board), cell: asCellId(cell) };
 }
 
-// 搜索树和置换表只存下标，各种尺寸共用走法对象。
+// 各种尺寸共用走法对象。
 export const MOVE_BY_CODE: readonly Move[] = Array.from({ length: MAX_MOVES }, (_, i) => ({
   board: asBoardId(Math.floor(i / MAX_CELLS)), cell: asCellId(i % MAX_CELLS),
 }));
-
-export function moveCode(move: Move) {
-  return move.board * MAX_CELLS + move.cell;
-}
 
 export function moveAt(board: BoardId, cell: CellId): Move {
   return MOVE_BY_CODE[board * MAX_CELLS + cell]!;

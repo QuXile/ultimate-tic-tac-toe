@@ -2,11 +2,13 @@ import type { FairnessTally, Outcome, Player, Rng, SimulationEstimate, WinRateBu
 import { pairedStreams, randomRng } from './rng';
 import type { Grid } from './grid';
 import type { Rule } from './rule';
-import { MCTS_TUNING_DEFAULTS, growMctsTree, mctsSearch, rolloutCapOf } from './ai/mcts';
+import { MCTS_TUNING_DEFAULTS, mctsSearch } from './ai/mcts';
+import { Reply, search } from './ai/wasm';
+import type { Position } from './engine';
 
 export const DEFAULT_PLAYOUTS = 10_000;
 export const DEFAULT_TIME_LIMIT_MS = 350;
-export const MAX_PLAYOUTS = 1_000_000;
+export const MAX_PLAYOUTS = 4_000_000;
 
 const Z95 = 1.96;
 
@@ -46,15 +48,6 @@ function estimate<S>(
   let draws = 0;
   let plies = 0;
   let playouts = 0;
-  let nodes = 0;
-  let truncated = false;
-  function record(outcome: Outcome, steps: number) {
-    playouts++;
-    plies += steps;
-    if (outcome.kind === 'win') wins[outcome.winner]++;
-    else draws++;
-  }
-
   const decided = rule.outcome(state, grid);
   if (decided) return decidedRate(decided, engine);
   const now = options.now ?? (() => performance.now());
@@ -65,66 +58,43 @@ function estimate<S>(
     ? Math.max(1, Math.floor(budget.playouts)) : Infinity;
   const timeLimitMs = Number.isFinite(budget.timeLimitMs) ? budget.timeLimitMs : 0;
   if (engine === 'mcts' && budget.movePlayouts) {
-    if (!Number.isFinite(limit)) throw new Error('逐手对弈需要指定局数。');
     const source = options.rng ?? randomRng();
     const iterations = budget.movePlayouts;
-    while (playouts < limit) {
-      for (const rng of pairedStreams(source)) {
-        if (playouts >= limit) break;
-        let current = state;
-        let steps = 0;
-        let end: Outcome | null;
-        while (!(end = rule.outcome(current, grid))) {
-          const player = rule.current(current);
-          const { move } = mctsSearch(rule, current, {
-            grid, iterations, rng: rng[player], ...MCTS_TUNING_DEFAULTS,
-          });
-          current = rule.apply(current, grid, move);
-          steps++;
-        }
-        record(end, steps);
+    for (const rng of pairedStreams(source, budget.playouts)) {
+      let current = state;
+      let steps = 0;
+      let end: Outcome | null;
+      while (!(end = rule.outcome(current, grid))) {
+        const player = rule.current(current);
+        const { move } = mctsSearch(rule, current, {
+          iterations, strategy: budget.strategy, moveOnly: true, rng: rng[player], ...MCTS_TUNING_DEFAULTS,
+        });
+        current = rule.apply(current, grid, move);
+        steps++;
       }
+      playouts++;
+      plies += steps;
+      if (end.kind === 'win') wins[end.winner]++;
+      else draws++;
     }
     return { engine: 'duel', wins, draws, playouts, plies, elapsedMs: now() - start,
       truncated: false, decided: false, movePlayouts: iterations };
-  } else if (engine === 'mcts') {
-    const result = growMctsTree(rule, state, {
-      grid, now, iterations: Math.min(limit, MAX_PLAYOUTS), timeLimitMs, rng: options.rng, rolloutCap: options.maxPlies,
-      ...MCTS_TUNING_DEFAULTS, maxNodes: MAX_PLAYOUTS + 1,
-    }, record);
-    nodes = result.tree.size;
-    truncated = result.timedOut;
-  } else {
-    const rng = options.rng ?? randomRng();
-    const cap = rolloutCapOf(rule, state, grid, options.maxPlies);
-    const runner = rule.fastPlayout?.(state, grid);
-    while (playouts < limit) {
-      if (playouts && timeLimitMs > 0 && now() - start >= timeLimitMs) {
-        truncated = true;
-        break;
-      }
-      if (runner) {
-        const run = runner.runWith(rng, cap);
-        record(run.outcome, run.plies);
-      } else {
-        let current = state;
-        let steps = 0;
-        while (steps < cap) {
-          const legal = rule.legal(current, grid);
-          if (!legal.length) break;
-          current = rule.apply(current, grid, legal[rng.int(legal.length)]!);
-          steps++;
-        }
-        record(rule.outcome(current, grid) ?? { kind: 'draw' }, steps);
-      }
-    }
   }
+  const mcts = engine === 'mcts';
+  const work = Math.min(limit, mcts ? MAX_PLAYOUTS : 0x7fff_ffff);
+  const cap = options.maxPlies === undefined ? 0 : Math.max(1, options.maxPlies);
+  const data = search(state as Position, mcts ? 'estimate' : 'random', work, options.rng,
+    0, MCTS_TUNING_DEFAULTS.exploration, timeLimitMs ? start + timeLimitMs : 0, now, cap, undefined, budget.strategy);
+  playouts = data[Reply.Visits]!;
+  wins[0] = data[Reply.X]!;
+  wins[1] = data[Reply.O]!;
+  draws = data[Reply.Draws]!;
   const tally = {
-    engine, wins, draws, playouts, plies, truncated,
+    engine, wins, draws, playouts, plies: data[Reply.Plies]! >>> 0, truncated: !!data[Reply.TimedOut],
     decided: false, elapsedMs: now() - start,
   };
-  if (engine === 'random') return tally;
-  return { ...tally, nodes, q: [(wins[0] + draws / 2) / playouts, (wins[1] + draws / 2) / playouts] };
+  if (!mcts) return tally;
+  return { ...tally, nodes: data[Reply.Nodes]!, q: [(wins[0] + draws / 2) / playouts, (wins[1] + draws / 2) / playouts] };
 }
 
 export function estimateWinRate<S>(rule: Rule<S>, grid: Grid, state: S, options: EstimateOptions) {

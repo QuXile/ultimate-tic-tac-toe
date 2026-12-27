@@ -7,7 +7,7 @@ import {
   openingMasks,
   outcomeAt,
   routingOf,
-  ruleById,
+  ruleById, ruleName,
   type MatchConfig,
   undoPlan as archiveUndoPlan,
 } from '@uttt/core';
@@ -20,7 +20,7 @@ export function resetAsk(snap: Snap, next?: MatchConfig): string | null {
   const others = snap.archive.branches.length - 1;
   if (!moves && !others && !snap.outcome) return null;
   const summary = next
-    ? `新棋盘将使用「${ruleById(next.ruleId).meta.name}」。\n${ruleById(next.ruleId).describeSettings(next.settings)}`
+    ? `新棋盘将使用「${ruleName(next.settings)}」。\n${ruleById(next.ruleId).describeSettings(next.settings)}`
     : '新棋盘沿用当前规则和座位。';
   return [
     `本局已走 ${moves} 步。${others ? `还有 ${others} 条分支。` : ''}`,
@@ -102,16 +102,17 @@ export function logText(snap: Snap): string {
   const { ruleId, ruleVersion, settings } = archive.config;
   const rule = ruleById(ruleId);
   const routes = routingOf(snap.grid, settings['routing']);
-  const starts = openingMasks(snap.grid, settings['firstCells']);
+  const starts = openingMasks(snap.grid, settings);
   const full = (1 << snap.grid.cells) - 1;
+  const unrestricted = starts.every(mask => mask === full);
   const lines = [
     '# Ultimate Tic-Tac-Toe · 棋谱',
-    `# 规则　${rule.meta.name}（${ruleId}@${ruleVersion}）`,
+    `# 规则　${ruleName(settings)}（${ruleId}@${ruleVersion}）`,
     `# 设置　${rule.describeSettings(settings)}`,
     ...starts.flatMap((mask, board) => {
-      if (!mask || settings['firstCells'] === '*') return [];
+      if (!mask || unrestricted) return [];
       const cells = mask === full ? '全部' : starts.flatMap((_, c) => mask & (1 << c) ? c + 1 : []).join(' ');
-      return `# 第一步 · 第 ${board + 1} 宫可选格　${cells}`;
+      return `# 首步 · 第 ${board + 1} 宫可选格　${cells}`;
     }),
     `# 目标宫（从第 1 格起）　${routes.map(board => board + 1).join(' ')}`,
     `# 分支　${archive.branch}${isTrial(archive) ? '（推演）' : ''}`,
@@ -124,8 +125,10 @@ export function logText(snap: Snap): string {
   const end = branchEndPosition(rule, archive, snap.grid);
   const outcome = outcomeAt(rule, archive, snap.grid, end, branchLength(archive));
   if (outcome !== null) {
+    const cause = rule.view(end, snap.grid, []).endReason;
+    if (cause) lines.push(`# 结算　${cause}，立即结算`);
     const info = rule.info?.(end, snap.grid, outcome);
-    const reason = info?.kind === 'versus' && info.decision ? `（${info.decision}）` : '';
+    const reason = info?.decision ? `（${info.decision}）` : '';
     lines.push(
       outcome.kind === 'win'
         ? `# 结果　${playerName(outcome.winner)}胜${reason}`

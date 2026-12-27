@@ -84,20 +84,16 @@ export interface FlatLine {
   readonly player: Player;
 }
 
+export type BoardBan = Player | 'both' | 'full' | null;
+
 export interface ViewModel {
   readonly cells: readonly Mark[];
   readonly boardOwners: readonly (Player | null)[];
-  readonly boardDrawn: readonly boolean[];
-  readonly boardLocked: readonly boolean[];
+  readonly boardBan: readonly BoardBan[];
+  readonly endReason?: string;
   readonly selectable: readonly number[];
   readonly lines?: readonly GridLine[];
   readonly flatLines?: readonly FlatLine[];
-}
-
-interface RuleStat {
-  readonly label: string;
-  readonly value: string | number;
-  readonly player?: Player;
 }
 
 export interface RuleCurve {
@@ -108,24 +104,19 @@ export interface RuleCurve {
   readonly centered?: boolean;
 }
 
-export type RuleInfo =
-  | {
-      readonly kind: 'versus';
-      readonly title?: string;
-      readonly decision?: string;
-      readonly values: readonly [number, number];
-      readonly curves?: readonly RuleCurve[];
-    }
-  | {
-      readonly kind: 'rows';
-      readonly title?: string;
-      readonly rows: readonly RuleStat[];
-      readonly curves?: readonly RuleCurve[];
-    };
+export interface RuleInfo {
+  readonly title: string;
+  readonly values: readonly [number, number];
+  readonly extra?: { readonly title: string; readonly values: readonly [number, number] };
+  readonly decision?: string;
+  readonly curves?: readonly RuleCurve[];
+}
 
 export interface Rng {
   next(): number;
   int(maxExclusive: number): number;
+  snapshot?(): number;
+  restore?(state: number): void;
 }
 
 export interface NeuralEvaluation {
@@ -136,6 +127,7 @@ export interface NeuralEvaluation {
 }
 
 export interface WinRateBudget {
+  readonly strategy?: string;
   readonly playouts: number;
   readonly timeLimitMs: number;
   readonly movePlayouts?: number;
@@ -157,6 +149,7 @@ export interface SimulationEstimate extends FairnessTally {
   readonly engine?: 'mcts' | 'duel' | 'random' | 'verify';
   readonly movePlayouts?: number;
   readonly targetGames?: number;
+  readonly neural?: NeuralEvaluation;
   readonly q?: readonly [number, number];
   readonly nodes?: number;
 }
@@ -167,6 +160,7 @@ export interface ModelPrediction {
   readonly probabilities: readonly [x: number, draw: number, o: number];
   readonly visits: number;
   readonly proven: boolean;
+  readonly opening?: Move;
   readonly elapsedMs: number;
   readonly decided: false;
   readonly playouts: 0;

@@ -1,33 +1,24 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
-import type { Model } from './catalog';
 import { modelFiles, serveModel } from './assets.ts';
+import { parseManifest } from './manifest.ts';
 
-export const modelDir = process.env['UTTT_MODELS_DIR'];
+const builtin = resolve(import.meta.dirname, 'builtin');
+export const modelDir = process.env['UTTT_MODELS_DIR'] ?? builtin;
 
-function manifest(dir: string): Model[] {
-  const { graph, models } = JSON.parse(readFileSync(resolve(dir, 'manifest.json'), 'utf8'));
-  if (graph !== 1 || !Array.isArray(models) || !models.length) throw new Error('模型清单格式无效。');
-  const seen = new Set<string>();
-  const valid = (id: unknown) => typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id);
-  return models.map(({ id, name, heads = 'dual', verified = [], experimental = [] }: Model) => {
-    if (heads !== 'value' && heads !== 'dual') throw new Error(`模型「${id}」的 heads 仅支持 value 或 dual。`);
-    if (!valid(id) || seen.has(id) || typeof name !== 'string' || !name.trim() ||
-        !Array.isArray(verified) || !verified.every(valid) ||
-        !Array.isArray(experimental) || !experimental.every(valid) ||
-        !(verified.length + experimental.length)) throw new Error(`请检查模型「${id}」的标识、名称和适用规则。`);
-    seen.add(id);
-    return { id, name: name.trim(), heads, verified, experimental };
-  });
-}
-
-const models = modelDir ? manifest(modelDir) : [];
+const models = modelDir ? parseManifest(readFileSync(resolve(modelDir, 'manifest.json'), 'utf8'), modelDir === builtin)
+  .map(m => {
+    const file = resolve(modelDir, m.id + '.onnx');
+    if (modelDir === builtin && m.sha256 !== createHash('sha256').update(readFileSync(file)).digest('hex'))
+      throw Error('内置模型与发布清单不一致 ' + m.id);
+    return { ...m, bytes: statSync(file).size };
+  }) : [];
 export const define = { __UTTT_MODELS__: JSON.stringify(models) };
 
-export function modelAssets(dev: boolean): Plugin | false {
-  if (!modelDir) return false;
-  const files = modelFiles(models, modelDir);
+export function modelAssets(dev: boolean): Plugin {
+  const files = modelFiles(models, modelDir || builtin);
   return {
     name: 'uttt-models',
     buildStart() {

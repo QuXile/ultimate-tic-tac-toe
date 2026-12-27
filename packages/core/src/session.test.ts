@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { activeOf, branchMoves } from './archive';
-import { standardRule as rule } from './rules';
+import { gameRule as rule } from './rules';
 import { Session, nextRound } from './session';
 import { ai, config, human, line } from './test/game';
 import { mv } from './test/mv';
@@ -117,6 +117,23 @@ it('调整其他座位不重置思考和待落子，调整当前座位会取消�
   expect(game.clockMs()).toBe(1000);
 });
 
+it('切换记录搜索信息不重开搜索，落子时按最新开关写备注', async () => {
+  const seat = (noteInfo: boolean) => ({ ...ai, aiId: 'mcts', settings: { noteInfo } });
+  const { game, calls, respond } = table([seat(false), seat(true)]);
+  game.start();
+  tick(80);
+  game.setSeat(0, seat(true));
+  expect(game.clockMs()).toBe(80);
+  await respond();
+  await respond();
+  game.setSeat(1, seat(false));
+  expect(game.snapshot().staged).toBe(true);
+  expect(calls).toHaveLength(2);
+  tick(400);
+  expect(game.state.archive.notes).toEqual({ '0-0': '分析' });
+  game.dispose();
+});
+
 it('换边保留落子时的座位，旧 AI 的答案不能代替新棋手落子', async () => {
   const { game, respond, steps } = table();
   game.start();
@@ -198,6 +215,21 @@ it('读档失败不干扰原搜索，读档成功取消旧搜索并在暂停时�
   game.start();
   tick(55);
   expect(game.clockMs()).toBe(100);
+});
+
+it('缺少本地模型时可以读档回看，补齐后只预先思考，继续才落子', async () => {
+  const { game, calls, steps, respond } = table();
+  const seat = { kind: 'ai', aiId: 'gnn', settings: { model: 'custom', mode: 'puct' } } as const;
+  game.setModels({ profile: { strategy: 'line', verified: true }, available: [], unsupported: [] });
+  expect(game.load(line(1, [human, seat])).ok).toBe(true);
+  expect(game.start().ok).toBe(false);
+  expect(game.snapshot()).toMatchObject({ run: 'paused', error: null, thinking: false });
+  expect(calls).toHaveLength(0);
+  game.setModels({ profile: { strategy: 'line', verified: true }, available: [{ id: 'custom', name: '本地模型', heads: 'value', verified: false }], unsupported: [] });
+  await respond();
+  expect(steps()).toBe(1);
+  expect(game.start().ok).toBe(true);
+  expect(steps()).toBe(2);
 });
 
 it('搜索报错、无结果或非法结果均暂停，释放后的结果不落子', async () => {

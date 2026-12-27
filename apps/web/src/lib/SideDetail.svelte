@@ -5,8 +5,8 @@
   import { params, type Detail } from './params.svelte';
   import Icon from './Icon.svelte';
 
-  let { name, title, icon, width = 412, trigger, children }: {
-    name: Detail; title: string; icon: ComponentProps<typeof Icon>['name']; width?: number;
+  let { name, title, icon, width = 412, inspect = false, trigger, children }: {
+    name: Detail; title: string; icon: ComponentProps<typeof Icon>['name']; width?: number; inspect?: boolean;
     trigger: Snippet<[HTMLButtonAttributes, boolean]>; children: Snippet;
   } = $props();
 
@@ -18,6 +18,7 @@
   let leaving = $state(false);
   let modal = $state(false);
   let button: HTMLElement;
+  let restoring = false;
 
   function rail(source: HTMLElement) {
     const drawer = source.closest('.drawer');
@@ -29,7 +30,10 @@
     const restore = document.getElementById(id)?.contains(document.activeElement);
     params.detail = null;
     if (restore) queueMicrotask(() => {
-      if (document.activeElement === document.body) button.focus({ preventScroll: true });
+      if (document.activeElement !== document.body) return;
+      restoring = true;
+      button.focus({ preventScroll: true });
+      restoring = false;
     });
   }
 
@@ -40,11 +44,12 @@
     leaving = false;
   }
 
-  function preview(event: PointerEvent) {
-    stay();
-    if (event.pointerType !== 'mouse' || event.buttons || params.detail?.pinned || expanded) return;
+  function preview(event: PointerEvent | FocusEvent) {
     const source = event.currentTarget as HTMLButtonElement;
-    if ('showPopover' in source && !source.disabled && rail(source).left >= 356) params.showDetail(name, false);
+    if (restoring || (event instanceof PointerEvent ? event.pointerType !== 'mouse' || event.buttons : !source.matches(':focus-visible'))) return;
+    stay();
+    if (params.detail?.pinned || expanded || source.disabled) return;
+    if ('showPopover' in source && rail(source).left >= 356) params.showDetail(name, false);
   }
 
   function dismiss() {
@@ -56,7 +61,7 @@
   }
 
   function leave(event: PointerEvent) {
-    if (!expanded || pinned || leaving || event.pointerType !== 'mouse') return;
+    if (!expanded || pinned || leaving || event.pointerType !== 'mouse' || !button) return;
     const entry = button.getBoundingClientRect();
     const popup = document.getElementById(id)!.getBoundingClientRect();
     const top = Math.min(entry.top, popup.top), bottom = Math.max(entry.bottom, popup.bottom);
@@ -72,7 +77,8 @@
   function position(panel: HTMLDialogElement) {
     const source = panel.parentElement!;
     const drawer = source.closest('.drawer');
-    button = source.querySelector<HTMLElement>('[aria-controls="' + id + '"]')!;
+    const triggers = source.querySelectorAll<HTMLElement>('[aria-controls="' + id + '"]');
+    button = [...triggers].find(node => node.matches(':focus-visible, :hover')) ?? triggers[0]!;
     function place() {
       const box = rail(source);
       modal = box.left < 356 || !panel.showPopover;
@@ -135,7 +141,8 @@
 
 {@render trigger({
   'aria-haspopup': 'dialog', 'aria-controls': id, 'aria-expanded': expanded,
-  onpointerenter: preview, onpointerleave: leave, onclick: () => pinned ? close() : params.showDetail(name),
+  onpointerenter: preview, onpointerleave: leave,
+  ...inspect ? { onfocusin: preview, onfocusout: dismiss } : { onclick: () => pinned ? close() : params.showDetail(name) },
 }, pinned)}
 {#if expanded}
   <dialog {id} {@attach position} popover="manual" aria-label={title} style:--width="{width}px"

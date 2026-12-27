@@ -1,9 +1,8 @@
-import { asBoardId, cellIndex, flatLineTable, linesOf, markOf, MAX_SIDE } from '../../grid';
-import { playableAt } from '../../mechanics';
-import type { ScoringState, StandardState } from '../../rules';
+import { searchProfile } from '../strategy';
+import { cellIndex, flatLineTable, linesOf, markOf, MAX_SIDE } from '../../grid';
+import type { Position } from '../../engine';
 import { other, type Move } from '../../types';
 
-export type Position = StandardState | ScoringState;
 export const GRAPH_WIDTH = 40;
 
 export interface GameGraph {
@@ -12,10 +11,24 @@ export interface GameGraph {
   readonly cells: Int32Array;
 }
 
-export type Predictor = (graph: GameGraph) => Promise<{ wdl: Float32Array; policy?: Float32Array }>;
+// 默认返回完整输出。搜索只读合法走法的策略分数，直接评估只读胜和负。
+export interface Predictor {
+  (graph: GameGraph, output?: 'legal' | 'value'): Promise<{ wdl: Float32Array; policy?: Float32Array }>;
+  readonly symmetric?: boolean;
+}
 
-// 节点顺序及特征列属于模型接口，见 docs/gnn-plan.md。
+// 节点顺序及特征列属于模型接口，见 docs/models.md。
+export function supportsGraph(state: Position) {
+  const [x, o] = state.ban;
+  if (x !== o || !['line', 'anyStuck', 'bothStuck', 'never'].includes(x)) return false;
+  const g = state.goals, { strategy } = searchProfile(state);
+  if (strategy === 'points' || strategy === 'cross') return g.ranking.length === 1 || g.fallback === 'draw';
+  return g.ownership === 'first' && (strategy === 'claim' && g.ranking[0] === 'territory' ||
+    strategy === 'line' && !g.ranking.length);
+}
+
 export function graphEncoder(initial: Position) {
+  if (!supportsGraph(initial)) throw new Error('当前模型接口无法表示这套落子限制、归属或胜负规则。');
   const { grid, routes } = initial;
   const { cols, rows, k, boards, cells } = grid;
   const count = cells * boards;
@@ -43,10 +56,10 @@ export function graphEncoder(initial: Position) {
       for (const c of line) link(b * cells + c, row, 4);
     }
   }
-  const scoring = 'scores' in initial;
-  const cross = scoring && initial.crossLines;
+  const scoring = initial.goals.ownership === 'none';
+  const cross = !!initial.goals.crossK;
   if (cross) {
-    const { slots } = flatLineTable(grid);
+    const slots = flatLineTable(grid);
     for (let i = 0; i < slots.length; i += k) {
       if (Math.floor(slots[i]! / cells) === Math.floor(slots[i + k - 1]! / cells)) continue;
       const row = node(3);
@@ -54,7 +67,7 @@ export function graphEncoder(initial: Position) {
     }
   }
   const maxScore = scoring ? types.length - count - boards : boards;
-  if (!scoring && !initial.target) {
+  if (!scoring && !initial.goals.target) {
     for (const line of lines) {
       const row = node(4);
       for (const b of line) link(count + b, row, 6);
@@ -75,8 +88,9 @@ export function graphEncoder(initial: Position) {
     }
   }
 
-  return (state: Position, legal: readonly Move[]): GameGraph => {
-    const nodes = base.slice();
+  return (state: Position, legal: readonly Move[], buffer?: Float32Array): GameGraph => {
+    const nodes = buffer ?? base.slice();
+    if (buffer) nodes.set(base);
     const me = state.current, them = other(me);
     const moves = [0, 0];
     const owned = [0, 0];
@@ -88,12 +102,12 @@ export function graphEncoder(initial: Position) {
     }
     for (let b = 0; b < boards; b++) {
       const at = (count + b) * GRAPH_WIDTH;
-      const owner = state.owners?.[b];
+      const owner = state.owners[b];
       if (owner != null) {
         nodes[at + (owner === me ? 8 : 9)] = 1;
         owned[owner]!++;
       }
-      nodes[at + 11] = +!playableAt(state, grid, asBoardId(b));
+      nodes[at + 11] = +!(state.open[me] & (1 << b));
       nodes[at + 12] = +(state.nextBoard === b);
     }
     for (const { board, cell } of legal) {
@@ -101,18 +115,18 @@ export function graphEncoder(initial: Position) {
       nodes[(count + board) * GRAPH_WIDTH + 10] = 1;
     }
 
-    const points = 'scores' in state ? state.scores : owned;
-    const target = 'target' in state ? state.target ?? 0 : 0;
-    const last = 'lastClaim' in state ? state.lastClaim : null;
-    const tie = 'tieBreak' in state ? state.tieBreak : null;
+    const points = scoring ? state.scores : owned;
+    const { target, ranking, fallback } = state.goals;
+    const last = state.lastClaim;
+    const tie = !scoring ? null : ranking.includes('fewer') ? 'moves' : fallback;
     nodes.set([
       +(me === 0), +(!scoring && !target), +(target > 0), +scoring,
       cols / MAX_SIDE, rows / MAX_SIDE, k / MAX_SIDE,
-      +(state.lockWhen === 'line'), +(state.lockWhen === 'anyStuck'),
-      +(state.lockWhen === 'bothStuck'), +(state.lockWhen === 'never'),
-      +(state.lockRoute === 'end'), +cross, target / boards, +('race' in state && state.race),
+      +(state.ban[0] === 'line'), +(state.ban[0] === 'anyStuck'),
+      +(state.ban[0] === 'bothStuck'), +(state.ban[0] === 'never'),
+      +(state.unavailable === 'end'), +cross, target / boards, +ranking.includes('earlier'),
       +(last === me), +(last === them),
-      +(tie === 'moves'), +(tie === 'first'), +(tie === 'second'), +(tie === 'none'),
+      +(tie === 'moves'), +(tie === 'first'), +(tie === 'second'), +(tie === 'draw'),
       points[me]! / maxScore, points[them]! / maxScore, moves[me]! / count, moves[them]! / count,
       +(state.nextBoard === null), +(state.opening !== null),
     ], global * GRAPH_WIDTH + 13);

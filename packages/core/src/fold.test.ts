@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { branchPath, createArchive, FALLBACK_MAX_MOVES } from './archive';
 import { createBranch, jumpTo, play } from './edit';
 import { branchEndPosition, declaredMaxMoves, displayPosition, maxMovesOf, outcomeAt, position } from './fold';
-import { standardRule as rule } from './rules';
+import { gameRule as rule } from './rules';
 import { config, grid, line, must } from './test/game';
 import { mv } from './test/mv';
 
@@ -31,7 +31,7 @@ it('先按规则结算，无处落子才判和，仍可下且到上限才中止'
   const start = rule.create(a.config.settings);
   expect(outcomeAt(rule, a, grid, start, 0)).toBeNull();
   expect(outcomeAt(rule, a, grid, start, 1)).toMatchObject({ kind: 'aborted' });
-  expect(outcomeAt(rule, a, grid, { ...start, winner: 1 }, 1)).toEqual({ kind: 'win', winner: 1 });
+  expect(outcomeAt(rule, a, grid, { ...start, settled: { kind: 'win', winner: 1 } }, 1)).toEqual({ kind: 'win', winner: 1 });
   expect(outcomeAt({ ...rule, legal: () => [] }, a, grid, start, 1)).toEqual({ kind: 'draw' });
 
   const big = rule.create({ ...rule.defaults(), cols: 5, rows: 5 });

@@ -1,10 +1,11 @@
 import {
-  branchLength, budgetIsOff, isTrial, previewPosition, ruleById,
+  branchLength, budgetIsOff, evaluationIssue, isTrial, previewPosition, ruleById,
   type MatchConfig, type Player,
 } from '@uttt/core';
 import { notStarted, boardCells, boardsOf, clockRuns, type Snap, type WinRateHidden } from './decide';
-import { EstimateScheduler } from './estimate';
-import { modelIssue, modelsFor } from '../../models/catalog';
+import { calibrationFor, type Calibration } from './ai/calibration';
+import { EstimateScheduler } from './ai/estimate';
+import { modelsFor, type Model } from '../../models/catalog';
 import { params } from './params.svelte';
 import { prefs } from './prefs.svelte';
 import type { TableFrame } from './table';
@@ -25,6 +26,7 @@ export class TableModel {
   #anchor = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
   #active = false;
+  #calibration: Calibration = false;
   rateIssue = $state<string | null>(null);
   readonly #controls: (player: Player) => boolean;
   readonly #est = new EstimateScheduler({
@@ -39,25 +41,28 @@ export class TableModel {
   get #budget() { return this.ratesAllowed() && !this.rateIssue ? prefs.options.winRateBudget : { playouts: 0, timeLimitMs: 0 }; }
   get winRateOff(): boolean { return budgetIsOff(this.#budget); }
 
-  #checkModel(config: MatchConfig): void {
-    const neural = prefs.options.winRateBudget.neural;
-    this.rateIssue = neural && this.ratesAllowed() ? modelIssue(neural.model, modelsFor(config.ruleId, config.settings)) : null;
+  #configureRates(config: MatchConfig): void {
+    const budget = prefs.options.winRateBudget;
+    this.rateIssue = this.ratesAllowed() && !budgetIsOff(budget) && (budget.strategy || budget.neural)
+      ? evaluationIssue(budget, modelsFor(config.settings, this.catalog())) : null;
+    this.#calibration = !budget.neural && !budget.movePlayouts && calibrationFor(config, budget.strategy);
   }
 
-  constructor(controls: (player: Player) => boolean, private readonly ratesAllowed: () => boolean) {
+  constructor(controls: (player: Player) => boolean, private readonly ratesAllowed: () => boolean,
+    private readonly catalog: () => readonly Model[]) {
     this.#controls = controls;
   }
 
   reset(config: MatchConfig): void {
     this.clearBoardPreview();
-    this.#checkModel(config);
+    this.#configureRates(config);
     this.#est.reset(config.ruleId, config.maxMoves, this.#budget);
     this.#active = true;
   }
 
   updateOptions(): void {
     if (this.frame) {
-      this.#checkModel(this.frame.base.archive.config);
+      this.#configureRates(this.frame.base.archive.config);
       this.#est.setBudget(this.#budget);
       this.#est.sync(this.frame.base.archive, this.frame.displayOutcome);
       this.#revision++;
@@ -105,6 +110,7 @@ export class TableModel {
     return {
       ...frame.base, displayOutcome: frame.displayOutcome,
       rates: this.#est.rates, rateWall: this.#est.walls, ratesHidden: this.#hidden(frame),
+      calibration: prefs.calibration && this.#calibration,
       showAhead: prefs.options.showAhead,
     };
   });

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createArchive, MAX_THINKING_MS, withNote } from '../archive';
 import { createBranch, jumpTo, play } from '../edit';
-import { standardRule as rule } from '../rules';
+import { gameRule as rule } from '../rules';
 import { ai, config, grid, human, line, must } from '../test/game';
 import { mv } from '../test/mv';
 import { loadArchive, saveArchive } from './save';
@@ -24,7 +24,7 @@ it('分支、推演、光标、座位、备注和计时存读往返一致', () =
 it('只读当前版本，不猜缺失的棋盘设置或 AI 选项', () => {
   const file = JSON.parse(text);
   expect(() => loadArchive(rule, archive)).toThrow();
-  expect(file.formatVersion).toBe(1);
+  expect(() => loadArchive(rule, { ...file, formatVersion: 1 })).toThrow();
   expect(() => loadArchive(rule, { ...file, format: undefined })).toThrow();
   delete file.archive.config.settings.routing;
   expect(() => loadArchive(rule, file)).toThrow();
@@ -50,6 +50,8 @@ it('拒绝损坏、跨版本、分支成环、备注不可达及非当前分支�
     ['archive.config.seats.1.aiId', '不存在'],
     ['archive.config.settings.k', 1],
     ['archive.config.maxMoves', 1],
+    ['archive.config.settings.limit', 48],
+    ['archive.config.settings.ranking', 'territory,territory'],
     ['archive.cursor', 3],
     ['archive.branch', '无'],
     ['archive.branches.1.forkAt', 3],

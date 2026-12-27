@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { createRng } from './rng';
-import { standardRule as rule } from './rules';
+import { gameRule as rule } from './rules';
 import { mctsSearch, MCTS_TUNING_DEFAULTS } from './ai/mcts';
 import { addTally, emptyTally, estimateWinRate, estimateWinRateMcts, fairnessRates } from './winRate';
 
@@ -27,6 +27,13 @@ it('两种估算都统计实际胜负和，公平性按合计样本计算', () =
     expect(capped.truncated).toBe(true);
     expect(() => run(0)).toThrow();
   }
+});
+
+it('限制模拟步数时，随机对局从起点计数，树搜索从展开的叶子计数', () => {
+  const s = rule.create(rule.defaults());
+  const options = { budget: { playouts: 4, timeLimitMs: 0 }, maxPlies: 1, rng: createRng(19) };
+  expect(estimateWinRate(rule, s.grid, s, options)).toMatchObject({ plies: 4, draws: 4 });
+  expect(estimateWinRateMcts(rule, s.grid, s, options)).toMatchObject({ plies: 8, draws: 4 });
 });
 
 it('共享搜索树的结果按批次比较波动，避免低估抽样误差', () => {

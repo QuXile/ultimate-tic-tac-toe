@@ -1,0 +1,19 @@
+{
+  "task": "train",
+  "title": "宫内连线指引网络基础监督训练",
+  "dataset": "local-lines/datasets/sampled-001",
+  "played": "local-lines/labels/played-001",
+  "arch": "local-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "seed": 613205,
+  "batch": 256,
+  "epochs": 12,
+  "weight": 0.35,
+  "valueWeight": 1.5,
+  "rates": [
+    0.001,
+    0.001
+  ]
+}

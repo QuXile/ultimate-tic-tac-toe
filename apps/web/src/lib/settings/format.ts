@@ -1,7 +1,5 @@
 import {
   ordinalOf,
-  type AnyRule,
-  type MatchConfig,
   type Player,
   type SaveRow,
   type Settings,
@@ -32,15 +30,4 @@ export function settingsEqual(a: Settings, b: Settings): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const key of keys) if (a[key] !== b[key]) return false;
   return true;
-}
-
-export function draftDiff(
-  rule: AnyRule,
-  settings: Settings,
-  config: MatchConfig,
-): { readonly ruleDiffers: boolean; readonly settingsDiffer: boolean } {
-  return {
-    ruleDiffers: rule.meta.id !== config.ruleId,
-    settingsDiffer: !settingsEqual(settings, config.settings),
-  };
 }

@@ -1,66 +1,52 @@
-import type { Move, Settings, WinRateEstimate } from '../types';
-import type { Predictor } from '../ai/neural/graph';
-import { evaluateNeural } from '../ai/neural/evaluate';
-import type { AnyRule, SearchRequest } from '../rule';
-import { resolveAiSettings } from '../ai';
-import { createRng } from '../rng';
-import { estimateWinRateMcts } from '../winRate';
-import type { EstimateRequest } from './workerHost';
+import { searchControl } from '../ai/util';
+import { enableSearch } from '../ai/wasm';
+import type { Move, WinRateEstimate } from '../types';
+import type { SearchRequest } from '../rule';
+import { ruleById } from '../rules';
+import { chooseMove, evaluatePosition, type EstimateRequest, type ModelLoader } from '../ai/tasks';
 
 export interface WorkerScope {
   postMessage(message: unknown): void;
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
 }
 
-type RuleLookup = (ruleId: string) => AnyRule | undefined;
-export type ModelLoader = (id: string, rule: AnyRule, settings: Settings) => Promise<Predictor>;
-type Answer<T> = { result: T; note?: string };
+export type Reply<T> = { id: number } & ({ result: T; note?: string } | { error: string });
 
-export type Reply<T> = { id: number } & (Answer<T> | { error: string });
+interface Task {
+  id: number;
+  ruleId: string;
+  request: SearchRequest | EstimateRequest;
+  stop?: Int32Array;
+}
 
-function listen<Request, Result>(
-  scope: WorkerScope,
-  lookup: RuleLookup,
-  run: (rule: AnyRule, request: Request) => Answer<Result> | Promise<Answer<Result>>,
-): void {
+export function runSearchWorker(scope: WorkerScope, load?: ModelLoader): void {
+  enableSearch();
+  let identity = '';
+  let cache = {};
   scope.addEventListener('message', async ({ data }) => {
-    const { id, ruleId, request } = data as { id: number; ruleId: string; request: Request };
-    let reply: Reply<Result>;
+    const { id, ruleId, request, stop } = data as Task;
+    searchControl.stop = stop;
+    let reply: Reply<Move | WinRateEstimate>;
     try {
-      const rule = lookup(ruleId);
-      if (!rule) throw new Error(`未知规则 ${ruleId}`);
-      reply = { id, ...await run(rule, request) };
+      searchControl.check();
+      const rule = ruleById(ruleId);
+      if ('aiId' in request) {
+        let note: string | undefined;
+        const key = JSON.stringify([ruleId, request.aiId, request.player, request.settings, request.ruleSettings]);
+        if (key !== identity) cache = {};
+        identity = key;
+        const result = await chooseMove(rule, request, { cache, note: text => { note = text; } }, load);
+        reply = { id, result, note };
+      } else {
+        identity = '';
+        reply = { id, result: await evaluatePosition(rule, request, load) };
+      }
     } catch (error) {
+      identity = '';
       reply = { id, error: error instanceof Error ? error.message : String(error) };
     }
+    if (searchControl.cancelled) identity = '';
+    searchControl.stop = undefined;
     scope.postMessage(reply);
-  });
-}
-
-export function runAIWorker(scope: WorkerScope, lookup: RuleLookup, load?: ModelLoader): void {
-  listen<SearchRequest, Move>(scope, lookup, async (rule, request) => {
-    let note: string | undefined;
-    const factory = rule.ais.find(ai => ai.id === request.aiId);
-    if (!factory) throw new Error(`未知 AI ${request.aiId}`);
-    const ai = factory.create(resolveAiSettings(factory, request.settings), {
-      note: text => { note = text; },
-      loadModel: id => {
-        if (!load || !request.ruleSettings) throw new Error('当前环境无法加载模型。');
-        return load(id, rule, request.ruleSettings);
-      },
-    });
-    return { result: await ai.selectMove(request.state, request.player), note };
-  });
-}
-
-export function runEstimateWorker(scope: WorkerScope, lookup: RuleLookup, load?: ModelLoader): void {
-  listen<EstimateRequest, WinRateEstimate>(scope, lookup, async (rule, { state, settings, budget, rngSeed }) => {
-    const rng = rngSeed === undefined ? undefined : createRng(rngSeed);
-    if (!budget.neural) return { result: estimateWinRateMcts(rule, rule.grid(settings), state, { budget, rng }) };
-    const predict = () => {
-      if (!load) throw new Error('当前环境无法加载模型。');
-      return load(budget.neural!.model, rule, settings);
-    };
-    return { result: await evaluateNeural(rule, state, budget.neural, budget.timeLimitMs, predict, rng) };
   });
 }

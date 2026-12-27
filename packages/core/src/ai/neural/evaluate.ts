@@ -1,12 +1,13 @@
 import type { AnyRule, Rule } from '../../rule';
 import { pairedStreams, randomRng } from '../../rng';
-import type { NeuralEvaluation, WinRateEstimate } from '../../types';
+import type { ModelPrediction, Move, NeuralEvaluation, WinRateBudget, WinRateEstimate } from '../../types';
 import { decidedRate } from '../../winRate';
-import { graphEncoder, type Position, type Predictor } from './graph';
+import { graphEncoder, type Predictor } from './graph';
+import type { Position } from '../../engine';
 import { infer, neuralSearch } from './search';
 
 export async function evaluateNeural(
-  game: AnyRule, state: unknown, options: NeuralEvaluation, timeLimitMs: number,
+  game: AnyRule, state: unknown, { neural: options, timeLimitMs, playouts }: WinRateBudget & { neural: NeuralEvaluation },
   load: () => Promise<Predictor>, rng = randomRng(),
 ): Promise<WinRateEstimate> {
   const rule = game as Rule<Position>;
@@ -19,10 +20,34 @@ export async function evaluateNeural(
   const start = performance.now();
   const encode = graphEncoder(initial);
   if (mode === 'value') {
-    const { probabilities } = await infer(predict, encode(initial, rule.legal(initial, grid)));
-    if (initial.current === 1) probabilities.reverse();
+    const legal = rule.legal(initial, grid);
+    // 首步后限制已失效。只在实际可选格中选代表，判断等价性时仍保留落子映射。
+    const groups = !initial.ply && predict.symmetric
+      ? rule.symmetryGroups?.({ ...initial, nextBoard: null, opening: null }, grid, legal) : undefined;
+    const choices = initial.ply ? [undefined] : groups?.map(([m]) => m!) ?? legal;
+    let opening: Move | undefined, probabilities: ModelPrediction['probabilities'] | undefined;
+    let best = -Infinity, buffer: Float32Array | undefined;
+    for (const move of choices) {
+      const state = move ? rule.apply(initial, grid, move) : initial;
+      const end = move && rule.outcome(state, grid);
+      let p: ModelPrediction['probabilities'];
+      if (end) p = end.kind !== 'win' ? [0, 1, 0] : end.winner ? [0, 0, 1] : [1, 0, 0];
+      else {
+        const graph = encode(state, move ? rule.legal(state, grid) : legal, buffer);
+        buffer = graph.nodes;
+        const { probabilities: [win, draw, loss] } = await infer(predict, graph, 'value');
+        p = state.current ? [loss, draw, win] : [win, draw, loss];
+      }
+      const score = p[0] + p[1] / 2;
+      if (score > best) {
+        best = score;
+        probabilities = p;
+        opening = move;
+      }
+    }
+    if (!probabilities) throw Error('当前局面没有合法落点。');
     return {
-      engine: mode, model, probabilities, proven: false, visits: 1,
+      engine: mode, model, probabilities, opening, proven: false, visits: choices.length,
       elapsedMs: performance.now() - start, decided: false, playouts: 0,
     };
   }
@@ -38,7 +63,7 @@ export async function evaluateNeural(
 
   const wins: [number, number] = [0, 0];
   let draws = 0, plies = 0;
-  for (const streams of pairedStreams(rng)) {
+  for (const streams of pairedStreams(rng, playouts)) {
     let current = initial;
     for (let step = 0; ; step++) {
       const end = rule.outcome(current, grid);
@@ -55,7 +80,7 @@ export async function evaluateNeural(
     }
   }
   return {
-    engine: mode, wins, draws, playouts: 2, plies, elapsedMs: performance.now() - start,
+    engine: mode, neural: options, wins, draws, playouts, plies, elapsedMs: performance.now() - start,
     decided: false, truncated: false,
   };
 }

@@ -3,11 +3,11 @@ import {
   type ActionResult, type AIHost, type Archive, type MatchConfig, type RoomOptions,
 } from '@uttt/core';
 import type { GameCommand } from './protocol';
-import { matchIssue, modelsFor, seatIssue, type ModelSet } from '../models/catalog';
+import { matchIssue, modelsFor } from '../models/catalog';
 
 export class PrivateRoom {
   session: Session<unknown>;
-  models: ModelSet;
+  get models() { return this.session.models!; }
   round = 1;
 
   constructor(
@@ -19,12 +19,12 @@ export class PrivateRoom {
     started = !!archive,
   ) {
     this.session = this.#create(config, archive, started);
-    this.models = modelsFor(config.ruleId, config.settings);
   }
 
   #create(config: MatchConfig, archive?: Archive, started = !!archive) {
     const rule = ruleById(config.ruleId);
     const game = new Session(rule, this.createHost(config.ruleId), config, this.options);
+    game.setModels(modelsFor(config.settings));
     if (archive) {
       const result = game.load(archive, started ? 'paused' : 'idle');
       if (!result.ok) {
@@ -45,7 +45,6 @@ export class PrivateRoom {
     const next = this.#create(config, archive);
     this.session.dispose();
     this.session = next;
-    this.models = modelsFor(config.ruleId, config.settings);
     this.round++;
     this.changed();
   }
@@ -53,19 +52,16 @@ export class PrivateRoom {
   act(command: GameCommand): ActionResult {
     const game = this.session;
     const { archive } = game.state;
-    if ((command.action === 'start' || command.action === 'again') && !isTrial(archive)) {
-      const error = matchIssue(archive.config.seats, this.models);
-      if (error) return { ok: false, error };
+    if (command.action === 'again' && !isTrial(archive)) {
+      const issue = matchIssue(archive.config.seats, this.models);
+      if (issue) return { ok: false, error: issue.message };
     }
     switch (command.action) {
       case 'start': return game.start();
       case 'pause': return game.pause();
       case 'move': return game.play({ board: asBoardId(command.board), cell: asCellId(command.cell) });
       case 'note': return game.setNote(command.step - 1, command.text, command.branch);
-      case 'seat': {
-        const error = seatIssue(command.seat, this.models);
-        return error ? { ok: false, error } : game.setSeat(command.player, command.seat);
-      }
+      case 'seat': return game.setSeat(command.player, command.seat);
       case 'swap': return game.swapSeats();
       case 'undo': return game.undoTo(command.to, command.branch);
       case 'fork':

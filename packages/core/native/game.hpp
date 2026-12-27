@@ -1,0 +1,111 @@
+#ifdef __wasm__
+using uint8_t = unsigned char;
+using int8_t = signed char;
+using int16_t = short;
+using uint16_t = unsigned short;
+using uint32_t = unsigned;
+using uint64_t = unsigned long long;
+static inline int max(int a, int b) { return a > b ? a : b; }
+static inline int min(int a, int b) { return a < b ? a : b; }
+static inline int abs(int v) { return __builtin_abs(v); }
+#define memset __builtin_memset
+extern "C" double exponential(double) __attribute__((import_module("env"), import_name("exp")));
+extern "C" double logarithm(double) __attribute__((import_module("env"), import_name("log")));
+extern "C" int checkTime() __attribute__((import_module("env"), import_name("check")));
+#else
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <cstdlib>
+using std::max;
+using std::min;
+static inline double exponential(double n) { return std::exp(n); }
+static inline double logarithm(double n) { return std::log(n); }
+// 原生采集固定搜索量，时限和取消由网页及房间线程提供。
+static constexpr bool checkTime() { return false; }
+#endif
+
+using u32 = uint32_t;
+using u64 = uint64_t;
+static inline int pop(u32 x) { return __builtin_popcount(x); }
+static inline int first(u32 x) { return __builtin_ctz(x); }
+
+static constexpr int BOARDS = 25, MOVES = BOARDS * BOARDS;
+static constexpr int MATE = 1000000, INF = 2000000;
+enum Job { Minimax, Mcts, Policy, Estimate, Random, Label };
+enum Kernel { Standard, Scoring, General };
+enum Restriction { Never, Line, AnyStuck, BothStuck, OwnLine, OtherLine, BothLines, OwnStuck, Owned, RivalOwned };
+enum Ownership { First, Last, Lead, Cancel, NoOwner };
+enum Metric { None, Score, Territory, Lines, Spanning, Fewer, Earlier, Macro };
+enum EndReason { Playing, Victory, Exhausted, Unavailable, MoveLimit, AllOwned };
+enum Strategy { Classic, LinePlay, ClaimPlay, PointsPlay, CrossPlay, ExclusivePlay, CombinedPlay };
+static constexpr int Race = Territory | (Earlier << 4), ByMoves = Score | (Fewer << 4);
+
+// 规则、网页搜索和本机采集共用同一份输入。只跨边界传一次局面，候选在内核生成。
+struct Request {
+  int cols, rows, k, ban[2], end, owner, macroK, crossK;
+  int macroWin, target, goalScore, goalLocal, goalCross, limit, allOwned, ranking, fallback;
+  int localWeight, crossWeight, boardWeight, macroWeight;
+  int ply, side, next, open[2], last, outcome, scores[2], local[2], spanning[2];
+  Job job;
+  int work;
+  u32 seed;
+  int cap;
+  Strategy strategy;
+  int routes[BOARDS], owners[BOARDS], opening[BOARDS], marks[MOVES];
+  bool classic() const { return strategy == Classic && job != Minimax; }
+  bool both(Restriction rule) const { return ban[0] == rule && ban[1] == rule; }
+  int size() const { return cols * rows; }
+  // 只在计分、即时胜负和终局次序都等价时才允许使用精简状态。
+  Strategy profile() const {
+    if (limit || allOwned || goalScore || goalLocal || goalCross || boardWeight || macroWeight) return CombinedPlay;
+    if (owner == NoOwner && !macroWin && !target && localWeight == 1 && (ranking == Score || ranking == ByMoves)) {
+      if (!crossK) return both(OtherLine) ? ExclusivePlay : PointsPlay;
+      if (crossK == k && crossWeight == 1) return CrossPlay;
+    }
+    if (owner != NoOwner && (macroWin != !!target) && (!macroWin || macroK == k) &&
+        !localWeight && !crossK && fallback == 3 && (!ranking || ranking == Territory || ranking == Race))
+      return target ? ClaimPlay : LinePlay;
+    return CombinedPlay;
+  }
+
+  bool valid() const {
+    return cols >= 2 && cols <= 5 && rows >= 2 && rows <= 5 && k >= 2 && k <= min(cols, rows)
+      && macroK >= 2 && macroK <= min(cols, rows) && (!crossK || (crossK >= 2 && crossK <= 5));
+  }
+};
+static_assert(sizeof(Request) == (40 + 3 * BOARDS + MOVES) * 4);
+static Request request;
+
+struct Rng {
+  static constexpr u32 stride = 0x6d2b79f5;
+  static u32 next(u32 seed) {
+    const u32 a = seed + stride;
+    u32 t = (a ^ (a >> 15)) * (a | 1);
+    t ^= t + (t ^ (t >> 7)) * (t | 61);
+    return t ^ (t >> 14);
+  }
+
+  // 每次抽取都推进一次。提前算好下一项，当前落点只需乘上候选数。
+  u32 seed, draw = next(seed);
+  u32 advance() {
+    const u32 current = draw;
+    seed += stride;
+    draw = next(seed);
+    return current;
+  }
+  int sample(u32 n) { return (u64(advance()) * n) >> 32; }
+  double uniform() { return advance() / 4294967296.0; }
+};
+
+// 宫号与格号各占五位。搜索树反复沿边走时无需按棋盘尺寸做除法。
+struct Move {
+  int board, cell;
+  int pack() const { return (board << 5) | cell; }
+  static Move unpack(int code) { return {code >> 5, code & 31}; }
+};
+
+#include "geometry.hpp"
+#include "position.hpp"
+#include "legal.hpp"

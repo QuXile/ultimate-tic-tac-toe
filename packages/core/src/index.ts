@@ -1,5 +1,6 @@
 export type {
   AISeat,
+  BoardBan,
   FairnessTally,
   FlatLine,
   GridLine,
@@ -86,12 +87,12 @@ export {
   emptyTally,
   estimateWinRate,
   fairnessRates,
-  winRateOf,
+  MAX_PLAYOUTS, winRateOf,
   worstCaseError95,
 } from './winRate';
 
-export { formatCount, formatElapsed, formatElapsedExact, formatPercent1, percent1 } from './format';
-export { EVALUATIONS, FAIRNESS_BATCH } from './evaluation';
+export { formatCount, formatElapsed, formatElapsedExact, formatMargin, formatPercent1, percent1 } from './format';
+export { DEFAULT_EVALUATION, EVALUATIONS, FAIRNESS_BATCH } from './evaluation';
 
 export {
   APP_SETTINGS,
@@ -107,18 +108,13 @@ export {
   type RoomOptions,
 } from './appSettings';
 
-export {
-  runAIWorker,
-  runEstimateWorker,
-  type ModelLoader,
-  type WorkerScope,
-} from './host/worker';
+export { movePlan, type EstimateRequest, type ModelLoader } from './ai/tasks';
+export { runSearchWorker, type WorkerScope } from './host/worker';
 export {
   WorkerAIHost,
   WorkerEstimateHost,
   type EstimateHandle,
   type EstimateHost,
-  type EstimateRequest,
   type WorkerChannel,
 } from './host/workerHost';
 
@@ -144,23 +140,35 @@ export {
   type SaveRow,
 } from './storage/persist';
 
-export { OPENING_PRESETS, openingMasks, customOpening } from './mechanics/opening';
+export { initializeRules } from './mechanics/kernel';
+export { ANY_OPENING, OPENING_PATTERNS, openingLabel, openingMasks, customOpening } from './mechanics/opening';
 export { symmetricPositions } from './mechanics/symmetry';
 export { ROUTE_PRESETS, routingOf, customRouting, routingName } from './mechanics/routing';
-export { RULES, ruleById, conquestRule, scoringRule, standardRule } from './rules';
+export { gameRule, ruleById, metricCounts } from './rules';
+export type { Position } from './engine';
+export {
+  OWNERSHIP, METRICS, METRIC_KEYS, FALLBACK, WEIGHTS, GOALS, readRanking, goalsOf, goalsSummary, victoryLabels, scoring, ownershipBan,
+  type Goals, type Metric,
+} from './mechanics/goals';
+export {
+  STRATEGIES, STRATEGY_IDS, strategyFamily, strategyIssue, strategyStatus, searchProfile, resolveStrategy,
+  type SearchProfile, type Strategy, type StrategyFamily, type StrategyStatus,
+} from './ai/strategy';
 
 export {
   BUILTIN_PRESETS,
   diffSettings,
   presetNameError,
+  aiPresetFor,
+  ruleName,
   presetSettings,
-  presetsFor,
   PRESET_NAME_MAX,
-  type Preset,
   type NamedPreset,
 } from './presets';
 
 export { resolveAiSettings } from './ai';
-export { AI_LEVELS } from './ai/util';
-export { mctsTreeBytes } from './ai/tree';
+export { AI_LEVELS, STRONGEST, levelSettings } from './ai/util';
+export { mctsTreeBytes } from './ai/mcts';
+export { availableModels, evaluationIssue, matchIssue, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';
+export { builtinPredictor } from './ai/neural/inference';
 export { graphEncoder, GRAPH_WIDTH, type GameGraph, type Predictor } from './ai/neural/graph';

@@ -42,9 +42,17 @@ import {
   type EditResult,
 } from './edit';
 import type { AIHost } from './aiHost';
+import { matchIssue, seatIssue, type ModelSet } from './ai/models';
 import type { Rule } from './rule';
 
 export type RunMode = 'idle' | 'playing' | 'paused';
+
+function sameSearch<S>(rule: Rule<S>, before: Seat, after: Seat) {
+  if (before.kind !== 'ai' || after.kind !== 'ai' || before.aiId !== after.aiId) return false;
+  return rule.ais.find(ai => ai.id === after.aiId)?.settings().every(def =>
+    def.key === 'noteInfo' || def.visibleWhen?.(after.settings) === false ||
+    before.settings[def.key] === after.settings[def.key]);
+}
 
 interface Pending {
   readonly move: Move;
@@ -158,6 +166,7 @@ export class Session<S> {
   readonly #listeners = new Set<() => void>();
 
   #state: SessionState;
+  #models?: ModelSet;
   #moveDelayMs: number;
   #alternate: boolean;
   #lastPlacedAt: number | null = null;
@@ -199,6 +208,18 @@ export class Session<S> {
     return this.#state;
   }
 
+  get models() { return this.#models; }
+
+  setModels(models: ModelSet): void {
+    const { archive, run } = this.#state;
+    this.#models = models;
+    if (run === 'idle' || isTrial(archive)) return;
+    const player = this.#rule.current(branchEndPosition(this.#rule, archive, this.grid));
+    if (seatIssue(archive.config.seats[player], models)) {
+      if (this.#searching || this.#state.pending) this.#stopSearch(null);
+    } else if (run === 'paused' && !this.#state.error) this.#pump();
+  }
+
   get rule(): Rule<S> {
     return this.#rule;
   }
@@ -235,6 +256,8 @@ export class Session<S> {
       return { ok: false, error: '本局已结束' };
     }
     if (this.#state.run === 'playing') return { ok: true };
+    const issue = this.#models && !isTrial(archive) && matchIssue(archive.config.seats, this.#models);
+    if (issue) return { ok: false, error: issue.message };
 
     if (this.#state.pending === null && !isTrial(archive)) this.#anchor ??= this.#now();
     this.#commit({ ...this.#state, run: 'playing', error: null });
@@ -272,7 +295,10 @@ export class Session<S> {
 
     const { archive, run } = this.#state;
     let placed = result.archive;
-    if (note) placed = withNote(placed, placed.cursor - 1, note);
+    if (note) {
+      const seat = placed.config.seats[optionAtCursor(placed)!.player];
+      if (seat.kind === 'ai' && seat.settings['noteInfo'] !== false) placed = withNote(placed, placed.cursor - 1, note);
+    }
     if (archive.cursor !== atEnd.cursor) placed = { ...placed, cursor: archive.cursor };
     this.#lastPlacedAt = now;
     this.#commit({ archive: this.#resetClock(placed, run, now), run, pending: null, error: null });
@@ -291,6 +317,8 @@ export class Session<S> {
   }
 
   setSeat(player: Player, seat: Seat): ActionResult {
+    const issue = this.#models && seatIssue(seat, this.#models);
+    if (issue) return { ok: false, error: issue };
     const { archive } = this.#state;
     if (archive.config.seats[player].kind !== seat.kind && atLiveEnd(archive)) this.pause();
     return this.#changeSeats(withSeat(archive.config.seats, player, seat), player);
@@ -305,7 +333,8 @@ export class Session<S> {
     if (!result.ok) return { ok: false, error: result.error };
 
     const swapping = player === undefined;
-    if (swapping || this.#rule.current(branchEndPosition(this.#rule, result.archive, this.grid)) === player) {
+    if (swapping || (!sameSearch(this.#rule, this.#state.archive.config.seats[player], seats[player]) &&
+        this.#rule.current(branchEndPosition(this.#rule, result.archive, this.grid)) === player)) {
       this.#invalidateSearch();
       const run = swapping && this.#state.run === 'playing' ? 'paused' : this.#state.run;
       const next = swapping && this.progress().outcome
@@ -531,6 +560,10 @@ export class Session<S> {
 
     const seat = archive.config.seats[player];
     if (seat.kind !== 'ai') return;
+    if (this.#models && seatIssue(seat, this.#models)) {
+      if (run === 'playing') this.pause();
+      return;
+    }
 
     this.#startSearch(player, seat, state);
   }
@@ -538,8 +571,10 @@ export class Session<S> {
   #startSearch(player: Player, seat: Extract<Seat, { kind: 'ai' }>, state: S): void {
     this.#generation += 1;
     const generation = this.#generation;
+    // 搜索期间仍可切换记录开关，落子时再决定是否写入棋谱。
+    const settings = 'noteInfo' in seat.settings ? { ...seat.settings, noteInfo: true } : seat.settings;
     const handle = this.#host.request({
-      aiId: seat.aiId, settings: seat.settings, ruleSettings: this.#state.archive.config.settings, state, player,
+      aiId: seat.aiId, settings, ruleSettings: this.#state.archive.config.settings, state, player,
     });
 
     this.#searching = true;
@@ -559,7 +594,7 @@ export class Session<S> {
       },
       (error: unknown) => {
         this.#settle(generation, () => {
-          this.#fail(`AI 思考中断。${error instanceof Error ? error.message : String(error)}`);
+          this.#stopSearch(`AI 思考中断。${error instanceof Error ? error.message : String(error)}`);
         });
       },
     );
@@ -574,7 +609,7 @@ export class Session<S> {
 
   #onSearchDone(move: Move | null, note: string | undefined): void {
     if (move === null) {
-      this.#fail('AI 未能给出落子');
+      this.#stopSearch('AI 未能给出落子');
       return;
     }
     const endedAt = this.#now();
@@ -597,10 +632,10 @@ export class Session<S> {
     this.#clearDeliver();
     const end = atBranchEnd(archive) ? archive : { ...archive, cursor: branchLength(archive) };
     const result = this.#place(end, pending.move, pending.note);
-    if (!result.ok) this.#fail(`AI 无法在此落子。${result.error}`);
+    if (!result.ok) this.#stopSearch(`AI 无法在此落子。${result.error}`);
   }
 
-  #fail(message: string): void {
+  #stopSearch(message: string | null): void {
     const held = this.frozenArchive();
     this.#invalidateSearch();
     this.#commit({ ...this.#state, archive: held, run: 'paused', pending: null, error: message });

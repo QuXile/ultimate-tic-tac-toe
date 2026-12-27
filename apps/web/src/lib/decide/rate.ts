@@ -1,8 +1,9 @@
 import {
-  drawRateOf, emptyTally, fairnessRates, formatCount, formatElapsed, formatPercent1, percent1, winRateOf,
+  describeMove, drawRateOf, emptyTally, fairnessRates, formatCount, formatElapsed, formatMargin, formatPercent1, percent1, winRateOf,
   type FairnessTally, type ModelPrediction, type Player, type WinRateBudget, type WinRateEstimate,
 } from '@uttt/core';
-import type { AnalysisSnapshot } from '../fairness';
+import { calibrateMcts, type Calibration } from '../ai/calibration';
+import type { AnalysisSnapshot } from '../ai/fairness';
 import { playerName } from '../settings/format';
 import { ctxOf, hollowAt, type Ctx, type Snap, type WinRateHidden } from './snap';
 
@@ -31,7 +32,8 @@ export function ratePending(estimate?: WinRateEstimate): boolean {
 }
 
 export function predictionLabel(result: ModelPrediction) {
-  return result.engine === 'value' ? '模型直接预测' : 'PUCT 搜索预测';
+  if (result.engine === 'puct') return 'PUCT 搜索预测';
+  return result.opening ? `按${describeMove(result.opening)}预测` : '直接预测';
 }
 
 export function openingScore(result: FairnessTally | ModelPrediction) {
@@ -43,36 +45,53 @@ export function ratePct(view: WinRateView, player: Player): number | null {
 }
 
 export function winRateView(snap: Snap, step = snap.archive.cursor) {
-  return rateViewOf(snap.rates[step], rateHiddenAt(ctxOf(snap), step - 1), snap.rateWall[step]);
+  return rateViewOf(snap.rates[step], rateHiddenAt(ctxOf(snap), step - 1), snap.rateWall[step], step, snap.calibration);
 }
 
-export function rateViewOf(estimate: WinRateEstimate | undefined, hidden: WinRateHidden, wallMs?: number) {
+function positionRates(estimate: WinRateEstimate, step: number, calibration: Calibration) {
+  const corrected = calibrateMcts(estimate, step, calibration);
+  if (corrected) {
+    const [x, draw, o] = corrected;
+    return { p0: percent1(x), p1: percent1(o), draws: percent1(draw), calibrated: true };
+  }
+  return { ...percentages(estimate), calibrated: false };
+}
+
+export function rateViewOf(estimate: WinRateEstimate | undefined, hidden: WinRateHidden, wallMs?: number, step = 0, calibration: Calibration = false) {
   if (hidden || !estimate) {
     const title = hidden ? unavailable[hidden] : '等待评估这一步。';
     return { ready: false, pending: !hidden, p0: 0, p1: 0, draws: 0, title };
   }
-  const rates = percentages(estimate);
+  const rates = positionRates(estimate, step, calibration);
   if (estimate.decided) {
     const result = estimate.draws ? '和棋' : `${playerName(rates.p0 > rates.p1 ? 0 : 1)}胜`;
     return { ready: true, pending: false, ...rates, title: `${result}。对局已结束，无需模拟。` };
   }
   const spent = wallMs ?? estimate.elapsedMs;
-  const duration = spent < 1000 ? Math.round(spent) + ' 毫秒' : formatElapsed(spent);
+  const duration = formatElapsed(spent);
+  const prediction = () => `先手胜 ${rates.p0.toFixed(1)}% · 后手胜 ${rates.p1.toFixed(1)}% · 和棋 ${rates.draws.toFixed(1)}%`;
   if ('probabilities' in estimate) {
     const title = [
       `${predictionLabel(estimate)} · ${estimate.model}`,
-      `先手胜 ${rates.p0.toFixed(1)}% · 后手胜 ${rates.p1.toFixed(1)}% · 和棋 ${rates.draws.toFixed(1)}%`,
+      prediction(),
       `访问 ${formatCount(estimate.visits)} 次 · 用时 ${duration}`,
       estimate.proven ? '搜索已推得确定结果。' : '模型预测不计作对弈样本。',
     ].join('\n');
     return { ready: true, pending: false, ...rates, title };
   }
   const { playouts: n, wins, draws } = estimate;
-  const duel = estimate.engine === 'duel';
-  const result = (label: string, count: number) => `${label} ${formatPercent1(count / n)}（${formatCount(count)}）`;
+  const duel = estimate.engine === 'duel' || estimate.engine === 'verify';
+  const perMove = estimate.neural ? `每步访问 ${estimate.neural.visits} 次` : `每步最多模拟 ${formatCount(estimate.movePlayouts ?? 0)} 次`;
+  const skipped = calibration && estimate.engine === 'mcts' && !rates.calibrated;
+  const result = (label: string, count: number) => rates.calibrated
+    ? `${label} ${formatCount(count)} 次`
+    : `${label} ${formatPercent1(count / n)}（${formatCount(count)}）`;
   const title = [
-    duel ? `MCTS 逐手对弈 ${n}/${estimate.targetGames ?? n} 局 · 每步最多模拟 ${formatCount(estimate.movePlayouts!)} 次`
+    duel ? `${estimate.neural?.model ?? 'MCTS'} 逐手对弈 ${n} 局 · 目标 ${estimate.targetGames ?? n} 局 · ${perMove}`
       : `MCTS 快速模拟 ${formatCount(n)} 次${estimate.truncated ? '（已到时限）' : ''}`,
+    ...(rates.calibrated ? [`已校准 · ${prediction()}`, '抽样误差仅反映下列原始模拟的波动。'] : []),
+    ...(skipped ? [calibration === 'scoring' && step < 7 ? '宫内连线从第 7 手起校准，当前显示原始比例。'
+      : '实际模拟次数超出校准范围，显示原始比例。'] : []),
     [result('先手胜', wins[0]), result('后手胜', wins[1]), result('和棋', draws)].join(' · '),
     `${precision(n, fairnessRates(estimate).halfWidth!)} · 用时 ${duration}`,
     duel ? '两局一组，第二局换边。结果取决于模拟棋力。' : '模拟共享搜索树，实际误差可能更大。',
@@ -85,14 +104,15 @@ export function rateSeries(snap: Snap) {
   return Array.from({ length: ctx.branchLength + 1 }, (_, step) => {
     const hidden = rateHiddenAt(ctx, step - 1);
     const estimate = hidden ? undefined : snap.rates[step];
-    const rates = estimate ? percentages(estimate) : { p0: null, p1: null, draws: null };
+    const rates = estimate ? positionRates(estimate, step, snap.calibration)
+      : { p0: null, p1: null, draws: null, calibrated: false };
     return { hidden, pending: !hidden && ratePending(estimate), title: hidden ? unavailable[hidden] : '', ...rates };
   });
 }
 
 export function precision(n: number, halfWidth: number) {
   if (n < 30) return '样本较少，结果可能大幅变化';
-  return '近似 95% 抽样误差 ' + (halfWidth < .0005 ? '< 0.1%' : '±' + formatPercent1(halfWidth));
+  return '近似 95% 抽样误差 ' + formatMargin(halfWidth);
 }
 
 function comparison({ wins, playouts }: FairnessTally) {

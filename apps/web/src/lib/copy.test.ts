@@ -13,7 +13,7 @@ it('界面用语不出现内部技术术语', () => {
       if (/core\/src\/(archive\.ts|storage\/save\.ts|ai\/util\.ts|host\/)/.test(file)) continue;
       const text = readFileSync(file, 'utf8')
         .replace(/\/\*[\s\S]*?\*\/|<!--[^]*?-->|^\s*\/\/.*$/gm, '')
-        .replace(/['"](?:\.\.\/workers\/(?:ai|estimate)\.worker\.ts|\.\/host\/worker(?:Host)?)['"]/g, '');
+        .replace(/['"](?:\.\.\/workers\/search\.worker\.ts|\.\/host\/worker(?:Host)?)['"]/g, '');
       for (const line of text.split('\n')) if (technical.test(line)) hits.push(file + ' ' + line.trim());
     }
   }

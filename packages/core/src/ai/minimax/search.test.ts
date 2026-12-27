@@ -1,35 +1,44 @@
 import { expect, it } from 'vitest';
-import { TranspositionTable } from './tt';
+import { evaluateLeaf } from '../wasm';
 import { createRng } from '../../rng';
-import type { Rule } from '../../rule';
-import { conquestRule, scoringRule, standardRule, type ScoringState, type StandardState } from '../../rules';
-import { evaluate } from './eval';
+import { searchProfile } from '../strategy';
+import type { Settings } from '../../types';
+import type { Position } from '../../engine';
+import { gameRule as rule } from '../../rules';
+import { conquest, scoring, preset } from '../../test/game';
 import { minimaxSearch } from './search';
-import type { MinimaxConfig } from './settings';
-import { Position } from './position';
 
-function fullScore(s: StandardState | ScoringState) {
-  const pos = new Position(s);
-  return evaluate(pos.root, pos.scoring, pos.end);
-}
-
-function checkSearch<S extends StandardState | ScoringState>(rule: Rule<S>) {
+function checkSearch(base: Settings) {
   const rng = createRng(90123);
-  for (const [cols, rows, k, lockWhen, lockRoute, crossLines] of [
+  const variants = ([
     [2, 2, 2, 'line', 'free', false], [3, 3, 3, 'never', 'end', true],
     [3, 3, 3, 'line', 'free', false], [4, 3, 2, 'anyStuck', 'free', true],
+    [2, 2, 2, 'ownStuck', 'end', false, 'last', 'never'],
+    [3, 3, 2, 'ownLine', 'free', false, 'lead', 'otherLine'],
+    [3, 3, 3, 'bothLines', 'free', true, 'cancel', 'line'],
+    [2, 3, 2, 'never', 'free', false, 'last'],
     [3, 4, 3, 'bothStuck', 'end', true], [5, 5, 4, 'line', 'free', false],
-  ] as const) {
+  ] as const).map(([cols, rows, k, banX, unavailable, crossLines, ownership = 'first', banO = banX]) => {
     const routing = cols === 3 && rows === 3 ? '3x3:9,2,2,7,3,8,8,6,2' : 'flipY';
-    let s = rule.create({ ...rule.defaults(), cols, rows, k, lockWhen, lockRoute, crossLines, routing, race: cols === 3 });
+    return { ...base, cols, rows, k, banX, banO, unavailable, routing,
+      ...base === scoring ? { crossWeight: +crossLines } :
+        { ownership, ...cols === 3 && ownership === 'first' ? { ranking: 'territory,earlier' } : {} } };
+  });
+  const contest = base === scoring ? [preset('scoring-exclusive')] : [
+    ...base === conquest ? [preset('conquest-first')] : [],
+    { ...base, ownership: 'last', banX: 'owned', banO: 'owned' },
+    { ...base, ownership: 'lead', banX: 'rivalOwned', banO: 'never' },
+  ];
+  for (const settings of [...variants, ...contest, base]) {
+    let s = rule.create(settings);
     const { grid } = s;
-    function score(state: S, depth: number): number {
+    function score(state: Position, depth: number): number {
       const outcome = rule.outcome(state, grid);
       if (outcome?.kind === 'win') {
         return (outcome.winner === state.current ? 1 : -1) * (1_000_000 - rule.movesPlayed!(state, grid));
       }
       if (outcome) return 0;
-      if (!depth) return fullScore(state);
+      if (!depth) return evaluateLeaf(state);
       return Math.max(...rule.legal(state, grid).map(m => -score(rule.apply(state, grid, m), depth - 1)));
     }
     const maxDepth = grid.cells <= 9 ? 3 : 2;
@@ -37,9 +46,9 @@ function checkSearch<S extends StandardState | ScoringState>(rule: Rule<S>) {
       const moves = rule.legal(s, grid);
       if (n % Math.ceil(s.cells.length / 8) === 1 || moves.length <= 2) {
         const best = score(s, maxDepth);
-        const move = minimaxSearch(rule, s, s.current, { maxDepth, temperature: 0, timeLimitMs: 0 }, rng);
-        expect(-score(rule.apply(s, grid, move), maxDepth - 1) === best,
-          `${rule.meta.name} ${cols}×${rows} 第 ${n + 1} 步`).toBe(true);
+        const move = minimaxSearch(rule, s, s.current, { maxDepth, strategy: searchProfile(s).strategy, temperature: 0, timeLimitMs: 0 }, rng);
+        expect(-score(rule.apply(s, grid, move), maxDepth - 1),
+          `${rule.meta.name} ${grid.cols}×${grid.rows} 第 ${n + 1} 步`).toBe(best);
       }
       s = rule.apply(s, grid, moves[rng.int(moves.length)]!);
     }
@@ -47,28 +56,5 @@ function checkSearch<S extends StandardState | ScoringState>(rule: Rule<S>) {
 }
 
 it('剪枝和增量评估选出的着法与不剪枝的逐局面穷举同分', () => {
-  checkSearch(standardRule);
-  checkSearch(conquestRule);
-  checkSearch(scoringRule);
-});
-
-it('跨手复用搜索结果时，改变连子长度或计分方式不会串用别局分数', () => {
-  const config = { maxDepth: 4, temperature: 0, timeLimitMs: 0 };
-  const shared = { ...config, tt: new TranspositionTable(config.maxDepth) };
-  const rng = createRng(73);
-  for (const k of [3, 2]) for (const crossLines of [false, true]) {
-    const rule = scoringRule;
-    let s = rule.create({ ...rule.defaults(), firstCells: '*', lockRoute: 'free', k, crossLines });
-    for (const at of [0, 4, 1, 3, 0, 1, 5, 0]) {
-      const legal = rule.legal(s, s.grid);
-      const pick = (options: MinimaxConfig) => minimaxSearch(rule, s, s.current, options, rng);
-      function score(state: ScoringState, depth: number): number {
-        if (!depth) return fullScore(state);
-        return Math.max(...rule.legal(state, s.grid).map(m => -score(rule.apply(state, s.grid, m), depth - 1)));
-      }
-      const result = (options: MinimaxConfig) => score(rule.apply(s, s.grid, pick(options)), config.maxDepth - 1);
-      expect(result(shared), `k=${k}, crossLines=${crossLines}, at=${at}`).toEqual(result(config));
-      s = rule.apply(s, s.grid, legal[at]!);
-    }
-  }
+  for (const base of [rule.defaults(), conquest, scoring, preset('line-points')]) checkSearch(base);
 });

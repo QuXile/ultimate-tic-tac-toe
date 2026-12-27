@@ -1,0 +1,44 @@
+import { compile, REQUEST_WORDS, writePosition, type Position } from '../engine';
+
+declare const __UTTT_RULES__: string;
+
+interface Rules {
+  memory: WebAssembly.Memory;
+  input(): number;
+  output(): number;
+  profile(): number;
+  start(n: number): number;
+  legal(): number;
+  play(board: number, cell: number): number;
+  symmetry(): number;
+  images(cols: number, rows: number, board: number, cell: number): number;
+  lines(cols: number, rows: number, k: number, flat: number): number;
+  connections(): number;
+}
+
+function instantiate() {
+  const engine = new WebAssembly.Instance(compile(__UTTT_RULES__)).exports as unknown as Rules;
+  const memory = engine.memory.buffer;
+  return {
+    engine,
+    input: new Int32Array(memory, engine.input(), REQUEST_WORDS),
+    output: new Int32Array(memory, engine.output()),
+    state: undefined as Position | undefined,
+  };
+}
+
+let current: ReturnType<typeof instantiate>;
+
+export function initializeRules() {
+  rulesKernel();
+}
+
+export function rulesKernel(state?: Position) {
+  const kernel = current ??= instantiate();
+  // 只复用同一个不可变快照。回看、推演或切换房间时按传入局面重载。
+  if (state && state !== kernel.state) {
+    writePosition(kernel.input, state);
+    kernel.state = state;
+  }
+  return kernel;
+}

@@ -1,3 +1,4 @@
+import { ruleName } from '../presets';
 import { activeOf, type Archive } from '../archive';
 import { branchOutcome } from '../fold';
 import type { AnyRule } from '../rule';
@@ -39,7 +40,7 @@ export function saveRow(
   return {
     id, startedAt, updatedAt,
     ruleId: rule.meta.id,
-    ruleName: rule.meta.name,
+    ruleName: ruleName(archive.config.settings),
     settings: rule.describeSettings(archive.config.settings),
     moves: activeOf(archive),
     outcomeKind: outcome?.kind ?? 'playing',

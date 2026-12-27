@@ -1,0 +1,221 @@
+{
+  "graph": 1,
+  "models": [
+    {
+      "id": "standard-dual-m10",
+      "name": "标准 M10 指引网络",
+      "heads": "dual",
+      "network": {
+        "arch": "standard-routes-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "verified": [
+        "standard-default"
+      ],
+      "asset": "standard/models/standard-dual-m10",
+      "sha256": "7064147f46a2834731efcde7b4f9e56448a53354b03c2d6df59d8bde81143f9a",
+      "description": "标准规则推荐模型。结合宫内胜点、大盘威胁和下一手能去的宫，同时预测胜和负与落点。只改首步仍可用，开局公平性建议用换边对弈复核。",
+      "architecture": "5 层宫格指引网络 · 64 维 · 72 项战术特征",
+      "training": "从 10 万局分层对战中整理 312.95 万个训练局面，其中 95.73 万个残局逐着求解。第 12 轮入选。",
+      "calibration": "价值温度 1.0588 · 策略温度 0.9782 · 和棋修正",
+      "parameters": 209219,
+      "symmetric": true,
+      "version": "M10",
+      "validation": "2,700 个留出局面，结果命中 64.1%，对数损失 0.7449。有多种合法着时，首选与实着一致 52.0%。1,210 个能改变胜负结果的残局中，直接选中最优着 94.1%。"
+    },
+    {
+      "id": "standard-dual-m10-compact",
+      "name": "标准 M10 轻量版",
+      "heads": "dual",
+      "network": {
+        "arch": "standard-routes-v1",
+        "width": 48,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "verified": [
+        "standard-default"
+      ],
+      "asset": "standard/models/standard-dual-m10-compact",
+      "sha256": "3e41c586842624c67501dab08f8112a58a12fd882107bd23a51c683d4bc38baa",
+      "description": "标准规则的轻量双头网络。与完整版使用相同的战术特征，每层宽度减到 48，适合短时限对弈和频繁评估。只改首步仍可用。",
+      "architecture": "5 层宫格指引网络 · 48 维 · 72 项战术特征",
+      "training": "与标准 M10 共用 312.95 万个训练局面，其中 95.73 万个残局逐着求解。共训练 24 轮，第 23 轮入选。",
+      "calibration": "价值温度 1.1333 · 策略温度 1.0182 · 和棋修正",
+      "parameters": 119283,
+      "symmetric": true,
+      "version": "M10",
+      "validation": "2,700 个留出局面，结果命中 63.1%，对数损失 0.7493。有多种合法着时，首选与实着一致 52.5%。1,210 个能改变胜负结果的残局中，直接选中最优着 93.9%。"
+    },
+    {
+      "id": "standard-dual-m8",
+      "name": "M8 自弈试验",
+      "heads": "dual",
+      "verified": [
+        "standard-default"
+      ],
+      "symmetric": true,
+      "version": "M8",
+      "description": "以 M5 为起点，通过自我对弈学习搜索偏好。适合与 M5 换边比较，尚未证实能稳定领先。",
+      "training": "5,000 局自弈合并成 242,110 个局面，等量混入旧谱。重复次数开方加权，上限为 4。",
+      "architecture": "5 层图神经网络 · 64 维",
+      "parameters": 122571,
+      "calibration": "价值温度 1.1342 · 策略温度 1.0676",
+      "validation": "2,700 个留出局面 · 结果命中 62.4% · 对数损失 0.7882",
+      "network": {
+        "arch": "graph-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "sha256": "ba1fe7c40ca286892e3834f3c07111b019a29967bf47acc3670d91063cae3a04",
+      "asset": "standard/models/standard-dual-m8"
+    },
+    {
+      "id": "standard-dual-m5",
+      "name": "M5 对弈基线",
+      "heads": "dual",
+      "verified": [
+        "standard-default"
+      ],
+      "symmetric": true,
+      "version": "M5",
+      "description": "标准规则的双头基线，同时学习走法和胜和负结果。可与 M8、M10 在相同预算下换边比较。",
+      "training": "继承 M3，增加策略头。944,167 个训练局面按实着频数学习，第 8 轮入选。",
+      "architecture": "5 层图神经网络 · 64 维",
+      "parameters": 122571,
+      "calibration": "价值温度 1.1375 · 策略温度 1.0428",
+      "validation": "2,700 个留出局面 · 结果命中 62.5% · 对数损失 0.7890",
+      "network": {
+        "arch": "graph-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "sha256": "b282f79c7eba504e07c93e29d29cb9849152118c0b8e2eb824ed5ebe3db8288f",
+      "asset": "standard/models/standard-dual-m5"
+    },
+    {
+      "id": "standard-value-m4",
+      "name": "M4 局面评估",
+      "heads": "value",
+      "verified": [
+        "standard-default"
+      ],
+      "symmetric": true,
+      "version": "M4",
+      "description": "只预测胜、和、负，适合快速查看局势。用作棋手时，需要配合搜索选择落点。",
+      "training": "沿用 M3 第 23 轮权重。10 万局参考棋谱中提取 944,167 个训练局面，另用留出数据校准概率。",
+      "architecture": "5 层图神经网络 · 64 维",
+      "parameters": 103499,
+      "calibration": "胜和负向量缩放",
+      "validation": "2,700 个留出局面 · 结果命中 62.3% · 对数损失 0.7908",
+      "network": {
+        "arch": "graph-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "sha256": "8559006e240b6f2fdfb50896d26def5736a37db0a320f0c4b69348842b2091a9",
+      "asset": "standard/models/standard-value-m4"
+    },
+    {
+      "id": "scoring-dual-m6",
+      "name": "宫内 M6 完整版",
+      "heads": "dual",
+      "verified": [
+        "scoring-default"
+      ],
+      "symmetric": true,
+      "version": "M6",
+      "description": "适合固定访问次数的引导搜索、落子建议和局面评估。同时判断本宫得分、对手威胁和下一宫的应手。仅改首步时仍可用。留出测试从第 7 手开始，开局预测仅供参考。",
+      "training": "以 10 万局中的训练分区为基础，加入穷举残局、教师模型预测和 131,072 个重搜局面的走法分布。经蒸馏后，依次用第 2 至第 3 批自弈数据续训。",
+      "architecture": "5 层 · 64 维 · 宫与格之间传递消息 · 价值头与策略头",
+      "parameters": 206659,
+      "calibration": "价值温度 1.3156 · 策略温度 1.0383 · 和棋校正已写入模型",
+      "validation": "3,393 个有多种合法走法的局面，首选与实着一致的比例为 71.4%，前三覆盖 97.2%。3,892 局各取一帧，胜和负命中 76.3%，对数损失 0.5139。7,091 个关键残局中，首选保住最优结果的比例为 94.7%。",
+      "network": {
+        "arch": "local-routes-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "sha256": "2f0d09a85c20d003e6a164c95396570191f98101f8a0bfb852b94c53c82a6d22",
+      "asset": "local-lines/models/scoring-dual-m6"
+    },
+    {
+      "id": "scoring-dual-m6-compact",
+      "name": "宫内 M6 轻量版",
+      "heads": "dual",
+      "verified": [
+        "scoring-default"
+      ],
+      "symmetric": true,
+      "version": "M6",
+      "description": "为限时搜索和性能较低的设备设计。同一时限内通常能检查更多局面。固定访问次数或重视局面评估时，建议选完整版。仅改首步时仍可用。留出测试从第 7 手开始，开局预测仅供参考。",
+      "training": "以 10 万局中的训练分区为基础，加入穷举残局、教师模型预测和 131,072 个重搜局面的走法分布。用第 3 批自弈数据续训。",
+      "architecture": "4 层 · 48 维 · 宫与格之间传递消息 · 价值头与策略头",
+      "parameters": 98547,
+      "calibration": "价值温度 1.2283 · 策略温度 1.0205 · 和棋校正已写入模型",
+      "validation": "3,393 个有多种合法走法的局面，首选与实着一致的比例为 70.3%，前三覆盖 97.1%。3,892 局各取一帧，胜和负命中 75.7%，对数损失 0.5343。7,091 个关键残局中，首选保住最优结果的比例为 94.5%。",
+      "network": {
+        "arch": "local-routes-v1",
+        "width": 48,
+        "depth": 4,
+        "encoding": "graph-v1"
+      },
+      "sha256": "f8d1f80d0c5c0623f04ea9ae793b76fa9bb5b9388951a52d004feee7b334e51a",
+      "asset": "local-lines/models/scoring-dual-m6-compact"
+    },
+    {
+      "id": "scoring-dual-m5",
+      "name": "积分 M5 宫内对弈",
+      "heads": "dual",
+      "verified": [
+        "scoring-default"
+      ],
+      "symmetric": true,
+      "version": "M5",
+      "description": "宫内连线的双头模型，可直接选点或用引导搜索比较后续走法。仅修改首步选区时仍能使用。跨宫计分需要另一套模型。",
+      "training": "继承积分 M3 第 23 轮。用 91.2 万个局面的实着训练策略头，再与价值头联合微调，第 8 轮入选。",
+      "architecture": "5 层图神经网络 · 64 维 · 价值头与策略头",
+      "parameters": 122571,
+      "calibration": "价值温度 1.1607 · 策略温度 1.0460",
+      "validation": "3,393 个有多种合法走法的留出局面 · 首选与实着一致 64.9% · 前三覆盖 95.4%。3,892 局各取一帧 · 胜和负命中 71.4% · 对数损失 0.6307",
+      "network": {
+        "arch": "graph-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "sha256": "e242fe5c298d4309d7301b45eebc92a0a8fc66619515c024f475780178c96d53",
+      "asset": "local-lines/models/scoring-dual-m5"
+    },
+    {
+      "id": "scoring-value-m3",
+      "name": "积分 M3 宫内评估",
+      "heads": "value",
+      "verified": [
+        "scoring-default"
+      ],
+      "symmetric": true,
+      "version": "M3",
+      "description": "适用宫内计分、无落子限制、目标宫不可用时立即结算、同分用子少者胜。适合快速评估前中盘，后盘建议用 MCTS 复核。留出集覆盖全部起点，未检验前 6 手。",
+      "training": "从 10 万局中按开局和复弈分组。87,243 局提供 912,201 个独立训练局面，第 23 轮入选。",
+      "architecture": "5 层图神经网络 · 64 维",
+      "parameters": 103499,
+      "calibration": "价值温度 1.1350",
+      "validation": "3,892 局各取一个留出局面 · 命中 71.1% · 对数损失 0.6340",
+      "network": {
+        "arch": "graph-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "sha256": "976b03ac55adf597cb61b87e64bb20ec8adab74a1dadb96c0267c3e54ce5e1ae",
+      "asset": "local-lines/models/scoring-value-m3"
+    }
+  ]
+}

@@ -1,6 +1,5 @@
 import type { Move, Outcome, Player, RuleInfo, Rng, Settings, SettingDef, ViewModel } from './types';
 import type { Grid } from './grid';
-import type { FastPlayoutRunner } from './rules/playout';
 import type { Predictor } from './ai/neural/graph';
 
 interface RuleMeta {
@@ -26,7 +25,6 @@ export interface Rule<S> {
 
   outcome(s: S, grid: Grid): Outcome | null;
 
-  fastPlayout?(s: S, grid: Grid): FastPlayoutRunner;
 
   current(s: S): Player;
 
@@ -53,6 +51,7 @@ export interface SearchRequest {
 }
 
 export interface AISearchContext {
+  readonly cache?: object;
   run?(request: SearchRequest): Promise<Move>;
   loadModel?(id: string): Promise<Predictor>;
   readonly note?: (text: string) => void;

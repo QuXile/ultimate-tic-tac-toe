@@ -4,18 +4,18 @@
   import Icon from './lib/Icon.svelte';
   import Mark from './lib/Mark.svelte';
   import Banner from './lib/Banner.svelte';
-  import BoardStage from './lib/BoardStage.svelte';
+  import BoardStage from './lib/board/BoardStage.svelte';
   import ConfirmDialog from './lib/ConfirmDialog.svelte';
   import Controls from './lib/Controls.svelte';
   import ErrorBoundary from './lib/ErrorBoundary.svelte';
-  import HistoryPanel from './lib/HistoryPanel.svelte';
-  import InfoPanel from './lib/InfoPanel.svelte';
-  import RoomRequest from './lib/RoomRequest.svelte';
+  import HistoryPanel from './lib/match/HistoryPanel.svelte';
+  import InfoPanel from './lib/match/InfoPanel.svelte';
+  import RoomRequest from './lib/room/RoomRequest.svelte';
   import { game } from './lib/game.svelte';
   import { params } from './lib/params.svelte';
-  import { saves } from './lib/saves.svelte';
-  import { canShare, desktop } from './lib/room.svelte';
-  import { canSpeak } from './lib/talk.svelte';
+  import { saves } from './lib/saves/saves.svelte';
+  import { canShare, desktop } from './lib/room/room.svelte';
+  import { canSpeak } from './lib/room/talk.svelte';
 
   const compact = new MediaQuery('(max-width: 740px), (max-aspect-ratio: 1/1), (max-height: 560px)');
   const narrow = new MediaQuery('(max-width: 450px)');
@@ -141,25 +141,25 @@
             <InfoPanel />
             {#key saves.activeId}<HistoryPanel bind:guide />{/key}
             {#if chatOpen}
-              {#await import('./lib/ChatPanel.svelte') then { default: ChatPanel }}
+              {#await import('./lib/room/ChatPanel.svelte') then { default: ChatPanel }}
                 <ChatPanel floating={compact.current} close={toggleChat}/>
               {/await}
             {/if}
           </div>
           {#if params.aiEditor !== null}
-            {#await import('./lib/AiSettings.svelte') then { default: AiSettings }}
+            {#await import('./lib/ai/AiSettings.svelte') then { default: AiSettings }}
               <AiSettings target={params.aiEditor}/>
             {/await}
           {:else if params.panel === 'rules'}
-            {#await import('./lib/RulesPanel.svelte') then { default: RulesPanel }}
+            {#await import('./lib/rules/RulesPanel.svelte') then { default: RulesPanel }}
               <RulesPanel />
             {/await}
           {:else if params.panel === 'settings'}
-            {#await import('./lib/SettingsPanel.svelte') then { default: SettingsPanel }}
+            {#await import('./lib/settings/SettingsPanel.svelte') then { default: SettingsPanel }}
               <SettingsPanel />
             {/await}
           {:else if params.panel === 'saves' && !room.guest}
-            {#await import('./lib/SavesPanel.svelte') then { default: SavesPanel }}
+            {#await import('./lib/saves/SavesPanel.svelte') then { default: SavesPanel }}
               <SavesPanel />
             {/await}
           {/if}
@@ -167,12 +167,12 @@
       </aside>
     </main>
     {#if chartWanted}
-      {#await import('./lib/ChartDialog.svelte') then { default: ChartDialog }}
+      {#await import('./lib/chart/ChartDialog.svelte') then { default: ChartDialog }}
         <ChartDialog />
       {/await}
     {/if}
     {#if room.panel || room.connecting}
-      {#await import('./lib/RoomPanel.svelte') then { default: RoomPanel }}
+      {#await import('./lib/room/RoomPanel.svelte') then { default: RoomPanel }}
         <RoomPanel />
       {/await}
     {/if}

@@ -2,7 +2,7 @@
   import { onMount, type Snippet } from 'svelte';
   import { params } from './params.svelte';
   import Icon from './Icon.svelte';
-  import AiTabs from './AiTabs.svelte';
+  import AiTabs from './ai/AiTabs.svelte';
   import PanelBody from './PanelBody.svelte';
   let { title, panel, topic, toolbar, actions, children, body = $bindable() }: {
     title: string;

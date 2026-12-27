@@ -1,6 +1,7 @@
 import type { InferenceSession, Tensor } from 'onnxruntime-web';
-import { GRAPH_WIDTH, type ModelLoader, type Predictor } from '@uttt/core';
-import { modelIssue, modelsFor, type ModelHeads } from './catalog';
+import layouts from './builtin/layout.json';
+import { builtinPredictor, GRAPH_WIDTH, type ModelLoader, type Predictor } from '@uttt/core';
+import { modelIssue, modelsFor, type Model, type ModelHeads } from './catalog';
 
 type Runtime = typeof import('onnxruntime-web');
 
@@ -32,11 +33,33 @@ function predictor(ort: Runtime, session: InferenceSession, heads: ModelHeads): 
   };
 }
 
-export function modelLoader(runtime: URL, read: (id: string) => Promise<Uint8Array>): ModelLoader {
-  // 同一线程轮流为两方落子，两个模型对弈时避免逐手重载。
-  const sessions = new Map<string, { session: InferenceSession; predict: Predictor }>();
-  return async (id, rule, settings) => {
-    const list = modelsFor(rule.meta.id, settings);
+export async function openModel(runtime: URL, bytes: Uint8Array | Promise<Uint8Array>, name: string, expected?: ModelHeads) {
+  let ort: Runtime, session: InferenceSession;
+  try {
+    const [api, data] = await Promise.all([import(/* @vite-ignore */ runtime.href), bytes]);
+    ort = api;
+    ort.env.wasm.numThreads = 1;
+    session = await ort.InferenceSession.create(data, { executionProviders: ['wasm'] });
+  } catch (error) {
+    console.error(error);
+    throw new Error(`无法加载模型「${name}」，请检查文件是否为完整的 ONNX 模型。`);
+  }
+  const heads = expected ?? (session.outputNames.includes('policy') ? 'dual' : 'value');
+  if (!matchesGraph(session, heads)) {
+    await session.release();
+    throw new Error(`模型「${name}」的输入或输出与图接口不符，请检查模型文件和模型类型。`);
+  }
+  return { session, heads, predict: predictor(ort, session, heads) };
+}
+
+type LocalReader = (id: string) => Promise<{ model: Model; file: Blob } | undefined>;
+
+export function modelLoader(runtime: URL, read: (id: string) => Promise<Uint8Array>, local?: LocalReader): ModelLoader {
+  // 搜索和复盘反复切换模型时保留最近两份。
+  const sessions = new Map<string, { session?: InferenceSession; predict: Predictor }>();
+  return async (id, _rule, settings) => {
+    const record = local && await local(id);
+    const list = modelsFor(settings, record && [record.model]);
     const model = list.available.find(m => m.id === id);
     if (!model) throw new Error(modelIssue(id, list) + '。');
     const active = sessions.get(id);
@@ -45,26 +68,16 @@ export function modelLoader(runtime: URL, read: (id: string) => Promise<Uint8Arr
       sessions.set(id, active);
       return active.predict;
     }
-    let ort: Runtime, session: InferenceSession;
-    try {
-      if (sessions.size === 2) {
-        const [old, entry] = sessions.entries().next().value!;
-        sessions.delete(old);
-        await entry.session.release();
-      }
-      ort = await import(/* @vite-ignore */ runtime.href);
-      ort.env.wasm.numThreads = 1;
-      session = await ort.InferenceSession.create(await read(id), { executionProviders: ['wasm'] });
-    } catch (error) {
-      console.error(error);
-      throw new Error(`无法加载模型「${id}」，请重试或更换模型。`);
+    if (sessions.size === 2) {
+      const [old, entry] = sessions.entries().next().value!;
+      sessions.delete(old);
+      await entry.session?.release();
     }
-    if (!matchesGraph(session, model.heads)) {
-      await session.release();
-      throw new Error(`模型「${id}」的输入或输出与清单不符，请检查模型文件和模型类型。`);
-    }
-    const predict = predictor(ort, session, model.heads);
-    sessions.set(id, { session, predict });
-    return predict;
+    const bytes = record ? new Uint8Array(await record.file.arrayBuffer()) : await read(id);
+    const layout = layouts[id as keyof typeof layouts];
+    const predict = !record && layout && builtinPredictor(bytes, layout, model.heads === 'dual');
+    const entry = predict ? { predict } : await openModel(runtime, bytes, model.name, model.heads);
+    sessions.set(id, entry);
+    return entry.predict;
   };
 }

@@ -8,11 +8,11 @@ import { promisify } from 'node:util';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
-import { ruleById, WorkerAIHost, runAIWorker, type WorkerChannel } from '@uttt/core';
+import { WorkerAIHost, runSearchWorker, type WorkerChannel } from '@uttt/core';
 import { RoomError } from './handoff';
 import { adapters } from './adapters';
 import { address, DesktopLan, desktopOwner, gameOrigin, sameOrigin, type Upgrade } from './network';
-import { HOST, packRoom, type Command, type RoomView, type Setup } from './protocol';
+import { HOST, ROOM_PATH, packRoom, type Command, type RoomView, type Setup } from './protocol';
 import { Room } from './room';
 import { modelLoader } from '../models/loader';
 
@@ -46,10 +46,10 @@ function broadcast(room: Room, view: RoomView, revision?: number): Reply {
 const SEARCH_THREAD = 'uttt-room-ai';
 if (!isMainThread && workerData === SEARCH_THREAD) {
   const port = parentPort!;
-  runAIWorker({
+  runSearchWorker({
     postMessage: message => port.postMessage(message),
     addEventListener: (_type, listen) => { port.on('message', data => listen({ data })); },
-  }, ruleById, modelLoader(pathToFileURL(resolve(__ORT_PATH__, 'ort.wasm.min.mjs')),
+  }, modelLoader(pathToFileURL(resolve(__ORT_PATH__, 'ort.wasm.min.mjs')),
     id => readFile(resolve(__MODEL_PATH__, id + '.onnx'))));
 }
 
@@ -220,6 +220,7 @@ export function createRooms(server?: Pick<Server, 'address' | 'on' | 'off'> | nu
   }
 
   return {
+    path: ROOM_PATH,
     handle(req: IncomingMessage, res: ServerResponse): void {
       void respond(req, res);
     },

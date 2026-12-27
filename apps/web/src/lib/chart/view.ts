@@ -85,10 +85,13 @@ function rateBlock(snap: Snap, off: boolean): ChartBlock {
   const ready = points.some(p => p.p0 !== null);
   const hidden = points.find(p => p.hidden === 'trial');
   const pending = points.filter(p => p.pending).length;
+  const calibrated = points.some(p => p.calibrated);
+  const mixed = calibrated && points.some((p, step) => p.p0 !== null && !snap.rates[step]?.decided && !p.calibrated);
   const sample = ready && snap.rates.find((r, step) => r && !r.decided && points[step]?.p0 != null);
-  const method = sample && ('probabilities' in sample ? `${predictionLabel(sample)} · ${sample.model}` : sample.movePlayouts
-    ? `逐手对弈 · 每步最多 ${formatCount(sample.movePlayouts)} 次 · 目标 ${sample.targetGames ?? sample.playouts} 局`
-    : 'MCTS 快速模拟');
+  const method = sample && ('probabilities' in sample ? `${predictionLabel(sample)} · ${sample.model}` : sample.neural
+    ? `${sample.neural.model} 逐手对弈 · 每步访问 ${sample.neural.visits} 次 · 目标 ${sample.targetGames ?? sample.playouts} 局`
+    : sample.movePlayouts ? `MCTS 逐手对弈 · 每步最多 ${formatCount(sample.movePlayouts)} 次 · 目标 ${sample.targetGames ?? sample.playouts} 局`
+    : 'MCTS 快速模拟' + (mixed ? ' · 部分局面已校准' : calibrated ? ' · 已校准' : ''));
   return {
     key: 'rate', title: '胜率', min: 0, max: 100, yFormat: 'percent', breakAtGaps: true,
     series: !ready ? [] : [
@@ -157,14 +160,8 @@ function ruleBlock(rule: AnyRule, archive: Archive, grid: Grid, options: Option[
     const info = rule.info(state, grid, result);
     if (!info) continue;
     title ??= info.title;
-    if (info.kind === 'versus') {
-      for (const player of players) {
-        record(step, 'p' + player, { label: playerName(player), player, value: info.values[player] });
-      }
-    } else {
-      for (const row of info.rows) {
-        if (typeof row.value === 'number') record(step, 'row:' + row.label, { ...row, value: row.value });
-      }
+    for (const player of players) {
+      record(step, 'p' + player, { label: playerName(player), player, value: info.values[player] });
     }
     info.curves?.forEach((curve, i) => record(step, 'curve' + i, curve));
   }

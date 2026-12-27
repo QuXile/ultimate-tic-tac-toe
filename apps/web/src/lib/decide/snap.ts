@@ -4,6 +4,7 @@ import {
   decodeMove,
   isTrial,
   type Archive,
+  type BoardBan,
   type Grid,
   type Move,
   type Option,
@@ -12,6 +13,7 @@ import {
   type WinRateEstimate,
 } from '@uttt/core';
 
+import type { Calibration } from '../ai/calibration';
 import { forkAtOf } from './clock';
 import { blockedIn, reasonIn } from './gate';
 
@@ -20,6 +22,7 @@ export interface Snap extends Omit<Snapshot<unknown>, 'display'> {
   readonly rates: readonly (WinRateEstimate | undefined)[];
   readonly rateWall: readonly (number | undefined)[];
   readonly ratesHidden: WinRateHidden;
+  readonly calibration: Calibration;
   readonly showAhead: boolean;
 }
 
@@ -42,8 +45,7 @@ export interface CellView {
 interface BoardView {
   readonly board: number;
   readonly owner: Player | null;
-  readonly drawn: boolean;
-  readonly locked: boolean;
+  readonly ban: BoardBan;
   readonly playable: boolean;
 }
 
@@ -155,8 +157,7 @@ export function boardsOf(snap: Snap): readonly BoardView[] {
     out.push({
       board,
       owner: snap.view.boardOwners[board]!,
-      drawn: snap.view.boardDrawn[board]!,
-      locked: snap.view.boardLocked[board]!,
+      ban: snap.view.boardBan[board]!,
       playable: selectable.has(board),
     });
   }

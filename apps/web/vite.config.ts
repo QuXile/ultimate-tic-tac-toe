@@ -3,8 +3,12 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
-import { define, modelAssets, modelDir } from './models/build.ts';
+import { searchDefines } from '@uttt/core/wasm';
+import { define as modelDefines, modelAssets, modelDir } from './models/build.ts';
+import { isolationHeaders } from './lan/headers.ts';
 import { runtimeDir } from './models/assets.ts';
+
+const define = { ...modelDefines, ...searchDefines };
 
 // 搜索线程从同一个入口启动，服务与规则需一起打进可由 Node 加载的模块。
 async function bundle(entry: 'middleware' | 'server') {
@@ -28,7 +32,7 @@ const rooms: Plugin = {
     const url = await bundle('middleware');
     const { createRooms } = await import(url) as typeof import('./lan/middleware');
     const service = createRooms(server.httpServer);
-    server.middlewares.use('/room', service.handle);
+    server.middlewares.use(service.path, service.handle);
     server.httpServer?.once('close', service.dispose);
   },
   transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'uttt-lan', content: '1' }, injectTo: 'head' }],
@@ -43,7 +47,9 @@ export default defineConfig(({ mode, command }) => ({
     async buildStart() { await bundle('server'); },
   }],
   optimizeDeps: { exclude: ['@uttt/core'] },
+  preview: { headers: isolationHeaders },
   server: {
+    headers: isolationHeaders,
     fs: { allow: ['../..'] },
     watch: { ignored: ['**/.*.tmpdir/**', '**/*.tmp'] },
   },

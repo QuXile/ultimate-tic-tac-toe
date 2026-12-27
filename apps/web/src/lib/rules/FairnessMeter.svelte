@@ -1,0 +1,109 @@
+<script lang="ts">
+  import { formatCount, type WinRateBudget } from '@uttt/core';
+  import { fairnessViewOf, percentages, predictionLabel } from '../decide/rate';
+  import { prefs } from '../prefs.svelte';
+  import type { AnalysisSnapshot } from '../ai/fairness';
+  import AnalysisPanel from './AnalysisPanel.svelte';
+  import { game } from '../game.svelte';
+  import SideDetail from '../SideDetail.svelte';
+  import Icon from '../Icon.svelte';
+  import Mark from '../Mark.svelte';
+  import RateBar from '../RateBar.svelte';
+  const description = $props.id();
+</script>
+
+<AnalysisPanel target="fairness">
+  {#snippet children(report, budget, status, blocked)}
+    <div class="analysis num">
+      <SideDetail name="fairness" title="公平性评估" icon="balance" width={406}>
+        {#snippet trigger(props)}
+          <button class="summary" {...props} aria-label="公平性评估" aria-describedby={description} disabled={!game.room.ratesAllowed}>
+            <span><Icon name="balance" size={16}/>公平性评估</span>
+            <span class="reading" id={description}>
+              {#if blocked || report.error}
+                <small class="truncate">{blocked ?? '评估失败'}</small>
+              {:else}
+                {const point = $derived(report.points[0])}
+                {const n = $derived(point?.tally.playouts ?? 0)}
+                {const result = $derived(n >= 30 ? point!.tally : point?.prediction)}
+                {#if result}
+                  <span class="compact"><RateBar rate={percentages(result)}/></span>
+                {:else}
+                  <span>{report.state === 'paused' ? '已暂停' : n ? `已对弈 ${n} 局` : fairnessViewOf(report, prefs.options.fairnessBudget).statusText}</span>
+                {/if}
+              {/if}
+            </span>
+            <Icon name="chevronLeft" size={15}/>
+          </button>
+        {/snippet}
+        {@render status()}
+        {#if !blocked}{@render details(report, budget)}{/if}
+      </SideDetail>
+    </div>
+  {/snippet}
+</AnalysisPanel>
+
+{#snippet details(report: AnalysisSnapshot, budget: WinRateBudget)}
+  {const view = $derived(fairnessViewOf(report, budget))}
+  {const neural = $derived(budget.neural)}
+  {const verify = $derived(neural?.mode === 'verify')}
+  {const duel = $derived(verify || !!budget.movePlayouts)}
+  {const prediction = $derived(report.points[0]?.prediction)}
+  {const empty = $derived(report.error ? '评估失败' : report.state === 'paused' ? '已暂停' : undefined)}
+  <div class="detail">
+    {#if neural}
+      <strong title={neural.model}>{prediction?.opening ? predictionLabel(prediction) : '开局预测'}</strong>
+      <RateBar {empty} rate={prediction ? percentages(prediction) : null}/>
+      <p class="tone-note">
+        {#if prediction?.opening}
+          {prediction.visits > 1 ? `比较了 ${prediction.visits} 种首步，按先手预计得分最高的落点显示。` : '可选首步只有一种或彼此等价。'}
+        {/if}
+        {verify ? '预测未计入对弈统计。' : '可用逐手对弈验证。'}
+      </p>
+    {/if}
+    {#if !neural || verify}
+      {#if verify}<strong class="verified">逐手对弈</strong>{/if}
+      <p class="section-note">
+        {#if view.comparison?.leader !== undefined}<Mark inline player={view.comparison.leader}/>{/if}
+        {view.comparison?.text ?? (report.state === 'paused' ? '已暂停评估' : view.statusText)}
+      </p>
+      <RateBar {empty} rate={view.reading}/>
+      <div class="counts tone-note">
+        {#each view.rows as row}
+          <span title={row.pillTip}>{row.count} {duel ? '局' : '次'}</span>
+        {/each}
+      </div>
+      <p class="section-note">{view.countsText ?? (duel ? '已对弈 0 局' : '已模拟 0 次')}</p>
+      <p class="tone-note">{view.precisionText ?? '暂无抽样误差'}</p>
+      <p class="tone-note">{verify ? `PUCT 每步最多访问 ${neural!.visits} 次。`
+        : budget.movePlayouts ? `双方每步最多模拟 ${formatCount(budget.movePlayouts)} 次。`
+        : `每批 ${formatCount(budget.playouts)} 次模拟共享一棵搜索树。`}{duel ? '两局一组，第二局换边。' : ''}{prefs.options.fairnessTolerance ? '三次检查均达标后停止。' : '持续采样，可随时暂停。'}</p>
+    {/if}
+  </div>
+{/snippet}
+
+<style>
+  .analysis { container-type: inline-size; font-size: var(--fs-sm); }
+  .summary {
+    width: 100%; min-height: var(--control-h); display: flex; align-items: center; gap: 7px;
+    padding: 6px 9px; border: 0; background: var(--surface-2); color: var(--fg-2);
+  }
+  .summary > span:first-child { display: flex; align-items: center; gap: 6px; margin-right: auto; font-weight: 600; color: var(--fg); white-space: nowrap; }
+  .summary > span:first-child :global(svg) { color: var(--accent); }
+  .reading { display: contents; }
+  .summary:hover:enabled, .summary[aria-expanded=true]:enabled { background: var(--accent-soft); color: var(--accent-strong); }
+  .summary[aria-expanded=true] { box-shadow: inset 3px 0 var(--accent); }
+  .summary > :global(svg) { flex: none; transition: transform var(--dur); }
+  .summary:hover:enabled > :global(svg) { transform: translateX(-2px); }
+  small { font-size: var(--fs-xs); }
+  @container (max-width: 355px) {
+    .summary { font-size: var(--fs-xs); gap: 4px; padding-inline: 6px; }
+    .summary > span:first-child :global(svg) { display: none; }
+  }
+  .compact { width: min(226px, 65%); }
+  .detail { display: grid; align-content: start; gap: 9px; }
+  .verified { border-top: 1px solid var(--line); padding-top: 10px; }
+  .counts { display: grid; grid-template-columns: repeat(3, 1fr); min-height: 1.55em; text-align: center; }
+  .counts span:first-child { text-align: left; }
+  .counts span:last-child { text-align: right; }
+</style>

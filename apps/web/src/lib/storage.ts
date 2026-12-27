@@ -18,5 +18,7 @@ export function readValues(raw: unknown): Settings {
   for (const [key, value] of Object.entries(record(raw))) {
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') values[key] = value;
   }
+  if (values['race'] === true) values['settlement'] ??= 'race';
+  delete values['race'];
   return values;
 }

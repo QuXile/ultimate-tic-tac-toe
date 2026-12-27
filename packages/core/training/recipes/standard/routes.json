@@ -1,0 +1,24 @@
+{
+  "task": "train",
+  "title": "标准规则专用双头网络，密集监督和逐着残局证明",
+  "arch": "standard-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "dataset": "standard/datasets/dense-002",
+  "played": "standard/labels/played-dense-002",
+  "solved": [
+    "standard/labels/exact-main-001",
+    "standard/labels/exact-deep-001"
+  ],
+  "seed": 191287700,
+  "epochs": 24,
+  "patience": 7,
+  "batch": 384,
+  "weight": 0.45,
+  "valueWeight": 1.35,
+  "rates": [
+    0.0014,
+    0.0014
+  ]
+}

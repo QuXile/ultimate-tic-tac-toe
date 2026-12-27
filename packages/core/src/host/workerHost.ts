@@ -1,7 +1,7 @@
-import type { Move, Settings, WinRateBudget, WinRateEstimate } from '../types';
+import type { Move, WinRateEstimate } from '../types';
 import type { AIHost, SearchHandle, SearchRequest } from '../aiHost';
-import type { AIFactory } from '../rule';
-import { resolveAiSettings } from '../ai';
+import type { AnyRule } from '../rule';
+import { chooseMove, type EstimateRequest } from '../ai/tasks';
 import { ruleById } from '../rules';
 import type { Reply } from './worker';
 
@@ -27,11 +27,14 @@ interface Job<Request, Result> {
   note?: string;
 }
 
-// 每条通道一次只发一份局面。中断同步计算必须终止线程，下一份再按需重建。
+// 一条通道最多运行一项任务。支持共享内存时先等内核退栈，超时才销毁线程。
 class Lane<Request, Result> {
   #queue: Job<Request, Result>[] = [];
   #channel?: WorkerChannel;
+  #stop?: Int32Array;
+  #draining = 0;
   #unsubscribe?: () => void;
+  #idle?: ReturnType<typeof setTimeout>;
   #id = 0;
 
   constructor(private readonly options: Options) {}
@@ -53,23 +56,47 @@ class Lane<Request, Result> {
         if (index < 0) return;
         this.#queue.splice(index, 1);
         job.resolve(null);
-        if (index === 0) {
-          this.#close();
-          this.#start();
-        }
+        if (index === 0) this.#interrupt(job.id);
       },
     };
   }
 
+  #interrupt(id: number) {
+    if (this.#draining) return;
+    if (this.#stop) {
+      Atomics.store(this.#stop, 0, 1);
+      this.#draining = id;
+      this.#idle = setTimeout(() => { this.#close(); this.#start(); }, 500);
+    } else {
+      this.#close();
+      this.#start();
+    }
+  }
+
   #start(): void {
+    if (this.#draining) return;
+    clearTimeout(this.#idle);
     const job = this.#queue[0];
-    if (!job) return;
+    if (!job) {
+      // 搜索结束后短暂复用查表与模型。长时间空闲则连同线性内存一起释放。
+      if (this.#channel) this.#idle = setTimeout(() => this.#close(), 60_000);
+      return;
+    }
     try {
       if (!this.#channel) {
         const channel = this.#channel = this.options.createChannel();
+        if (typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated !== false) {
+          this.#stop = new Int32Array(new SharedArrayBuffer(4));
+        }
         this.#unsubscribe = channel.listen({
           onMessage: data => {
+            if (channel !== this.#channel) return;
             const reply = data as Reply<Result>;
+            if (this.#draining && reply.id === this.#draining) {
+              this.#draining = 0;
+              this.#start();
+              return;
+            }
             const active = this.#queue[0];
             if (!active || active.id !== reply.id) return;
             this.#queue.shift();
@@ -83,30 +110,37 @@ class Lane<Request, Result> {
           onError: error => { if (channel === this.#channel) this.#fail(error); },
         });
       }
-      this.#channel.send({ id: job.id, ruleId: this.options.ruleId, request: job.request });
+      if (this.#stop) Atomics.store(this.#stop, 0, 0);
+      this.#channel.send({ id: job.id, ruleId: this.options.ruleId, request: job.request, stop: this.#stop });
     } catch (error) {
       this.#fail(error);
     }
   }
 
   #fail(error: unknown): void {
+    if (!this.#draining) this.#queue.shift()?.reject(error);
     this.#close();
-    this.#queue.shift()?.reject(error);
     this.#start();
   }
 
   #close(): void {
+    clearTimeout(this.#idle);
+    this.#idle = undefined;
+    this.#draining = 0;
     this.#unsubscribe?.();
     this.#unsubscribe = undefined;
+    if (this.#stop) Atomics.store(this.#stop, 0, 1);
+    this.#stop = undefined;
     this.#channel?.terminate();
     this.#channel = undefined;
   }
 
   cancelAll(): void {
     if (!this.#queue.length) return;
-    this.#close();
+    const id = this.#queue[0]!.id;
     for (const job of this.#queue) job.resolve(null);
     this.#queue = [];
+    this.#interrupt(id);
   }
 
   dispose(): void {
@@ -128,36 +162,37 @@ export class WorkerAIHost implements AIHost {
   request(request: SearchRequest): SearchHandle {
     this.cancelAll();
     const rule = ruleById(this.options.ruleId);
-    let next = 0;
+    // 两个座位各自保留搜索树，混合决策再并行使用第二条通道。
+    let next = request.player * 2;
     const send = (payload: SearchRequest) => (this.#lanes[next++] ??= new Lane(this.options)).send(payload);
     const factory = rule.ais.find(ai => ai.id === request.aiId);
-    const task = factory?.local ? this.#local(factory, request, send) : send(request);
+    const task = factory?.local ? this.#local(rule, request, send) : send(request);
     const handle: SearchHandle = {
       get note() { return task.note; },
       result: task.result.finally(() => {
         if (this.#pending === handle) {
           this.#pending = undefined;
-          for (const lane of this.#lanes) lane.cancelAll();
+          for (const lane of this.#lanes) lane?.cancelAll();
         }
       }),
       cancel: () => {
         if (this.#pending !== handle) return;
         this.#pending = undefined;
         task.cancel();
-        for (const lane of this.#lanes) lane.cancelAll();
+        for (const lane of this.#lanes) lane?.cancelAll();
       },
     };
     this.#pending = handle;
     return handle;
   }
 
-  #local(factory: AIFactory, request: SearchRequest, send: (job: SearchRequest) => SearchHandle): SearchHandle {
+  #local(rule: AnyRule, request: SearchRequest, send: (job: SearchRequest) => SearchHandle): SearchHandle {
     let note: string | undefined;
     let cancel!: () => void;
     const result = new Promise<Move | null>((resolve, reject) => {
       const id = ++this.#turn;
       cancel = () => { this.#turn++; resolve(null); };
-      const ai = factory.create(resolveAiSettings(factory, request.settings), {
+      const move = chooseMove(rule, request, {
         note: text => { note = text; },
         run: async job => {
           const move = await send(job).result;
@@ -165,7 +200,6 @@ export class WorkerAIHost implements AIHost {
           return move;
         },
       });
-      const move = ai.selectMove(request.state, request.player);
       if (move instanceof Promise) {
         move.then(resolve, reject);
         return;
@@ -188,15 +222,8 @@ export class WorkerAIHost implements AIHost {
     this.#turns?.port1.close();
     this.#turns?.port2.close();
     this.#turns = undefined;
-    for (const lane of this.#lanes) lane.dispose();
+    for (const lane of this.#lanes) lane?.dispose();
   }
-}
-
-export interface EstimateRequest {
-  readonly settings: Settings;
-  readonly state: unknown;
-  readonly budget: WinRateBudget;
-  readonly rngSeed?: number;
 }
 
 export interface EstimateHandle {

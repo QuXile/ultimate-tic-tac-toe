@@ -1,8 +1,13 @@
+import { BUILTIN_PRESETS, presetSettings } from '../presets';
 import { createArchive, type Archive, type MatchConfig } from '../archive';
 import { play, type EditResult } from '../edit';
 import { branchEndPosition } from '../fold';
-import { standardRule as rule } from '../rules';
+import { gameRule as rule } from '../rules';
 import type { Seats } from '../types';
+
+export const preset = (id: string) => presetSettings(BUILTIN_PRESETS.find(p => p.id === id)!);
+export const scoring = preset('scoring-default');
+export const conquest = preset('conquest-default');
 
 export const human = { kind: 'human' } as const;
 export const ai = { kind: 'ai', aiId: 'random', settings: {} } as const;

@@ -7,7 +7,6 @@ export const runtimeDir = resolve('node_modules/onnxruntime-web/dist');
 
 export function modelFiles(models: readonly Model[], source?: string) {
   const files = new Map<string, string>();
-  if (!models.length) return files;
   const dir = source ?? 'dist/models';
   for (const { id } of models) files.set(id + '.onnx', resolve(dir, id + '.onnx'));
   for (const file of ['ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) {

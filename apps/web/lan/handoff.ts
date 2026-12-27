@@ -1,6 +1,6 @@
 import {
-  MATCH_SETTINGS, ROOM_SETTINGS, RULES, activeOf, branchEndPosition,
-  checkSettings, loadArchive, normalizeAppSetting, roomOptions, validateConfig, withSeat,
+  MATCH_SETTINGS, ROOM_SETTINGS, gameRule, activeOf, branchEndPosition,
+  movePlan, loadArchive, normalizeAppSetting, roomOptions, validateConfig, withSeat,
   type AnyRule, type Archive, type SavedGame, type RoomOptions, type Seat, type Seats, type Settings,
 } from '@uttt/core';
 import { PLAYERS, type Places } from './protocol';
@@ -18,9 +18,8 @@ export function checkedOptions(values: Settings): RoomOptions {
 }
 
 function checkedRule(id: string): AnyRule {
-  const rule = RULES.find(r => r.meta.id === id);
-  if (!rule) throw new RoomError('无法识别对局规则。');
-  return rule;
+  if (gameRule.meta.id !== id) throw new RoomError('无法识别对局规则。');
+  return gameRule;
 }
 
 export function checkedConfig(ruleId: string, settings: Settings, [x, o]: Seats) {
@@ -37,11 +36,12 @@ export function checkedSeat(rule: AnyRule, seat: Seat): Seat {
   if (seat?.kind !== 'ai' || !seat.settings || typeof seat.settings !== 'object' ||
       Array.isArray(seat.settings)) throw new RoomError('座位设置无效。');
 
-  const factory = rule.ais.find(ai => ai.id === seat.aiId);
-  if (!factory) throw new RoomError('此规则没有该 AI。');
-  const checked = checkSettings(factory.settings(), seat.settings);
-  if (!checked.ok) throw new RoomError(Object.values(checked.errors)[0] ?? 'AI 参数无效。');
-  return { kind: 'ai', aiId: factory.id, settings: checked.values };
+  try {
+    const { settings } = movePlan(rule, seat);
+    return { kind: 'ai', aiId: seat.aiId, settings };
+  } catch (error) {
+    throw new RoomError((error as Error).message);
+  }
 }
 
 export function importGame(saved: SavedGame, started: boolean, keepAI: boolean, places: Places): Archive {

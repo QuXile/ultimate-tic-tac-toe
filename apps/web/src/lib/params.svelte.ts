@@ -1,8 +1,8 @@
 import type { Player } from '@uttt/core';
 
 export type SeatTarget = Player | 'hint';
-export type EvaluationTarget = 'rates' | 'fairness' | 'heatmap';
-export type Detail = 'fairness' | 'opening' | 'routing' | 'review';
+export type EvaluationTarget = 'default' | 'rates' | 'fairness' | 'heatmap';
+export type Detail = Player | 'fairness' | 'opening' | 'routing' | 'weights' | 'wins' | 'settling' | 'review';
 
 type BannerKind = 'notice' | 'warning' | 'error';
 
@@ -44,13 +44,12 @@ class Params {
   detail = $state<{ name: Detail; pinned: boolean } | null>(null);
   ruleTools = $state(ruleTools());
   panelScroll = 0;
-  lastEvaluation: EvaluationTarget = 'rates';
   panelTrigger: Element | null = null;
   banner = $state.raw<Banner | null>(null);
   confirm = $state<ConfirmRequest | null>(null);
   chartOpen = $state(false);
   get evaluation() {
-    return this.panel === 'rates' || this.panel === 'fairness' || this.panel === 'heatmap' ? this.panel : null;
+    return this.panel === 'default' || this.panel === 'rates' || this.panel === 'fairness' || this.panel === 'heatmap' ? this.panel : null;
   }
   get aiEditor() {
     return this.panel === 'hint' || typeof this.panel === 'number' ? this.panel : this.evaluation;
@@ -80,7 +79,6 @@ class Params {
     this.editorParent = 'none';
     this.panel = this.panel === kind ? 'none' : kind;
     if (this.panel === 'rules') this.ruleTools = ruleTools();
-    if (this.evaluation) this.lastEvaluation = this.evaluation;
     if (this.panel !== 'none') {
       this.panelTrigger = document.activeElement;
       this.confirm = null;
@@ -91,7 +89,6 @@ class Params {
     if (!this.detail?.pinned) this.detail = null;
     if (this.panel === 'rules' || this.panel === 'settings') this.editorParent = this.panel;
     this.panel = target;
-    if (this.evaluation) this.lastEvaluation = this.evaluation;
   }
 
   back(): void {

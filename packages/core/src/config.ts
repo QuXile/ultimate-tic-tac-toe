@@ -4,7 +4,11 @@ import type { AnyRule } from './rule';
 import { checkSettings } from './settings';
 import type { Seats, Settings } from './types';
 
-export function matchConfig(rule: AnyRule, settings: Settings, seats: Seats): MatchConfig {
+export function matchConfig(rule: AnyRule, values: Settings, seats: Seats): MatchConfig {
+  const settings = { ...values };
+  for (const def of rule.settings()) {
+    if (def.visibleWhen?.(values) === false) settings[def.key] = def.default;
+  }
   const maxMoves = declaredMaxMoves(rule, rule.create(settings), rule.grid(settings));
   return { ruleId: rule.meta.id, ruleVersion: rule.meta.version, settings, seats, maxMoves };
 }

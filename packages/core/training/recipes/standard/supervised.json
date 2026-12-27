@@ -1,0 +1,19 @@
+{
+  "task": "train",
+  "title": "标准规则指引网络基础监督训练",
+  "dataset": "standard/datasets/sampled-001",
+  "played": "standard/labels/played-001",
+  "arch": "standard-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "seed": 613205,
+  "batch": 256,
+  "epochs": 12,
+  "weight": 0.35,
+  "valueWeight": 1.5,
+  "rates": [
+    0.001,
+    0.001
+  ]
+}

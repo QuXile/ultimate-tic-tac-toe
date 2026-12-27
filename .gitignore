@@ -1,4 +1,5 @@
 node_modules/
+__pycache__/
 dist/
 build/
 coverage/
@@ -18,5 +19,7 @@ Thumbs.db
 test-results/
 playwright-report/
 .playwright-cli/
-/analysis/
+/data/
+/.recovery/
+/.venv/
 /release/

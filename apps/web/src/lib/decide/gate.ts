@@ -1,4 +1,5 @@
-import { asBoardId, asCellId, atBranchEnd, cellIndex } from '@uttt/core';
+import { asBoardId, asCellId, atBranchEnd, cellIndex, type BoardBan } from '@uttt/core';
+import { playerName } from '../settings/format';
 import { currentSeat, primaryAction } from './status';
 import type { Ctx, Snap } from './snap';
 
@@ -6,9 +7,7 @@ type ReasonKind =
   | 'ok'
   | 'out-of-grid'
   | 'occupied'
-  | 'board-won'
-  | 'board-locked'
-  | 'board-drawn'
+  | 'board-restricted'
   | 'over'
   | 'reviewing'
   | 'idle'
@@ -67,6 +66,12 @@ export function blockedIn(snap: Snap, trial: boolean): Reason | null {
   return null;
 }
 
+export function banLabel(ban: BoardBan) {
+  if (ban === null) return '';
+  if (ban === 'full') return '已满';
+  return (ban === 'both' ? '双方' : playerName(ban)) + '不得落子';
+}
+
 export function reasonIn(ctx: Ctx, board: number, cell: number): Reason {
   const { snap } = ctx;
   const { grid } = snap;
@@ -87,21 +92,15 @@ export function reasonIn(ctx: Ctx, board: number, cell: number): Reason {
   if (level !== undefined && level < snap.archive.cursor) {
     return { kind: 'occupied', message: '这一格已有棋子。' };
   }
-  // 自定义封锁条件下，宫有主后仍可能允许落子。只有封锁后才按归属区分提示。
-  if (snap.view.boardLocked[board] === true) {
-    if (snap.view.boardOwners[board] !== null) {
-      return { kind: 'board-won', message: `第 ${board + 1} 宫已有归属，不能再落子。` };
-    }
-    return { kind: 'board-locked', message: `第 ${board + 1} 宫已封锁，不能落子。` };
-  }
-  if (snap.view.boardDrawn[board] === true) {
-    return { kind: 'board-drawn', message: `第 ${board + 1} 宫已和棋，不能落子。` };
+  const ban = snap.view.boardBan[board]!;
+  if (ban === 'both' || ban === 'full' || ban === snap.current) {
+    return { kind: 'board-restricted', message: `第 ${board + 1} 宫${banLabel(ban)}。` };
   }
 
   if (ctx.blocked !== null) return ctx.blocked;
 
   if (!snap.archive.cursor && snap.legal.length && !ctx.legalAt[index]) {
-    return { kind: 'illegal', message: `第一步只能落在有圆点的 ${snap.legal.length} 个格子中。` };
+    return { kind: 'illegal', message: `首步只能落在有圆点的 ${snap.legal.length} 个格子中。` };
   }
   if (!ctx.selectable.has(board)) {
     return { kind: 'not-routed', message: '只能落在高亮的宫。' };

@@ -22,6 +22,7 @@ interface MctsSearchReport {
   readonly iterations: number;
   readonly maxIterations: number;
   readonly nodes: number;
+  readonly reused?: number;
   readonly elapsedMs: number;
   readonly timedOut: boolean;
   readonly nodeCapped: boolean;
@@ -33,7 +34,9 @@ interface MctsSearchReport {
 export interface MinimaxSearchReport {
   readonly depth: number;
   readonly maxDepth: number;
+  readonly nodeCapped: boolean;
   readonly nodes: number;
+  readonly reused?: number;
   readonly elapsedMs: number;
   readonly timedOut: boolean;
 }
@@ -44,6 +47,7 @@ export function mctsInfoText(report: MctsSearchReport): string {
     `节点 ${formatCount(report.nodes)}`,
     `用时 ${Math.round(report.elapsedMs)} 毫秒`,
   ];
+  if (report.reused) parts.push(`沿用 ${formatCount(report.reused)} 次`);
   const selectedVisits = report.selectedVisits;
   const hasShare = selectedVisits !== null && report.iterations > 0;
   if (hasShare) {
@@ -64,7 +68,8 @@ export function minimaxInfoText(report: MinimaxSearchReport): string {
   return (
     `Minimax · 深度 ${report.depth}/${report.maxDepth}，` +
     `节点 ${formatCount(report.nodes)}，` +
+    (report.reused ? `沿用 ${formatCount(report.reused)} 条搜索记录，` : '') +
     `用时 ${Math.round(report.elapsedMs)} 毫秒。` +
-    (report.timedOut ? '已达时间上限。' : '')
+    (report.nodeCapped ? '已达节点上限。' : report.timedOut ? '已达时间上限。' : '')
   );
 }

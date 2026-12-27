@@ -1,36 +1,19 @@
 import { moveAt, resolveGrid, type Grid } from '../grid';
-import { asBoardId, asCellId, type Move, type Settings, type SettingValue } from '../types';
+import { asBoardId, asCellId, type Move, type Settings } from '../types';
 
-export const OPENING_PRESETS = [
-  { value: '*', label: '不限' },
-  { value: 'center', label: '中央宫' },
-  { value: 'corner', label: '四角宫' },
-  { value: 'edge', label: '最外圈宫' },
-  { value: 'centers', label: '每宫中央格' },
-  { value: 'corners', label: '每宫四角格' },
-  { value: 'corner-centers', label: '角宫中央格' },
-  { value: 'center-sides', label: '中央宫边格' },
+export const ANY_OPENING = { firstBoards: '*', firstCells: '*' } as const;
+
+export const OPENING_PATTERNS = [
+  { value: '*', label: '任意' },
+  { value: 'center', label: '中央' },
+  { value: 'corner', label: '四角' },
+  { value: 'side', label: '边' },
+  { value: 'edge', label: '外圈' },
 ] as const;
 
-export function customOpening(grid: Grid, masks: readonly number[]): string {
-  return `${grid.cols}x${grid.rows}:${masks.join(',')}`;
-}
+type Pattern = typeof OPENING_PATTERNS[number]['value'];
 
-export function openingMasks(grid: Grid, value: SettingValue = '*'): number[] {
-  const { cols, rows, cells } = grid;
-  const full = (1 << cells) - 1;
-  if (typeof value !== 'string') throw Error('请选择第一步可落子的位置。');
-  if (value.includes(':')) {
-    const [size, body, rest] = value.split(':');
-    if (size !== `${cols}x${rows}`) throw Error('第一步限制与棋盘尺寸不符。请重新选格，或恢复原来的行列数。');
-    const masks = body!.split(',');
-    if (rest !== undefined || masks.length !== cells || masks.some(n => !/^\d+$/.test(n) || Number(n) > full)) {
-      throw Error('第一步包含无效位置，请重新选格。');
-    }
-    return masks.map(Number);
-  }
-
-  if (value === '*') return new Array<number>(cells).fill(full);
+function areas({ cols, rows, cells }: Grid): Record<Pattern, number> {
   let edge = 0, corner = 0, center = 0;
   for (let i = 0; i < cells; i++) {
     const x = i % cols, y = Math.floor(i / cols);
@@ -40,25 +23,38 @@ export function openingMasks(grid: Grid, value: SettingValue = '*'): number[] {
     if (outerX && outerY) corner |= 1 << i;
     if (Math.abs(2 * x + 1 - cols) <= 1 && Math.abs(2 * y + 1 - rows) <= 1) center |= 1 << i;
   }
-  const pick = (boards: number, allowed = full) =>
-    Array.from({ length: cells }, (_, b) => boards & (1 << b) ? allowed : 0);
-  switch (value) {
-    case 'center': return pick(center);
-    case 'corner': return pick(corner);
-    case 'edge': return pick(edge);
-    case 'centers': return pick(full, center);
-    case 'corners': return pick(full, corner);
-    case 'corner-centers': return pick(corner, center);
-    case 'center-sides': return pick(center, (edge ^ corner) || edge);
-    default: throw Error('无法识别第一步限制，请重新选择。');
-  }
+  return { '*': (1 << cells) - 1, center, corner, side: (edge ^ corner) || edge, edge };
 }
 
-export function parseOpening(value: SettingValue, grid: Grid): {
+export function customOpening(grid: Grid, masks: readonly number[]) {
+  return { firstBoards: '*', firstCells: `${grid.cols}x${grid.rows}:${masks.join(',')}` };
+}
+
+// 棋盘和单宫同形。组合只需两个掩码，逐宫编辑另存每宫的掩码。
+export function openingMasks(grid: Grid, values: Settings): number[] {
+  const { firstBoards = '*', firstCells = '*' } = values;
+  if (typeof firstCells !== 'string' || typeof firstBoards !== 'string') throw Error('请选择首步可落子的宫和格。');
+  const area = areas(grid);
+  if (firstCells.includes(':')) {
+    if (firstBoards !== '*') throw Error('逐宫选格时不能再限定宫。');
+    const [size, body, rest] = firstCells.split(':');
+    if (size !== `${grid.cols}x${grid.rows}`) throw Error('首步限制与棋盘尺寸不符。请重新选格，或恢复原来的行列数。');
+    const masks = body!.split(',');
+    if (rest !== undefined || masks.length !== grid.boards || masks.some(n => !/^\d+$/.test(n) || Number(n) > area['*'])) {
+      throw Error('首步包含无效位置，请重新选格。');
+    }
+    return masks.map(Number);
+  }
+  if (!Object.hasOwn(area, firstBoards) || !Object.hasOwn(area, firstCells)) throw Error('无法识别首步限制，请重新选择。');
+  const boards = area[firstBoards as Pattern], cells = area[firstCells as Pattern];
+  return Array.from({ length: grid.boards }, (_, b) => boards & (1 << b) ? cells : 0);
+}
+
+export function parseOpening(values: Settings, grid: Grid): {
   moves: readonly Move[] | null; error: string | null;
 } {
   let masks;
-  try { masks = openingMasks(grid, value); }
+  try { masks = openingMasks(grid, values); }
   catch (error) { return { moves: null, error: (error as Error).message }; }
   if (masks.every(mask => mask === (1 << grid.cells) - 1)) return { moves: null, error: null };
   const moves: Move[] = [];
@@ -67,14 +63,18 @@ export function parseOpening(value: SettingValue, grid: Grid): {
       if (masks[b]! & (1 << c)) moves.push(moveAt(asBoardId(b), asCellId(c)));
     }
   }
-  return moves.length ? { moves, error: null } : { moves: null, error: '请为第一步至少选择一个格子。' };
+  return moves.length ? { moves, error: null } : { moves: null, error: '首步至少要有一个可选格。' };
 }
 
-export function openingLabel(values: Settings, raw: string): string {
-  const pattern = OPENING_PRESETS.find(p => p.value === raw);
-  if (pattern) return raw === '*' ? '第一步不限' : '第一步限' + pattern.label;
+export function openingLabel(values: Settings): string {
+  const board = OPENING_PATTERNS.find(p => p.value === values['firstBoards']);
+  const cell = OPENING_PATTERNS.find(p => p.value === values['firstCells']);
+  if (board && cell) {
+    if (board.value === '*' && cell.value === '*') return '首步不限';
+    return `首步限${board.label}宫的${cell.label}格`;
+  }
   let grid;
-  try { grid = resolveGrid(values); } catch { return '第一步待设置'; }
-  const { moves, error } = parseOpening(raw, grid);
-  return error ? '第一步待设置' : moves ? `第一步可选 ${moves.length} 格` : '第一步不限';
+  try { grid = resolveGrid(values); } catch { return '首步待设置'; }
+  const { moves, error } = parseOpening(values, grid);
+  return error ? '首步待设置' : moves ? `首步可选 ${moves.length} 格` : '首步不限';
 }

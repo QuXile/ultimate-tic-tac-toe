@@ -1,7 +1,17 @@
-import type { Grid } from '../grid';
+import { MAX_MOVES, type Grid } from '../grid';
 import type { AIFactory, Rule } from '../rule';
 import { checkSettings } from '../settings';
-import type { Player, Rng, SettingDef, Settings } from '../types';
+import type { SearchProfile } from './strategy';
+import type { Player, SettingDef, Settings } from '../types';
+
+// 浏览器可能延后强制终止忙碌的线程。支持共享内存时也在每批搜索间主动退出。
+export const searchControl = {
+  stop: undefined as Int32Array | undefined,
+  get cancelled() { return !!this.stop && !!Atomics.load(this.stop, 0); },
+  check() {
+    if (this.cancelled) throw new Error('搜索已取消');
+  },
+};
 
 export function gridOf(state: unknown): Grid {
   return (state as { grid: Grid }).grid;
@@ -35,23 +45,41 @@ export function readSwitch(settings: Settings, key: string, fallback: boolean): 
 }
 
 export const AI_LEVELS = [
-  { label: '快速', ms: 120 },
-  { label: '常规', ms: 600 },
-  { label: '深思', ms: 3000 },
+  { label: '初级', iterations: 128, depth: 2, nodeLimit: 0, visits: 4, valueVisits: 7 },
+  { label: '中级', iterations: 16_384, depth: 8, nodeLimit: 150_000, visits: 16, valueVisits: 96 },
+  { label: '高级', iterations: 524_288, depth: 14, nodeLimit: 1_000_000, visits: 64, valueVisits: 768 },
+  { label: '极致', iterations: 8_000_000, depth: MAX_MOVES, nodeLimit: 256_000_000, visits: 16_384, valueVisits: 16_384 },
 ] as const;
+
+export const POLICY_EXPLORATION = 1.5;
+export function levelSettings(level: typeof AI_LEVELS[number], profile: SearchProfile, heads?: 'dual' | 'value'): Settings {
+  const easy = level.label === AI_LEVELS[0].label;
+  const points = profile.strategy === 'points' || profile.strategy === 'cross';
+  if (heads) return {
+    budget: 'work', mode: 'puct', visits: heads === 'value' ? level.valueVisits : level.visits,
+    exploration: heads === 'value' ? .45 : POLICY_EXPLORATION,
+    temperature: easy && heads === 'dual' ? (points ? 1.5 : 2) : 0,
+  };
+  return {
+    budget: 'work', depth: level.depth, nodeLimit: level.nodeLimit,
+    iterations: easy && points ? 448 : level.iterations, temperature: 0,
+  };
+}
+
 export const NORMAL = AI_LEVELS[1];
-export const SEARCH_MS_MAX = 120_000;
+export const STRONGEST = AI_LEVELS[3];
+export const SEARCH_MS_MAX = 600_000;
 export const TEMPERATURE = { key: 'temperature', label: '温度', type: 'float', default: 0, min: 0, max: 10 } as const;
 
-const time = { key: 'timeLimitMs', default: NORMAL.ms, min: 1, max: SEARCH_MS_MAX };
+const time = { key: 'timeLimitMs', default: 600, min: 1, max: SEARCH_MS_MAX };
 
-export function searchSettings(work: BudgetSpec, label: string, unit: string, description: SettingDef['description']): SettingDef[] {
+export function searchSettings(unit: string, ...limits: SettingDef[]): SettingDef[] {
   return [
     {
-      key: 'budget', label: '搜索上限', type: 'select', default: 'time',
+      key: 'budget', label: '搜索上限', type: 'select', default: 'work',
       options: [
-        { value: 'time', label: '按时间自动' },
         { value: 'work', label: '固定' + unit },
+        { value: 'time', label: '按时间自动' },
         { value: 'both', label: '时间和' + unit },
       ],
     },
@@ -59,36 +87,20 @@ export function searchSettings(work: BudgetSpec, label: string, unit: string, de
       ...time, label: '每步限时（毫秒）', type: 'int', visibleWhen: s => s['budget'] !== 'work',
       description: (_, s) => s['budget'] === 'both'
         ? '达到任一上限即停止。'
-        : `按设备和局面调整${unit}。只剩一种走法或已知结果时可提前结束。`,
+        : `按设备和局面调整${unit}。达到搜索量上限、只剩一种走法或已知结果时可提前结束。`,
     },
-    { ...work, label, type: 'int', visibleWhen: s => s['budget'] !== 'time', description },
+    ...limits.map(field => ({ ...field, visibleWhen: (s: Settings) => s['budget'] !== 'time' })),
   ];
 }
 
 export function searchBudget(settings: Settings, work: BudgetSpec) {
-  const mode = settings['budget'] ?? 'time';
+  const mode = settings['budget'] ?? 'work';
   return {
     amount: mode === 'time' ? work.max : readBudget(settings, work),
     timeLimitMs: mode === 'work' ? 0 : readBudget(settings, time),
   };
 }
 
-export function resolveAiSettings(factory: AIFactory, stored: Settings | undefined): Settings {
-  return checkSettings(factory.settings(), stored ?? {}).values;
-}
-
-export function softmaxSelect<T>(items: readonly T[], scores: readonly number[], temperature: number, rng: Rng): T {
-  if (!items.length) throw new Error('没有候选项');
-  if (items.length !== scores.length) throw new Error('候选项和分数数量不一致');
-  let best = 0;
-  for (let i = 1; i < scores.length; i++) if (scores[i]! > scores[best]!) best = i;
-  if (temperature <= 0 || items.length === 1) return items[best]!;
-  const max = scores[best]!;
-  const weights = scores.map(score => Math.exp((score - max) / temperature));
-  let remaining = rng.next() * weights.reduce((sum, weight) => sum + weight, 0);
-  for (let i = 0; i < weights.length; i++) {
-    remaining -= weights[i]!;
-    if (remaining < 0) return items[i]!;
-  }
-  return items[best]!;
+export function resolveAiSettings(factory: AIFactory, stored: Settings = {}): Settings {
+  return checkSettings(factory.settings(), stored).values;
 }

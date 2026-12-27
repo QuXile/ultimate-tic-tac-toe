@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import type { RequestListener } from 'node:http';
 import { isMainThread } from 'node:worker_threads';
+import { isolationHeaders } from './headers';
 import { createRooms } from './middleware';
 import { listener, tlsFiles } from './listener';
 import { adapters } from './adapters';
@@ -36,14 +37,14 @@ function serve(): void {
       return res.writeHead(403).end();
     }
     const path = req.url?.split('?')[0] ?? '';
-    if (path === '/room') return rooms.handle(req, res);
+    if (path === rooms.path) return rooms.handle(req, res);
     if (path.startsWith('/models/') && req.method === 'GET') {
       const file = assets.get(path.slice('/models/'.length));
       if (file) return serveModel(file, res);
     }
     const file = path === '/' || path === '/index.html' ? (desktopOwner(req) ? owner : index) : files.get(path);
     if (req.method !== 'GET' || !file) return res.writeHead(404).end();
-    res.writeHead(200, { 'Content-Type': file.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    res.writeHead(200, { ...isolationHeaders, 'Content-Type': file.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
     res.end(file.data);
   };
   const network = desktop ? new DesktopLan(servePage) : listener(servePage, tlsFiles());

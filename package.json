@@ -13,14 +13,19 @@
     "dev": "pnpm --filter @uttt/web dev",
     "start": "pnpm --filter @uttt/web lan",
     "lan": "pnpm --filter @uttt/web lan",
+    "build:search": "node packages/core/native/build.mjs",
     "build:web": "pnpm --filter @uttt/web build",
     "build:windows": "pnpm --filter @uttt/web build:windows",
     "release:build": "pnpm --filter @uttt/web run build:windows -Release",
     "preview": "pnpm build:web && pnpm --filter @uttt/web exec vite preview",
     "check:web": "pnpm --filter @uttt/web check",
-    "verify": "pnpm typecheck && pnpm check:web && pnpm test && pnpm --filter @uttt/web exec vite build --mode lan",
-    "report": "node tools/bench.mjs",
-    "tune": "node tools/duel.mjs"
+    "verify": "node packages/core/native/build.mjs --check && pnpm typecheck && pnpm check:web && pnpm test && node --test packages/core/training/native.test.mjs && pnpm --filter @uttt/web exec vite build --mode lan",
+    "report": "node apps/web/bench/report.mjs",
+    "tune": "node apps/web/bench/duel.mjs",
+    "bench:model": "node apps/web/bench/models.mjs",
+    "ai": "node packages/core/training/cli.mjs",
+    "games": "node packages/core/training/cli.mjs games",
+    "dataset": "node packages/core/training/cli.mjs prepare"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

@@ -1,6 +1,7 @@
 import type { ModelSet } from '../models/catalog';
 import { ROOT_BRANCH, branchLength, descendantsOf, isTrial, isTrialName, saveArchive, unpack, type Archive, type Player, type RoomOptions, type Seat, type Seats, type SavedGame, type SessionProgress, type Settings } from '@uttt/core';
 
+export const ROOM_PATH = '/room/v2';
 export const HOST = 1;
 export const MAX_MEMBERS = 64;
 export const MAX_NAME = 12;

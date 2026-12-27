@@ -28,7 +28,6 @@
   --board-line: #d3dcdf;
   --cell-last-bg: #fff3cc;
   --cell-last-ring: #cb951e;
-  --board-locked-scrim: #3753601c;
   --stone-ghost-opacity: .22;
   --track-bg: var(--surface-3);
   --track-real: var(--accent);
@@ -100,7 +99,6 @@
   --board-line: #41525c;
   --cell-last-bg: #493f24;
   --cell-last-ring: #deb64e;
-  --board-locked-scrim: #030d144d;
   --scrim: #03090da6;
 }
 
@@ -110,6 +108,8 @@ input, select, textarea { accent-color: var(--accent); }
 select { cursor: pointer; }
 select:disabled { cursor: default; opacity: .8; }
 svg { flex-shrink: 0; }
+#app[role="alert"] { max-width: 30em; margin: 18vh auto; padding: 24px; }
+
 html,
 body {
   margin: 0;
@@ -174,6 +174,8 @@ button.danger:hover:not(:disabled) {
 
 input[type='number'],
 input[type='text'],
+input[type='search'],
+textarea,
 select {
   font: inherit;
   padding: 5px 9px;
@@ -299,6 +301,26 @@ button[aria-expanded=true] > .chevron { transform: rotate(180deg); }
   box-shadow: 0 1px 3px #162c3517, 0 0 0 1px #162c3506;
 }
 .segments button[aria-pressed=true]:hover:not(:disabled) { background: transparent; }
+input.toggle {
+  appearance: none; cursor: pointer; width: 36px; height: 21px; margin: 1px 0;
+  border-radius: 11px; background: color-mix(in srgb, var(--fg-2) 64%, var(--surface));
+  transition: background-color var(--dur), box-shadow var(--dur);
+}
+input.toggle::after {
+  content: ''; display: block; margin: 3px; width: 15px; height: 15px;
+  background: white; border-radius: 50%; box-shadow: 0 1px 2px #14242e26;
+  transition: transform var(--reveal) var(--settle);
+}
+@media (hover: hover) {
+  .switch:has(label:hover) input.toggle:enabled, input.toggle:enabled:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
+}
+input.toggle:checked { background: var(--primary); }
+input.toggle:checked::after { transform: translateX(15px); }
+@media (pointer: coarse) {
+  input.toggle { width: 39px; height: 24px; border-radius: 12px; }
+  input.toggle::after { width: 18px; height: 18px; }
+}
+
 .field-list { display: grid; min-width: 0; }
 .field-list > :not(:first-child) { margin-top: var(--field-gap, 14px); }
 .pattern-detail { display: grid; align-content: start; gap: 12px; }

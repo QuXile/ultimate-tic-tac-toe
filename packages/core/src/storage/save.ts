@@ -1,12 +1,12 @@
 import {
   MAX_THINKING_MS, assertArchive, branchPath, pruneNotes, type Archive, type Option,
 } from '../archive';
-import { maxMovesOf, position } from '../fold';
+import { declaredMaxMoves, position } from '../fold';
 import type { AnyRule } from '../rule';
 import { checkSettings } from '../settings';
 import type { Player, Seats, SettingDef, Settings } from '../types';
 
-export const SAVE_FORMAT = { format: 'ultimate-tic-tac-toe', formatVersion: 1 } as const;
+export const SAVE_FORMAT = { format: 'ultimate-tic-tac-toe', formatVersion: 2 } as const;
 
 type Step = [move: string, player: Player, seats: number, ms: number | null, branches: readonly string[]];
 
@@ -41,6 +41,7 @@ export function unpack(file: SavedGame): Archive {
   const { archive, history } = file;
   if (!Array.isArray(history) || !Array.isArray(archive?.levels)) throw new Error('棋谱不完整');
   const pairs = [archive.config.seats, ...history];
+  if (pairs.some(pair => !Array.isArray(pair) || pair.length !== 2)) throw new Error('存档中的座位无效');
   const levels = archive.levels.map(steps => ({
     options: steps.map<Option>(step => {
       if (!Array.isArray(step) || step.length !== 5) throw new Error('走法不完整');
@@ -71,6 +72,7 @@ export function validateArchive(rule: AnyRule, archive: Archive): Archive {
   }
   checkValues(rule.settings(), config.settings);
   const grid = rule.grid(config.settings);
+  if (config.maxMoves !== declaredMaxMoves(rule, rule.create(config.settings), grid)) throw new Error('存档步数上限与规则不符');
   if (levels.length > config.maxMoves || levels.length > grid.boards * grid.cells) {
     throw new Error('棋谱超出步数上限');
   }
@@ -88,8 +90,7 @@ export function validateArchive(rule: AnyRule, archive: Archive): Archive {
   }
   for (const { name } of branches) {
     const path = branchPath(archive, name);
-    const state = position(rule, archive, grid, path.length, path);
-    if (path.length > maxMovesOf(rule, archive, grid, state)) throw new Error('分支超出步数上限');
+    position(rule, archive, grid, path.length, path);
   }
   return archive;
 }

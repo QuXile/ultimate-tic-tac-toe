@@ -6,7 +6,7 @@ import {
 import { createBranch, deleteBranch, jumpTo, play, setSeats, switchBranch, undoPlan, undoTo } from './edit';
 import { branchEndPosition, position } from './fold';
 import { createRng } from './rng';
-import { standardRule as rule } from './rules';
+import { gameRule as rule } from './rules';
 import { ai, grid, human, line, must } from './test/game';
 import { mv } from './test/mv';
 
