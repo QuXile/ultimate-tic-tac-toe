@@ -242,7 +242,7 @@ def settings(args):
         "web-duel": "openings workers model level",
         "solve": "exclude",
         "train": ("arch width depth heads dataset played seed batch epochs patience rates weight valueWeight "
-                  "selectionValue amp capture parent role teachers distill solved branches search target mix mixValue"),
+                  "selectionValue amp capture parent role teachers distill solved branches saveDrawWeight search target mix mixValue mixPolicy"),
         "evaluate": "model compare holdout solved",
         "benchmark": "model",
         "parity": "model",
@@ -307,6 +307,9 @@ def settings(args):
     if task == "train":
         if bool(cfg.get("teachers")) != bool(cfg.get("distill")) or not 0 <= cfg.get("distill", 0) <= 1:
             raise ValueError("蒸馏请同时指定 teachers 和 0 到 1 之间的 distill")
+        for option, source in (("mixPolicy", "mix"), ("mixValue", "mix"), ("saveDrawWeight", "solved")):
+            if option in cfg and (not cfg.get(source) or not 0 <= cfg[option] < float("inf")):
+                raise ValueError(f"{option} 需要 {source} 数据和非负权重")
         if cfg["heads"] == "value":
             if cfg["arch"] != "graph-v1":
                 raise ValueError("纯价值训练请指定 --set arch=graph-v1")

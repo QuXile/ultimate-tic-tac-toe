@@ -113,9 +113,11 @@ def training_set(data, cfg):
         wp[ids] = torch.where(proof == -1, 0., wp[ids]*2)
     pool = np.arange(n)
     size = n
+    save_draw = torch.zeros_like(proved_rows)
     for key in cfg.get("solved", []):
         path = folder(key)
         ids, frames, v, p, critical = solved(path, data)
+        can_hold = critical & (v[:, 1] > 0)
         if read(path / "config.json").get("extra", 0):
             if cfg.get("mix") or len(values) > n:
                 raise ValueError("扩展分支与自弈分开训练")
@@ -123,17 +125,21 @@ def training_set(data, cfg):
             data.frames["train"] = torch.cat((data.packed("train"), frames))
             values = torch.cat((values, v))
             policies = torch.cat((policies, p))
+            save_draw = torch.cat((save_draw, can_hold))
             wp = torch.cat((wp, critical.float()))
             wv = torch.cat((wv, torch.full_like(critical, cfg["valueWeight"], dtype=torch.float)))
         else:
             if not torch.equal(frames, data.packed("train")[ids]):
                 raise ValueError("求解局面错位")
             proved_rows[ids] = True
+            save_draw[ids] = can_hold
             values[ids] = v
             old = policies[ids] * (p > 0)
             total = old.sum(1, keepdim=True)
             mixed = torch.where(total > 0, .85 * old / total.clamp_min(1e-8) + .15 * p, p)
             policies[ids[critical]] = mixed[critical]
+    if "saveDrawWeight" in cfg:
+        wp[save_draw] *= cfg["saveDrawWeight"]
     if cfg.get("mix"):
         path = folder(cfg["mix"])
         _, frames, v, p, counts = selfplay_targets(data, path)
@@ -150,7 +156,7 @@ def training_set(data, cfg):
         w = counts.float().sqrt().clamp(max=4)
         if len(w):
             w /= w.mean(0).clamp_min(1e-8)
-        wp = torch.cat((wp, w[:, 1]))
+        wp = torch.cat((wp, w[:, 1] * cfg.get("mixPolicy", 1)))
         wv = torch.cat((wv, w[:, 0] * cfg.get("mixValue", .55)))
 
     def order(epoch):
