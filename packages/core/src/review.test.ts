@@ -4,7 +4,7 @@ import { presetSettings } from './presets';
 import { gameRule } from './rules';
 import { estimateMoves, prove, ratingIds } from './ai/review';
 import { calibrateMcts, calibrationFor } from './ai/calibration';
-import { calibrateAnalysis, retainProofs, assessMove, assessMoves, combineRatings, propagateProofs, type Estimates, type Proof } from './review';
+import { projectAnalysis, retainProofs, assessMove, assessMoves, combineRatings, propagateProofs, type Estimates, type Proof } from './review';
 
 function replay(moves: number[], preset = 'standard-default') {
   const root = gameRule.create(presetSettings(preset));
@@ -27,7 +27,7 @@ it('反推取对手所有应手的最优结果，只更新本分支的连续实�
   const c = step([[0,1],[1,1,3]], [.2]);
   const [first, second] = propagateProofs([a,b,c], policy);
   expect(second).toMatchObject({ grade: 'equal', exact: true, loss: null, analysis: { proved: 2 },
-    actual: { id: 0, propagated: true, score: 0, steps: undefined, estimate: .9 } });
+    actual: { id: 0, propagated: true, score: 0, steps: { lower: 2, upper: 4 }, estimate: .9 } });
   expect(first).toMatchObject({ grade: 'best', exact: true, loss: 0, actual: { score: 1, estimate: .1 } });
   expect(first!.choices[0]!.actual).toBe(first!.actual);
   expect(first!.choices[1]).toMatchObject({ grade: 'blunder', actual: { score: .5, steps: 8 } });
@@ -56,7 +56,8 @@ it('反推可为已证实着补步数，胜快负慢且计入本手，未知的�
   expect(b).toMatchObject({ actual: { steps: 4, propagated: true }, analysis: { proved: 2 } });
   expect(a).toMatchObject({ actual: { steps: 7 }, analysis: { proved: 1 } });
   expect(loss.actual.steps).toBeUndefined();
-  expect(propagateProofs([loss, step([[1,1,3],[0,1]])], policy)[0]).toBe(loss);
+  expect(propagateProofs([loss, step([[1,1,3],[0,1]])], policy)[0]!.actual.steps).toEqual({ lower: 2, upper: 4 });
+  expect(propagateProofs([loss, step([[1,1,3],[0,1]])], { ...policy, distances: false })[0]).toBe(loss);
   expect(propagateProofs([loss, step([[0,1],[1,1,1]])], policy)[0]!.actual.steps).toBe(2);
 });
 
@@ -64,11 +65,14 @@ it('反推区分等长保和、已证不等长和尚未算出，重评仍保留�
   const draw = step([[.5,.5]]);
   const after = (bounds: Proof['bounds']) => propagateProofs([draw, step(bounds)], policy)[0]!;
   expect(after([[.5,.5,2],[.5,.5,2],[0,0]]).actual.steps).toBe(3);
-  expect(after([[.5,.5,2],[0,.5]])).toBe(draw);
+  expect(after([[.5,.5,2],[0,.5]]).actual.steps).toEqual({ draws: [3], complete: false });
   const varied = after([[.5,.5,2],[.5,.5,4],[0,.5]]);
-  expect(varied.actual.steps).toBeNull();
-  expect(after([[.5,.5,null]]).actual.steps).toBeNull();
-  expect(retainProofs(draw.analysis, varied.analysis).choices[0]!.steps).toBeNull();
+  expect(varied.actual.steps).toEqual({ draws: [3,5], complete: false });
+  const full = after([[.5,.5,{ draws: [2,4,8], complete: true }]]);
+  expect(full.actual.steps).toEqual({ draws: [3,5,9], complete: true });
+  expect(projectAnalysis(full.analysis, false, false).choices[0]!.steps).toBeUndefined();
+  expect(retainProofs(varied.analysis, full.analysis).choices[0]!.steps).toEqual(full.actual.steps);
+  expect(() => retainProofs(varied.analysis, step([[.5,.5,3]]).analysis)).toThrow('矛盾');
 });
 
 it('最优角标保留全部并列，只有能区分步数的胜着或全败时最长的抵抗才标记', () => {
@@ -79,6 +83,12 @@ it('最优角标保留全部并列，只有能区分步数的胜着或全败时�
   expect(marked([[0,0,2],[0,0,4],[0,0]])).toEqual([]);
   expect(marked([[1,1,3],[1,1,3]])).toEqual([]);
   expect(marked([[.5,.5,3],[.5,.5,5]])).toEqual([]);
+  const a = { lower: 3, upper: 5 }, b = { lower: 7, upper: 9 };
+  expect(marked([[1,1,a],[1,1,b],[1,1,11],[0,0]])).toEqual([[0,'fastest']]);
+  expect(marked([[0,0,a],[0,0,b]])).toEqual([[1,'longest']]);
+  expect(marked([[1,1,a],[1,1,5]])).toEqual([]);
+  expect(marked([[0,0,b],[0,0,9]])).toEqual([]);
+  expect(retainProofs(step([[1,1,a]]).analysis, step([[1,1,{lower:5, upper:0}]]).analysis).choices[0]!.steps).toBe(5);
 });
 
 it('同一父局面可以有两个胜着，剩余落点保和，截断不伪造终局', () => {
@@ -87,9 +97,14 @@ it('同一父局面可以有两个胜着，剩余落点保和，截断不伪造�
   const partial = combineRatings(ids, prove(s, 1), empty, 0);
   expect(assessMove(partial, 23, policy)).toMatchObject({ exact: false, grade: 'unrated', loss: null });
   const result = combineRatings(ids, prove(s, 2_000_000), empty, 0);
+  const outcome = prove(s, 2_000_000, 0, false);
+  expect(outcome.nodes).toBeLessThan(result.nodes);
+  for (const c of result.choices) expect(outcome.bounds[c.id]).toEqual([c.score, c.score, undefined]);
   expect(result.proved).toBe(6);
   expect(result.choices.filter(c => c.score === 1).map(c => [c.id, c.steps])).toEqual([[18, 3], [23, 5]]);
-  expect(result.choices.find(c => c.id === 20)).toMatchObject({ exact: true, steps: null });
+  expect(result.choices.find(c => c.id === 20)).toMatchObject({ exact: true, steps: { draws: [8,9,10,11,12,13,14,15,16,17,18,19], complete: true } });
+  const sample = prove(s, 50_000).bounds[20]?.[2];
+  expect(sample).toMatchObject({ draws: expect.arrayContaining([8]), complete: false });
   expect(assessMove(result, 23, policy)).toMatchObject({ exact: true, grade: 'best', loss: 0 });
   expect(assessMove(result, 20, policy)).toMatchObject({ exact: true, grade: 'blunder', loss: .5 });
 });
@@ -232,7 +247,7 @@ it('两轮校准共用同一批原始模拟，重评保留终局证明与步数'
   const estimates = await estimateMoves(state, settings, method, 0, 831);
   const ids = ratingIds(state);
   const raw = combineRatings(ids, undefined, estimates, 0);
-  const calibrated = calibrateAnalysis(raw);
+  const calibrated = projectAnalysis(raw, true, true);
   for (const c of calibrated.choices) {
     expect(c.rawRates).toBe(estimates.values[c.id]?.rates);
     expect(c.score).toBeCloseTo(c.rates![0] + c.rates![1] / 2);

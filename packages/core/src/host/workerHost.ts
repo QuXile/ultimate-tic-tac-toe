@@ -268,13 +268,13 @@ export class WorkerRatingHost {
     this.#model = model;
   }
 
-  async analyze(state: Position, { method, proofNodes, share }: RatingOptions, ms: number) {
+  async analyze(state: Position, { method, proofNodes, share, distances }: RatingOptions, ms: number) {
     const start = performance.now(), origin = performance.timeOrigin + start;
     const ids = ratingIds(state);
     const solve = async () => {
       if (!proofNodes) return immediateProof(state);
       const result = await this.#solver.send({
-        rating: 'prove', state, nodes: proofNodes, until: ms ? origin + ms * (share || 1) : 0,
+        rating: 'prove', state, nodes: proofNodes, distances, until: ms ? origin + ms * (share || 1) : 0,
       }).result;
       if (!result || result === true) throw Error('分析已取消。');
       return result;
@@ -285,14 +285,14 @@ export class WorkerRatingHost {
         return bound && bound[0] === bound[1];
       });
       const result = await this.#estimator.send({
-        rating: 'estimate', state, method, settings: this.settings, until: ms ? origin + ms : 0, weakOnly,
+        rating: 'estimate', state, method, distances, settings: this.settings, until: ms ? origin + ms : 0, weakOnly,
       }).result;
       if (!result || result === true) throw Error('分析已取消。');
       return result;
     };
     const proof = solve();
     const [bounds, estimates] = await Promise.all([proof, share ? proof.then(estimate) : estimate()]);
-    return combineRatings(ids, bounds, estimates, performance.now() - start);
+    return combineRatings(ids, bounds, estimates, performance.now() - start, distances);
   }
 
   dispose() {

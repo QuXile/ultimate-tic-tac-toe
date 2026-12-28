@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatCount, formatElapsed } from '@uttt/core';
   import { ratings, type RatedStep } from '../ai/ratings.svelte';
-  import { timeLabel } from '../ai/ratingSettings';
+  import { solverInfo, timeLabel } from '../ai/ratingSettings';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
   import { prefs } from '../prefs.svelte';
@@ -19,6 +19,7 @@
   const entry = $derived(ratings.entries[step - 1]);
   const total = $derived(ratings.limit);
   const raw = $derived(prefs.rating);
+  const features = $derived(solverInfo(entry?.analysis.features ?? 0).filter(f => f.active).map(f => f.name));
   const search = $derived.by(() => {
     if (!entry) return '';
     const { units, weakUnits } = entry.analysis;
@@ -123,6 +124,13 @@
           <dl>
             <dt>初看与复查</dt><dd>{search || '无需估算'}</dd>
             <dt>终局求解</dt><dd>{entry.analysis.nodes ? formatCount(entry.analysis.nodes) + ' 个节点' : '未搜索'}</dd>
+            {#if entry.analysis.nodes}
+              <dt>启用优化</dt><dd>α–β 剪枝{features.length ? ' · ' + features.join(' · ') : ''}
+                {#if entry.analysis.searched && entry.analysis.searched < entry.choices.length}
+                  · 对称合并后搜索 {entry.analysis.searched} 个落点
+                {/if}
+              </dd>
+            {/if}
           </dl>
         {:else}
           <p>可以单独分析第 {step} 步，也可以一次分析本分支的全部落子。</p>

@@ -1,11 +1,11 @@
 <script lang="ts">
   import {
-    HINT_SETTINGS, LOSS_LIMITS, CALIBRATION_MIN, CALIBRATION_MAX, calibrationFor, formatCount, withDefaults,
+    HINT_SETTINGS, LOSS_LIMITS, CALIBRATION_MIN, CALIBRATION_MAX, calibrationFor, formatCount, proofFeatures, withDefaults,
     type Settings,
   } from '@uttt/core';
   import { game } from '../game.svelte';
   import { prefs } from '../prefs.svelte';
-  import { autoFields, checkedRating, engineFields, gradingFields, markFields, rateFields, ratingTime, timeLabel } from './ratingSettings';
+  import { autoFields, checkedRating, engineFields, gradingFields, markFields, rateFields, ratingTime, solverInfo, timeLabel } from './ratingSettings';
   import AppFields from '../settings/AppFields.svelte';
   import PresetPicker from '../settings/PresetPicker.svelte';
   import SettingsForm from '../settings/SettingsForm.svelte';
@@ -30,7 +30,9 @@
   function commit(changes: Settings) { prefs.setRating(changes); }
 
   const delay = (ms: number | null) => ms === null ? '手动' : !ms ? '立即' : ms / 1000 + ' 秒';
-  const timing = $derived(timeLabel(raw) + (raw['prove'] ? ' · 求解 ' + formatCount(Number(raw['proofNodes'])) + ' 节点' : ' · 仅估算'));
+  const goal = $derived(raw['goal'] === 'outcome' ? '仅胜负' : '胜负与步数');
+  const features = $derived(solverInfo(proofFeatures(game.position, Number(raw['proofNodes']))));
+  const timing = $derived(timeLabel(raw) + ' · ' + (raw['prove'] ? goal + ' · ' + formatCount(Number(raw['proofNodes'])) + ' 节点' : '不另行求解'));
   const algorithm = $derived(neural ? direct ? '直接预测' : '引导搜索 · 每个落点 ' + raw['visits'] + ' 次访问'
     : '每个落点 ' + formatCount(Number(raw['iterations'])) + ' 次' + (raw['calibrate'] && calibration ? ' · 开启校准' : ' · 原始比例'));
 </script>
@@ -57,7 +59,17 @@
   describe={timeLabel} onapply={commit}/>
 <SettingRow name="budget" title="用时与求解" icon="clock" summary={timing}>
   <SettingsForm defs={ratingTime} values={raw} validate={checkedRating} onapply={commit}/>
-  <p class="section-note">估算与求解结束后一起显示。更改计算量时会保留已有证明。固定计算量下的用时随设备和局面变化，加载模型也需要时间。</p>
+  {#if raw['prove']}
+    <details class="proof">
+      <summary>求解器优化<span>自动启用 {features.filter(f => f.active).length} 项</span></summary>
+      <p>所有规则都使用终局搜索和 α–β 剪枝。开局自动合并对称落点。额外优化按规则和节点上限匹配，独立于估算策略。</p>
+      {#each features as feature}
+        <div><b>{feature.name}</b><span class={{ active: feature.active }}>{feature.active ? '启用' : '条件不符'}</span></div>
+        <p>{feature.description}</p>
+      {/each}
+    </details>
+  {/if}
+  <p class="section-note">估算与求解结束后一起显示。调整计算量会保留已有证明。固定计算量下的用时随设备和局面变化。</p>
 </SettingRow>
 <SettingRow name="automation" title="自动分析" icon="history" summary={raw['propagate'] ? '反向更新证明结果' : '保留各步原始证明'}>
   {#snippet quick()}
@@ -100,6 +112,13 @@
 </div>
 
 <style>
+  .proof { padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+  .proof summary { cursor: pointer; font-weight: 600; }
+  .proof summary span { float: right; }
+  .proof div { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
+  .proof span, .proof p { color: var(--fg-2); font-weight: 400; font-size: var(--fs-xs); }
+  .proof p { margin: 4px 0 0; }
+  .proof .active, .proof summary span { color: var(--accent-strong); }
   .display { display: grid; min-width: 0; gap: 5px; border-top: 1px solid var(--line); padding-top: 14px; }
   select { font-size: var(--fs-sm); padding-inline: 8px; max-width: 44%; }
 </style>

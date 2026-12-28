@@ -1,3 +1,4 @@
+import { interval, drawLengths } from '../distance';
 import { MAX_MOVES } from '../grid/marks';
 import { compile, moveOf, outcomes, REQUEST_WORDS, writePosition, Field, type Position } from '../engine';
 import type { Rng } from '../types';
@@ -14,7 +15,9 @@ interface Engine {
   output(): number;
   setup(): void;
   search(exploration: number, batch: number, temperature: number, timed: number, path: number): number;
-  analyze(): number;
+  analyze(steps: number): number;
+  distances(): number;
+  neuralSteps(): void;
   evaluate(): number;
   candidates(neuralSearch: number, prior: number): number;
   neuralStart(seed: number, path: number, exploration: number, limit: number): number;
@@ -152,19 +155,32 @@ export function search(s: Position, job: SearchJob, work: number, rng: Rng | und
   return data;
 }
 
-export function reviewSearch(s: Position, work: number, limit: number) {
+const stepWords = 3 + Math.ceil(MAX_MOVES / 32);
+
+export function readDistance(engine: Engine, index = 0) {
+  const view = new Uint32Array(engine.memory.buffer, engine.distances() + index * stepWords * 4, stepWords);
+  if (view[0] || view[1]) return interval(view[0]!, view[1]!);
+  const lengths: number[] = [];
+  for (let i = 3; i < view.length; i++) {
+    for (let bits = view[i]!; bits; bits &= bits - 1) lengths.push(32 * (i - 2) - Math.clz32(bits & -bits));
+  }
+  return drawLengths(lengths, !!view[2]);
+}
+
+export function reviewSearch(s: Position, work: number, limit: number, distances: boolean) {
   searchControl.check();
   const engine = kernel();
   roots.delete(engine);
   const input = new Int32Array(engine.memory.buffer, engine.input(), REQUEST_WORDS);
-  writeSearch(input, s, 'estimate', work, 0);
+  writePosition(input, s);
+  input[Field.Work] = work;
   clock = now;
   deadline = limit;
-  const status = engine.analyze();
+  const status = engine.analyze(+distances);
   searchControl.check();
   if (status < 0) throw Error('当前局面无法分析。');
   if (!status) throw Error('分析内存不足，请调低计算上限。');
-  return new Int32Array(engine.memory.buffer, engine.output(), REPLY_WORDS);
+  return { data: new Int32Array(engine.memory.buffer, engine.output(), REPLY_WORDS), engine };
 }
 
 export function readChoices(data: Int32Array, n: number) {

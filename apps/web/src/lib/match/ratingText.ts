@@ -1,4 +1,5 @@
 import { GRADE_NAMES, LOSS_LIMITS, type Assessment, type RatingCandidate } from '@uttt/core';
+import { distanceLabel, separateLength } from '../decide/distance';
 import type { RatedStep } from '../ai/ratings.svelte';
 
 export function points(score?: number) {
@@ -16,11 +17,13 @@ export function outcome(c: RatingCandidate) {
   return c.score === 1 ? '胜' : c.score === 0 ? '负' : '和';
 }
 
-export function resultText(c: RatingCandidate) {
-  if (!c.exact) return outcome(c);
-  if (c.steps === null) return '必和 · 步数不一';
-  const label = '必' + outcome(c);
-  return c.steps ? c.steps + ' 步' + label : label + ' · 步数未定';
+export function resultText(c: RatingCandidate, compact = false) {
+  const label = outcome(c);
+  if (!c.exact) return label;
+  const length = distanceLabel(c.steps, 0, compact);
+  if (!length) return '必' + label;
+  if (separateLength(c.steps)) return compact ? '和 · ' + length : '必和 · ' + length;
+  return length + label;
 }
 
 export function tempoLabel(entry: Assessment) {
@@ -36,7 +39,7 @@ export function certainty(entry: Assessment) {
   const proof = actual.propagated ? '反推' : '已证';
   if (exact) return proof + ' ' + (loss && best ? resultText(best) + ' → ' : '') + resultText(actual);
   if (actual.exact) return proof + resultText(actual) + ' · 最优结果未定';
-  if (actual.propagated) return '反推' + outcome(actual) + ' · 结果未定';
+  if (actual.low === .5 || actual.high === .5) return proof + outcome(actual) + ' · 结果未定';
   if (entry.reason === 'symmetric') return '对称等价';
   if (entry.reason === 'shallow') return '复查未完成';
   if (entry.reason === 'flat') return '估分相同';

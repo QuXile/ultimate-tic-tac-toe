@@ -35,6 +35,7 @@ static constexpr int BOARDS = 25, MOVES = BOARDS * BOARDS;
 static constexpr int MATE = 1000000, INF = 2000000;
 enum Job { Minimax, Mcts, Policy, Estimate, Random, Label };
 enum Kernel { Standard, Scoring, General };
+enum ProofFeature { MacroProof = 1, PointProof = 2, CrossOrder = 4, Transpositions = 8, CrossBits = 16 };
 enum Restriction { Never, Line, AnyStuck, BothStuck, OwnLine, OtherLine, BothLines, OwnStuck, Owned, RivalOwned };
 enum Ownership { First, Last, Lead, Cancel, NoOwner };
 enum Metric { None, Score, Territory, Lines, Spanning, Fewer, Earlier, Macro };
@@ -68,6 +69,24 @@ struct Request {
         !localWeight && !crossK && fallback == 3 && (!ranking || ranking == Territory || ranking == Race))
       return target ? ClaimPlay : LinePlay;
     return CombinedPlay;
+  }
+
+  bool identity() const {
+    for (int i = 0; i < size(); ++i) if (routes[i] != i) return false;
+    return true;
+  }
+
+  // 精确证明只依赖实际规则和预算，不读取棋手或估算的启发策略。
+  int proofFeatures(int nodes) const {
+    const auto kind = profile();
+    int flags = size() <= 9 && nodes >= 4096 ? Transpositions : 0;
+    if (kind == LinePlay && owner == First && both(Line) && !ranking) flags |= MacroProof;
+    if (end && both(Never) && identity()) {
+      if (kind == PointsPlay) flags |= PointProof;
+      if (kind == CrossPlay) flags |= CrossOrder;
+    }
+    if (size() == 9 && k == 3 && crossK == k && !goalCross && !(goalScore && crossWeight)) flags |= CrossBits;
+    return flags;
   }
 
   bool valid() const {

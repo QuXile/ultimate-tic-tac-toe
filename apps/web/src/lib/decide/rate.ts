@@ -4,6 +4,7 @@ import {
   type FairnessTally, type ModelPrediction, type Player, type WinRateBudget,
 } from '@uttt/core';
 import type { AnalysisSnapshot } from '../ai/fairness';
+import { distanceLabel, distanceNote, separateLength } from './distance';
 import { playerName } from '../settings/format';
 import { ctxOf, hollowAt, type Snap } from './snap';
 
@@ -69,13 +70,14 @@ function reading(c: RatingCandidate | undefined, player: Player, preferProof: bo
   const useProof = proof && (preferProof || !c.rates);
   const rates = useProof ? proof : c.rates;
   if (!rates) return empty('未完成一轮估算', false);
-  const distance = c.steps === null ? '保和步数不唯一' : c.steps === undefined ? '步数未定' : '还需 ' + (c.steps - Number(!opening)) + ' 步';
+  const played = Number(!opening);
+  const distance = distanceLabel(c.steps, played);
   const proven = proof && (c.propagated ? '反推已证' : '已证') + ' · ' +
-    (proof[1] ? '必和' : proof[0] ? '先手必胜' : '后手必胜') + ' · ' + distance;
+    (proof[1] ? '必和' : proof[0] ? '先手必胜' : '后手必胜') + (distance ? ' · ' + (separateLength(c.steps) ? distance : '还需 ' + distance) : '');
   const estimate = c.rawRates ? '已校准' : c.first !== undefined && c.second === undefined ? '一次复查' : c.estimate === undefined && c.weak !== undefined ? '仅初看' : 'AI 估计';
   const label = useProof ? proven! : estimate + (proof ? ' · 另有证明' : '');
   const title = [
-    opening && '开局首选 · ' + opening, proven,
+    opening && '开局首选 · ' + opening, proven, proof && distanceNote(c.steps, played),
     c.rates && estimate + ' · ' + describe(c.rates),
     c.rawRates && '原始模拟 · ' + describe(c.rawRates),
     !proof && (c.high === .5 || c.low === .5) && '仅证明了结果范围，胜率仍为估计。',

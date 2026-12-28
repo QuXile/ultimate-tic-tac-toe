@@ -3,7 +3,7 @@ import { symmetricPositions, symmetryMask } from '../../mechanics/symmetry';
 import type { Rule } from '../../rule';
 import type { Rng } from '../../types';
 import { moveOf, type Position } from '../../engine';
-import { continuation, neuralCandidates, withSearchEngine } from '../wasm';
+import { continuation, neuralCandidates, readDistance, withSearchEngine } from '../wasm';
 import { searchControl } from '../util';
 import { graphEncoder, type GameGraph, type Predictor } from './graph';
 
@@ -17,6 +17,7 @@ interface Options {
   mode: 'policy' | 'puct' | 'evaluate';
   initialPrediction?: Awaited<ReturnType<typeof infer>>;
   probe?: number;
+  distances?: boolean;
 }
 
 function rates(data: Float64Array, current: number) {
@@ -142,13 +143,15 @@ export async function neuralSearch<S extends Position>(
       next = engine.neuralVisit(count, +hasPrior, value, draw, exploration, +more, +(mode === 'evaluate'));
       if (next === -2) throw new Error('搜索内存不足，请降低访问次数。');
       if (visit === options.probe && next !== -1) {
-        probe = rates(new Float64Array(engine.memory.buffer, engine.neuralRead(), 7), initial.current);
+        probe = rates(new Float64Array(engine.memory.buffer, engine.neuralRead(), 6), initial.current);
       }
     }
-    const data = new Float64Array(engine.memory.buffer, engine.neuralFinish(temperature), 7);
+    const data = new Float64Array(engine.memory.buffer, engine.neuralFinish(temperature), 6);
     rng.restore?.(data[5]!);
     const probabilities = rates(data, initial.current);
-    const steps = data[6]! < 0 ? null : data[6] || undefined;
+    const measure = data[2] && mode === 'evaluate' && options.distances !== false;
+    if (measure) engine.neuralSteps();
+    const steps = measure ? readDistance(engine) : undefined;
     if (options.probe && !probe && (data[2] || data[1] === options.probe)) probe = probabilities;
     return {
       move: moveOf(data[0]!, grid.cells), visits: data[1]!, reused, predictions,

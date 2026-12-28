@@ -12,7 +12,8 @@ EXPORT(search) int search(double exploration, int batch, double temperature, int
   return run(exploration, batch, temperature, timed);
 }
 
-EXPORT(analyze) int analyze() { return review::run(); }
+EXPORT(analyze) int analyze(int steps) { return review::run(steps); }
+EXPORT(distances) StepProof *distances() { return proofs; }
 
 EXPORT(candidates) int candidates(int neuralSearch, int prior) {
   grid.configure();
@@ -48,3 +49,8 @@ EXPORT(neuralVisit) int neuralVisit(int n, int hasPrior, double value, double dr
 }
 EXPORT(neuralFinish) double *neuralFinish(double temperature) { return neural::finish(temperature); }
 EXPORT(neuralRead) double *neuralRead() { return neural::read(); }
+EXPORT(neuralSteps) void neuralSteps() {
+  proofs[0] = {};
+  proofs[0].narrow(neural::distance(neural::nodes[0], 0));
+  proofs[0].complete = !neural::nodes[0].proof;
+}

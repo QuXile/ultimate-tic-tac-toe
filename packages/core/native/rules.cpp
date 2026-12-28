@@ -9,6 +9,7 @@ static int slots[MOVES * 4 * 5];
 EXPORT(input) Request *input() { return &request; }
 EXPORT(output) int *output() { return slots; }
 EXPORT(profile) int profile() { return request.profile(); }
+EXPORT(proofFeatures) int proofFeatures(int nodes) { return request.proofFeatures(nodes); }
 EXPORT(start) int start(int n) {
   int mask = 0;
   for (int i = 0; i < n; ++i) if (request.opening[i]) mask |= 1 << i;

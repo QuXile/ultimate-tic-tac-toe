@@ -1,5 +1,5 @@
 import {
-  checkSettings, modelExploration, modelIssue, strategyIssue, STRATEGIES, STRATEGY_IDS, withDefaults,
+  checkSettings, PROOF_FEATURES, modelExploration, modelIssue, strategyIssue, STRATEGIES, STRATEGY_IDS, withDefaults,
   type ModelSet, type RatingMethod, type RatingPolicy, type SettingDef, type Settings,
 } from '@uttt/core';
 import { isSymmetricModel } from '../../../models/catalog';
@@ -41,7 +41,9 @@ export const ratingTime: SettingDef[] = [
   { ...integer('stepMs', '每步上限（毫秒）', 500, 50, 60_000), visibleWhen: s => s['limit'] === 'step' },
   { ...integer('totalSec', '总用时（秒）', 30, 1, 3600, '本批剩余时间由待分析步骤均分。暂停不计时，单独分析一步或请求建议可用全部时间。'),
     visibleWhen: s => s['limit'] === 'total' },
-  flag('prove', '搜索到终局', true, '先判断能否必胜、必和或必负，有余力再求步数。关闭后仍会识别一步终局和引导搜索已证明的结果。'),
+  flag('prove', '精确求解', true, '独立搜索到终局。关闭后仍识别一步终局和引导搜索已证明的结果。'),
+  { ...choice('goal', '求解目标', [['steps', '胜负与步数'], ['outcome', '仅胜负']],
+    '优先证明胜、和、负，再求最快胜、最长抵抗和保和步数。仅胜负时不再追查步数，也不显示皇冠。'), visibleWhen: s => !!s['prove'] || s['engine'] === 'gnn' && s['mode'] === 'puct' },
   { ...choice('schedule', '运行方式', [['parallel', '同时计算'], ['serial', '依次计算']],
     '同时计算时两路共用同一段时间。设备负担较重时可改为依次计算。'), visibleWhen: s => !!s['prove'] },
   { ...integer('share', '终局用时占比（%）', 50, 5, 95, '先求解终局，省下的时间留给估算。'),
@@ -49,6 +51,18 @@ export const ratingTime: SettingDef[] = [
   { ...integer('proofNodes', '每步求解节点上限', 2_000_000, 1_000, 256_000_000,
     '所有候选共用。限时模式下，先到时间或节点上限就停止。'), visibleWhen: s => !!s['prove'] },
 ];
+
+const optimizations = [
+  [PROOF_FEATURES.table, '置换表', '最多 9 宫、求解上限至少 4,096 节点时复用相同局面的证明。'],
+  [PROOF_FEATURES.macro, '大盘成线剪枝', '只比大盘连线，先成线归属且双方随即禁落。可提前排除不能再赢的路线。'],
+  [PROOF_FEATURES.points, '宫内分差剪枝', '仅计宫内线、无禁落、同号指引且满宫即结算。落后方拿满剩余分也追不上时，提前确认胜负。'],
+  [PROOF_FEATURES.cross, '跨宫落点排序', '等权计宫内线和跨宫线、无禁落、同号指引且满宫即结算。优先看能结算或挡线的着法。'],
+  [PROOF_FEATURES.bits, '跨宫位图计数', '3 × 3 连三且跨宫线只影响终局比较时，按行合并计数。'],
+] as const;
+
+export function solverInfo(flags: number) {
+  return optimizations.map(([bit, name, description]) => ({ name, description, active: !!(bit & flags) }));
+}
 
 export const engineFields: Record<RatingMethod['engine'], SettingDef[]> = {
   mcts: [
@@ -106,7 +120,7 @@ export function ratingMethod(s: Settings, models: ModelSet): RatingMethod {
 }
 
 export function ratingPolicy(s: Settings): RatingPolicy {
-  return { reversal: s['brilliant'] ? Number(s['reversal']) / 100 : 0, tolerance: Number(s['tolerance']) / 100 };
+  return { distances: s['goal'] !== 'outcome', reversal: s['brilliant'] ? Number(s['reversal']) / 100 : 0, tolerance: Number(s['tolerance']) / 100 };
 }
 
 export function timeLabel(s: Settings) {

@@ -1,6 +1,5 @@
 static Kernel kernelFor() {
-  if (grid.combined || request.classic() || !grid.small()) return General;
-  for (int i = 0; i < 9; ++i) if (request.routes[i] != i) return General;
+  if (grid.combined || request.classic() || !grid.small() || !request.identity()) return General;
   if (grid.scoring) return request.both(Never) && request.end && !request.crossK && request.ranking == ByMoves && request.fallback == 3
     ? Scoring : General;
   return !request.target && request.both(Line) && !request.end &&

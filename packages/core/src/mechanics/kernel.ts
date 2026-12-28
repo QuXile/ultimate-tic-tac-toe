@@ -7,6 +7,7 @@ interface Rules {
   input(): number;
   output(): number;
   profile(): number;
+  proofFeatures(nodes: number): number;
   start(n: number): number;
   legal(): number;
   play(board: number, cell: number): number;
@@ -28,6 +29,13 @@ function instantiate() {
 }
 
 let current: ReturnType<typeof instantiate>;
+
+// 与 native/game.hpp 的 ProofFeature 对应。预览和实际搜索调用同一份规则检查。
+export const PROOF_FEATURES = { macro: 1, points: 2, cross: 4, table: 8, bits: 16 } as const;
+
+export function proofFeatures(state: Position, nodes: number) {
+  return rulesKernel(state).engine.proofFeatures(nodes);
+}
 
 export function initializeRules() {
   rulesKernel();

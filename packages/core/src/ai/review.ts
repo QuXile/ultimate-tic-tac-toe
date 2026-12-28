@@ -1,3 +1,4 @@
+import { afterMove } from '../distance';
 import type { Position } from '../engine';
 import { cellIndex } from '../grid';
 import { commonRules } from '../mechanics/moves';
@@ -11,12 +12,12 @@ import type { ModelLoader } from './tasks';
 import { graphEncoder, type Predictor } from './neural/graph';
 import { infer, neuralSearch } from './neural/search';
 import { searchControl } from './util';
-import { now, Reply, reviewSearch, searchMemory } from './wasm';
+import { now, Reply, readDistance, reviewSearch, searchMemory } from './wasm';
 
 export type RatingRequest =
   | { rating: 'prepare'; model?: string; settings: Settings }
-  | { rating: 'prove'; state: Position; nodes: number; until: number }
-  | { rating: 'estimate'; state: Position; method: RatingMethod; settings: Settings; until: number; seed?: number; weakOnly?: boolean };
+  | { rating: 'prove'; state: Position; nodes: number; distances?: boolean; until: number }
+  | { rating: 'estimate'; state: Position; method: RatingMethod; settings: Settings; until: number; seed?: number; weakOnly?: boolean; distances?: boolean };
 
 function groups(s: Position, source = s) {
   const legal = commonRules.legal(s, s.grid);
@@ -38,20 +39,20 @@ export function immediateProof(s: Position): Proof {
   return { bounds, nodes: 0 };
 }
 
-export function prove(s: Position, nodes: number, deadline = 0): Proof {
-  const data = reviewSearch(s, nodes, deadline);
+export function prove(s: Position, nodes: number, deadline = 0, distances = true): Proof {
+  const { engine, data } = reviewSearch(s, nodes, deadline, distances);
   const bounds: Proof['bounds'] = [];
   for (let i = 0; i < data[Reply.Count]!; ++i) {
     const j = Reply.Header + 4 * i;
-    const steps = data[j + 3]!;
-    bounds[data[j]!] = [(data[j + 1]! + 1) / 2, (data[j + 2]! + 1) / 2, steps < 0 ? null : steps || undefined];
+    const steps = distances && data[j + 1] === data[j + 2] ? readDistance(engine, i) : undefined;
+    bounds[data[j]!] = [(data[j + 1]! + 1) / 2, (data[j + 2]! + 1) / 2, steps];
   }
   if (s.ply < 3) for (const group of groups(s)) {
     const first = group[0]!;
     const value = bounds[cellIndex(s.grid, first.board, first.cell)]!;
     for (const m of group) bounds[cellIndex(s.grid, m.board, m.cell)] = value;
   }
-  return { bounds, nodes: data[Reply.Nodes]! };
+  return { bounds, nodes: data[Reply.Nodes]!, features: data[Reply.Kernel]!, searched: data[Reply.Count]! };
 }
 
 function average(values: Probabilities[]): Probabilities {
@@ -60,11 +61,11 @@ function average(values: Probabilities[]): Probabilities {
 }
 
 export async function estimateMoves(s: Position, settings: Settings, method: RatingMethod, deadline = 0,
-    seed = randomUint32(), load?: ModelLoader, weakOnly = false): Promise<Estimates> {
+    seed = randomUint32(), load?: ModelLoader, weakOnly = false, distances = true): Promise<Estimates> {
   const job = prepare(s, method.engine === 'mcts' || method.symmetric, seed, deadline, weakOnly);
   if (method.engine === 'gnn') {
     if (!load) throw Error('当前环境无法加载模型。');
-    return neuralMoves(job, method, await load(method.model, gameRule, settings));
+    return neuralMoves(job, method, await load(method.model, gameRule, settings), distances);
   }
   return simulateMoves(job, method, settings);
 }
@@ -86,7 +87,7 @@ function prepare(s: Position, symmetric: boolean, seed: number, deadline: number
   return { s, grid, candidates, rng, result, score, deadline, weakOnly };
 }
 
-async function neuralMoves(job: ReturnType<typeof prepare>, method: RatingMethod & { engine: 'gnn' }, net: Predictor) {
+async function neuralMoves(job: ReturnType<typeof prepare>, method: RatingMethod & { engine: 'gnn' }, net: Predictor, distances: boolean) {
   const { s, grid, candidates, rng, result, score, deadline, weakOnly } = job;
   const encode = graphEncoder(s);
   const started = now();
@@ -129,14 +130,14 @@ async function neuralMoves(job: ReturnType<typeof prepare>, method: RatingMethod
     const left = deadline ? deadline - now() : 0;
     if (deadline && left <= 0) return result;
     const r = await neuralSearch(gameRule, state, net, {
-      mode: 'evaluate', limit, probe, initialPrediction: prediction,
+      mode: 'evaluate', limit, probe, distances, initialPrediction: prediction,
       timeLimitMs: left, exploration: method.exploration, temperature: 0, rng,
     }, encode);
     if (!r.probe) return result;
     if (!r.proven && r.visits < limit) finished = false;
     const first = score(r.probe), second = score(r.probabilities);
     for (const id of ids) {
-      if (r.proven) (result.proven ??= [])[id] = [second, r.steps && r.steps + 1];
+      if (r.proven) (result.proven ??= [])[id] = [second, afterMove(r.steps)];
       partial[id] = { ...initial[id], rates: r.probe, estimate: first, first };
       complete[id] = { ...initial[id], rates: r.probabilities, estimate: second, first, second };
     }
@@ -235,6 +236,6 @@ export async function ratingTask(request: RatingRequest, load?: ModelLoader) {
     return true;
   }
   const deadline = request.until ? Math.max(.001, request.until - performance.timeOrigin) : 0;
-  if (request.rating === 'prove') return prove(request.state, request.nodes, deadline);
-  return estimateMoves(request.state, request.settings, request.method, deadline, request.seed, load, request.weakOnly);
+  if (request.rating === 'prove') return prove(request.state, request.nodes, deadline, request.distances);
+  return estimateMoves(request.state, request.settings, request.method, deadline, request.seed, load, request.weakOnly, request.distances);
 }

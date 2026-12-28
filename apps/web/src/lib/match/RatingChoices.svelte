@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cellIndex, decodeMove, GRADE_NAMES } from '@uttt/core';
   import type { RatedStep } from '../ai/ratings.svelte';
+  import { distanceNote } from '../decide/distance';
   import { recommendation } from '../decide/rate';
   import { game } from '../game.svelte';
   import Mark from '../Mark.svelte';
@@ -112,7 +113,7 @@
         {const c = $derived(rate.actual)}
         {const actual = $derived(played === c.id)}
         <button class={['line option', { active: focus === c.id, played: actual }]}
-          title={gradeText(rate) + (c.exact && c.estimate !== undefined ? ' · 估分 ' + points(c.estimate) : '')}
+          title={gradeText(rate) + (distanceNote(c.steps) ? ' · ' + distanceNote(c.steps) : '') + ((c.exact || c.low === .5 || c.high === .5) && c.estimate !== undefined ? ' · 估分 ' + points(c.estimate) : '')}
           aria-pressed={selected?.actual === c}
           onpointerenter={e => { if (e.pointerType === 'mouse') hover = c.id; }}
           onpointerleave={() => hover = undefined} onblur={() => hover = undefined} onfocus={e => { if (e.currentTarget.matches(':focus-visible')) hover = c.id; }}
@@ -130,9 +131,9 @@
           </span>
           <span>{points(c.weak)}</span>
           {#if c.exact}
-            <span class={['known', { lost: c.score === 0 }]}>{resultText(c)}</span>
+            <span class={['known', { lost: c.score === 0 }]}>{resultText(c, true)}</span>
           {:else}
-            <span>{c.estimate !== undefined ? points(c.score) : resultText(c)}</span>
+            <span>{c.low === .5 || c.high === .5 ? resultText(c) : points(c.estimate)}</span>
           {/if}
           <span>{rate.loss === null ? '—' : lossText(rate.loss)}</span>
         </button>
@@ -151,7 +152,8 @@
       </div>
       <p>
         {explanation(selected, entry.analysis)}
-        {#if selected.checks}<small>两次复核损失分别为 {lossText(selected.checks[0])}、{lossText(selected.checks[1])} 分。</small>{/if}
+        {#if distanceNote(selected.actual.steps)}<small>{distanceNote(selected.actual.steps)}</small>
+        {:else if selected.checks}<small>两次复核损失分别为 {lossText(selected.checks[0])}、{lossText(selected.checks[1])} 分。</small>{/if}
       </p>
     {:else}
       <strong>实着 · {row.text}</strong>
@@ -197,11 +199,11 @@
   .name { gap: 5px; }
   .spot { display: flex; flex-wrap: wrap; align-items: center; column-gap: 5px; white-space: nowrap; line-height: 1.13; }
   .name small { font-size: 11px; color: var(--accent-strong); }
-  .known { color: var(--accent-strong); font-size: var(--fs-xs); line-height: 1.15; text-wrap: balance; }
+  .known { font-variant-numeric: tabular-nums; color: var(--accent-strong); font-size: var(--fs-xs); line-height: 1.15; text-wrap: balance; }
   .known.lost { color: var(--danger); }
   .verdict {
     grid-column: 1 / -1; display: grid; align-content: start; align-items: center; gap: 5px;
-    grid-template-rows: minmax(24px, auto) minmax(2lh, auto);
+    grid-template-rows: minmax(24px, auto) minmax(3lh, auto);
     background: var(--surface-2); border-radius: var(--r-sm); padding: 11px 12px;
   }
   .waiting { margin: auto; color: var(--fg-3); }

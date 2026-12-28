@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import {
-  GRADE_NAMES, calibrateAnalysis, retainProofs, assessMoves, branchMoves, branchOutcome, cellIndex, decodeMove, gameRule, noteKeyAfter, position, propagateProofs,
+  GRADE_NAMES, projectAnalysis, retainProofs, assessMoves, branchMoves, branchOutcome, cellIndex, decodeMove, gameRule, noteKeyAfter, position, propagateProofs,
   type Grade, type Player, type RatingAnalysis, type RatingOptions, type WorkerRatingHost,
 } from '@uttt/core';
 import { game } from '../game.svelte';
@@ -16,6 +16,7 @@ function plan(): RatingOptions {
   const s = prefs.rating;
   return {
     method: ratingMethod(s, game.analysisModels), proofNodes: s['prove'] ? Number(s['proofNodes']) : 0,
+    distances: s['goal'] !== 'outcome',
     share: s['prove'] && s['schedule'] === 'serial' ? Number(s['share']) / 100 : 0,
     stepMs: s['limit'] === 'step' ? Number(s['stepMs']) : 0,
     totalMs: s['limit'] === 'total' ? Number(s['totalSec']) * 1000 : 0,
@@ -24,7 +25,7 @@ function plan(): RatingOptions {
 
 function reviewed(raw: RatingAnalysis) {
   const empty = !raw.choices.some(c => c.rates || c.low > 0 || c.high < 1);
-  const analysis = $derived(prefs.rating['calibrate'] ? calibrateAnalysis(raw) : raw);
+  const analysis = $derived(projectAnalysis(raw, !!prefs.rating['calibrate'], prefs.rating['goal'] !== 'outcome'));
   const choices = $derived(assessMoves(analysis, ratingPolicy(prefs.rating)));
   return { raw, empty, get analysis() { return analysis; }, get choices() { return choices; } };
 }

@@ -166,9 +166,11 @@ export { resolveAiSettings } from './ai';
 export { AI_LEVELS, STRONGEST, levelSettings, modelExploration } from './ai/util';
 export { CALIBRATION_MIN, CALIBRATION_MAX, calibrationFor, calibrateMcts, type Calibration } from './ai/calibration';
 export {
-  GRADE_NAMES, LOSS_LIMITS, calibrateAnalysis, retainProofs, type Probabilities, assessMoves, assessMove, propagateProofs, type Assessment, type Grade, type RatedStep,
+  GRADE_NAMES, LOSS_LIMITS, projectAnalysis, retainProofs, type Probabilities, assessMoves, assessMove, propagateProofs, type Assessment, type Grade, type RatedStep,
   type RatingMethod, type RatingOptions, type RatingPolicy, type RatingCandidate, type RatingAnalysis,
 } from './review';
+export type { Distance } from './distance';
+export { PROOF_FEATURES, proofFeatures } from './mechanics/kernel';
 export { mctsTreeBytes } from './ai/mcts';
 export { availableModels, evaluationIssue, matchIssue, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';
 export { builtinPredictor } from './ai/neural/inference';

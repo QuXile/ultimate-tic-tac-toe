@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "distance.hpp"
 
 struct Reply {
   int visits;

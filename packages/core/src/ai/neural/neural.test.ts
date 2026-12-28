@@ -128,7 +128,7 @@ it('引导搜索只报告可证的最短胜或最长抵抗，并区分不同长�
     [[5, 4, 2, 10, 11, 14, 9, 7, 12, 3], 5],
     [[12, 1, 4, 2, 9, 5, 7, 14, 8, 3, 15], 4],
     [[7, 15, 14, 11, 12, 0, 1, 4, 2], 7],
-    [[3, 15, 14, 10, 8, 1, 5, 6, 9], null],
+    [[3, 15, 14, 10, 8, 1, 5, 6, 9], { draws: [5,7], complete: true }],
   ] as const) {
     const s = path.reduce((s, m) => rule.apply(s, s.grid, moveOf(m, 4)), root);
     const result = await neuralSearch(rule, s, predict, {

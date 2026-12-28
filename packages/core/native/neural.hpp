@@ -112,23 +112,31 @@ static int visit(int count, bool hasPrior, double value, double draw, double exp
   return select(exploration);
 }
 
-// 只沿已证最优应手取步数。攻防筛掉的必败着至多撑两手，保留的安全着若仍必负，至少能撑三手。
-static int distance(const Node &parent) {
-  int best = 0;
+// 已证和棋的每个保和子节点也已证和。胜局的其他应手可能尚未展开，只能给出上界。
+static Span distance(const Node &parent, int depth) {
+  Span best;
+  bool seen = false;
   for (int i = parent.first; i < parent.first + parent.len; ++i) {
     const Node &child = nodes[i];
-    if (child.proof == puct::unknown) return 0;
+    if (child.proof == puct::unknown) { best.least = 1; continue; }
     if (child.proof != -parent.proof) continue;
-    int d = child.len ? distance(child) : child.slot;
-    if (child.len && d <= 0) return d;
-    ++d;
-    if (!parent.proof && best && best != d) return -1;
-    best = parent.proof > 0 && best ? min(best, d) : max(best, d);
+    if (!parent.proof) {
+      if (child.len) distance(child, depth + 1);
+      else proofs[0].mark(depth + 1);
+      continue;
+    }
+    const Span d = child.len ? distance(child, depth + 1).next() : Span(1 + child.slot);
+    if (parent.proof > 0) {
+      if (!best.least || d.least < best.least) best.least = d.least;
+      if (!best.most || d.most < best.most) best.most = d.most;
+    } else if (seen) best.longest(d);
+    else best = d;
+    seen = true;
   }
   return best;
 }
 
-static double result[7];
+static double result[6];
 static double *read() {
   const Node &root = nodes[0];
   const bool proven = root.proof != puct::unknown;
@@ -137,7 +145,6 @@ static double *read() {
   result[3] = proven ? root.proof : root.sum / root.n;
   result[4] = proven ? root.proof == 0 : root.draws / root.n;
   result[5] = rng.seed;
-  result[6] = proven ? distance(root) : 0;
   return result;
 }
 
