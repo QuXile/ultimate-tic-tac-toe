@@ -1,8 +1,8 @@
-import { identifyPreset, presetSettings, type NamedPreset } from '../presets';
+import { presetSettings, type NamedPreset } from '../presets';
 import { gameRule } from '../rules';
 import type { Seat, Seats, Settings, WinRateBudget } from '../types';
 import { supportsGraph } from './neural/graph';
-import { strategyFamily, strategyIssue, searchProfile, type SearchProfile } from './strategy';
+import { resourcesFor, resolveStrategy, strategyIssue, searchProfile, type AiPurpose, type SearchProfile } from './strategy';
 
 export type ModelHeads = 'value' | 'dual';
 
@@ -33,7 +33,7 @@ export function availableModels(settings: Settings, catalog: readonly ModelSuppo
   const result: ModelSet = { profile, available: [], unsupported: [] };
   if (!catalog.length) return result;
   const graph = supportsGraph(start);
-  const compatible = identifyPreset(start);
+  const compatible = profile.preset;
   for (const model of catalog) {
     const supported = !!compatible && model.verified.includes(compatible);
     const entry = { id: model.id, name: model.name, heads: model.heads ?? 'dual' };
@@ -46,18 +46,40 @@ export function availableModels(settings: Settings, catalog: readonly ModelSuppo
   return result;
 }
 
-export function modelIssue(id: unknown, { available, unsupported }: ModelSet, mode?: unknown) {
-  const model = available.find(m => m.id === id);
+// 清单顺序给出同用途的优先级。棋手优先双头，预测可用纯价值。试用模型不参与自动选择。
+export function resolveModel({ available }: ModelSet, id: unknown = 'auto', purpose: AiPurpose = 'seat') {
+  if (id !== 'auto') return available.find(m => m.id === id);
+  const preferred = purpose === 'seat' && available.find(m => m.verified && m.heads === 'dual');
+  return preferred || available.find(m => m.verified);
+}
+
+export function modelIssue(id: unknown, list: ModelSet, mode?: unknown, purpose: AiPurpose = 'seat') {
+  const { available, unsupported } = list;
+  const model = resolveModel(list, id, purpose);
   if (model) return mode === 'policy' && model.heads === 'value' ? '纯价值模型不支持直接选点' : null;
   if (!available.length && !unsupported.length) return '此版本未安装神经网络模型';
+  if (id === 'auto') return available.length ? '暂无已验证的模型，可手动试用' : '当前规则没有适用模型';
   return unsupported.some(m => m.id === id) ? '所选模型不支持当前规则' : '未找到所选模型';
 }
 
 export function seatIssue(seat: Seat, list: ModelSet) {
   if (seat.kind !== 'ai') return null;
   const { aiId, settings } = seat;
-  if (aiId === 'gnn') return modelIssue(settings['model'], list, settings['mode']);
-  return strategyFamily(aiId) ? strategyIssue(list.profile, aiId, settings['strategy']) : null;
+  for (const { kind, key } of resourcesFor(aiId)) {
+    const issue = kind === 'gnn' ? modelIssue(settings[key], list, settings['mode']) : strategyIssue(list.profile, kind, settings[key]);
+    if (issue) return aiId === 'dual' ? (kind === 'mcts' ? 'MCTS · ' : 'Minimax · ') + issue : issue;
+  }
+  return null;
+}
+
+export function resolveEvaluation(budget: WinRateBudget, list: ModelSet, purpose: 'fairness' | 'heatmap'): WinRateBudget {
+  const { neural, strategy } = budget;
+  if (neural) {
+    const model = resolveModel(list, neural.model, purpose);
+    return model ? { ...budget, neural: { ...neural, model: model.id } } : budget;
+  }
+  const item = resolveStrategy(list.profile, 'mcts', strategy, purpose);
+  return item ? { ...budget, strategy: item.id } : budget;
 }
 
 export function evaluationIssue({ neural, strategy }: WinRateBudget, list: ModelSet) {

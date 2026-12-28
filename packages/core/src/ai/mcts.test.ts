@@ -1,4 +1,4 @@
-import { searchProfile } from './strategy';
+import { specializedStrategy, searchProfile } from './strategy';
 import { expect, it } from 'vitest';
 import { encodeMove } from '../grid';
 import { createRng } from '../rng';
@@ -32,7 +32,7 @@ it('只有一次模拟时也不漏直接胜局，不把能避开的胜局送给�
             .some(m => wins(rule.apply(child, grid, m), 1 - player));
           return [encodeMove(move), wins(child, player) ? 1 : loss ? -1 : 0];
         }));
-        const { move } = mctsSearch(rule, state, { ...options, strategy: searchProfile(state).strategy, iterations: 1, rng });
+        const { move } = mctsSearch(rule, state, { ...options, strategy: specializedStrategy(searchProfile(state), 'mcts')!.id, iterations: 1, rng });
         expect(ranks.get(encodeMove(move)), rule.meta.name).toBe(Math.max(...ranks.values()));
         state = rule.apply(state, grid, moves[rng.int(moves.length)]!);
       }

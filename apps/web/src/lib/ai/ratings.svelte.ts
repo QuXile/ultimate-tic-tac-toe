@@ -23,11 +23,12 @@ function plan(): RatingOptions {
   };
 }
 
-function reviewed(raw: RatingAnalysis) {
+function reviewed(raw: RatingAnalysis, distances: boolean) {
   const empty = !raw.choices.some(c => c.rates || c.low > 0 || c.high < 1);
   const analysis = $derived(projectAnalysis(raw, !!prefs.rating['calibrate'], prefs.rating['goal'] !== 'outcome'));
   const choices = $derived(assessMoves(analysis, ratingPolicy(prefs.rating)));
-  return { raw, empty, get analysis() { return analysis; }, get choices() { return choices; } };
+  const needsSteps = !distances && raw.choices.some(c => c.exact && !c.steps);
+  return { raw, empty, needsSteps, get analysis() { return analysis; }, get choices() { return choices; } };
 }
 
 interface Job {
@@ -42,7 +43,8 @@ class MoveAnalysis {
     game.room.view ? [game.room.view.code, game.room.view.round] : saves.activeId,
     game.config.settings,
   ]));
-  readonly #method = $derived(JSON.stringify(this.#options));
+  // 仅看胜负可以直接复用含步数的分析。重新要求步数时，只补算已解出结果的局面。
+  readonly #method = $derived(JSON.stringify({ ...this.#options, distances: undefined }));
   readonly #moves = $derived(branchMoves(game.archive));
   readonly #prefixes = $derived.by(() => {
     const keys = [''];
@@ -134,7 +136,6 @@ class MoveAnalysis {
   #started = 0;
   #auto = false;
   #recent = false;
-  batchSize = $state(0);
   readonly pending = $derived(this.#queue.length);
   waiting(step: number) {
     return this.#queue.includes(step || 1) || this.#active?.step === (step || 1);
@@ -149,14 +150,19 @@ class MoveAnalysis {
   error = $state('');
 
   connect() {
-    let scope = '', method = '', branch = '', moves: string[] = [], trigger = '';
+    let scope = '', method = '', branch = '', moves: string[] = [], trigger = '', distances = false;
     $effect.pre(() => {
       const currentScope = this.#scope, currentMethod = this.#method, name = game.branchName, path = this.#moves;
       const allowed = this.#allowed, issue = this.issue, cursor = this.#cursor, blocked = this.unavailable;
-      const auto = prefs.rating['auto'];
+      const auto = prefs.rating['auto'], steps = !!this.#options.distances;
       const next = allowed && !issue && (auto === 'each' || auto === 'end' && this.ended) ? auto + ':' + allowed : '';
       untrack(() => {
         const reset = scope !== currentScope;
+        const expand = steps && !distances;
+        if (!steps && distances && this.#auto) {
+          this.#queue = this.#queue.filter(step => this.#missingRow(this.#prefixes[step - 1]!));
+        }
+        distances = steps;
         const reconfigure = currentMethod !== method;
         const pathChanged = reset || branch !== name || moves.some((move, i) => path[i] !== move);
         const changed = pathChanged || reconfigure;
@@ -164,8 +170,8 @@ class MoveAnalysis {
           this.stop();
           if (pathChanged || !allowed) this.select(0);
         }
+        if (reset || reconfigure || expand && this.#active) this.#interrupt();
         if (reset || reconfigure) {
-          this.#interrupt();
           if (reset) this.#previous.clear();
           else for (const [prefix, row] of this.#data) {
             if (row.raw.choices.some(c => c.low > 0 || c.high < 1)) this.#previous.set(prefix, row.raw);
@@ -178,7 +184,7 @@ class MoveAnalysis {
           this.#append([current.step]);
         if (changed || blocked || this.#request?.prefix !== cursor) this.#request = null;
         if (changed || this.#dismissed !== cursor) this.#dismissed = null;
-        if (next && (changed || next !== trigger)) {
+        if (next && (changed || expand || next !== trigger)) {
           if (!this.pending) this.start('auto');
           else this.#append(this.#missing(true));
         }
@@ -212,7 +218,7 @@ class MoveAnalysis {
     });
     $effect(() => {
       const active = this.#active;
-      const requested = this.#requested && !this.#data.has(this.#cursor);
+      const requested = this.#requested && this.#missingRow(this.#cursor);
       const queue = this.paused ? [] : this.#queue;
       if (active) {
         // 落子或切到 AI 回合不会打断仍有用的工作，包括刚转入棋谱的建议。
@@ -272,16 +278,18 @@ class MoveAnalysis {
     const queued = new Set(this.#queue);
     const added = steps.filter(i => !queued.has(i));
     if (!added.length) return;
-    this.batchSize = (this.pending ? this.batchSize : 0) + added.length;
     this.#queue = [...this.#queue, ...added];
+  }
+
+  #missingRow(key: string, retry = false) {
+    const row = this.#data.get(key);
+    return !row || retry && row.empty || !!this.#options.distances && row.needsSteps;
   }
 
   #missing(automatic: boolean) {
     // 空结果只记为尝试过，避免每次落子重复超时。手动分析时再试。
-    return this.#prefixes.slice(0, automatic ? this.#allowed : this.limit).flatMap((key, index) => {
-      const row = this.#data.get(key);
-      return !row || !automatic && row.empty ? [index + 1] : [];
-    });
+    return this.#prefixes.slice(0, automatic ? this.#allowed : this.limit)
+      .flatMap((key, index) => this.#missingRow(key, !automatic) ? [index + 1] : []);
   }
 
   start(target: 'auto' | 'branch' | number) {
@@ -292,7 +300,6 @@ class MoveAnalysis {
       for (let i = 1; i <= this.limit; i++) steps.push(i);
     }
     if (!steps.length) return;
-    this.batchSize = steps.length;
     this.#queue = steps;
     this.#auto = this.#recent = automatic;
     this.#remaining = this.#options.totalMs;
@@ -326,20 +333,26 @@ class MoveAnalysis {
         this.error = '已到总用时上限，可继续分析剩余步骤。';
         return;
       }
-      await host.prepare(options);
+      const cached = this.#data.get(job.prefix);
+      // 补步数时沿用原模拟或直接预测。引导搜索自身也能证明距离，需要重新访问搜索树。
+      const proofOnly = !!options.distances && !!cached?.needsSteps && (options.method.engine === 'mcts' || !options.method.visits);
+      await host.prepare(options, proofOnly);
       if (host !== this.#host) return;
       const state = position(gameRule, game.archive, game.projection.grid, job.step - 1);
       const ms = options.totalMs ? job.hint ? options.totalMs : this.#remaining / this.pending : options.stepMs;
       this.#started = performance.now();
-      const result = await host.analyze(state, options, ms);
+      const result = await host.analyze(state, options, ms, proofOnly);
       if (host !== this.#host) return;
       this.#lastCost = performance.now() - this.#started;
       if (!job.hint) this.#remaining -= this.#lastCost;
-      const cached = this.#data.get(job.prefix);
-      const row = reviewed(cached && !cached.empty && !result.choices.some(c => c.rates)
+      const raw = cached && !cached.empty && !result.choices.some(c => c.rates)
         ? retainProofs(cached.raw, result)
-        : retainProofs(result, cached?.raw ?? this.#previous.get(job.prefix)));
-      this.#data.set(job.prefix, row);
+        : retainProofs(result, cached?.raw ?? this.#previous.get(job.prefix));
+      if (proofOnly) {
+        raw.nodes += result.nodes;
+        raw.elapsedMs += result.elapsedMs;
+      }
+      this.#data.set(job.prefix, reviewed(raw, !!options.distances));
       this.#previous.delete(job.prefix);
       this.#queue = this.#queue.filter(step => step !== job.step);
       if (this.#auto) this.#recent = !this.#recent;

@@ -4,12 +4,12 @@
 static bool prepareGame(const int *input, int words) {
   if (words * sizeof(int) != sizeof(request)) return false;
   std::memcpy(&request, input, sizeof(request));
-  if (request.cols != 3 || request.rows != 3 || request.k != 3) return false;
+  if (request.ply || request.side || request.next != 9) return false;
   const auto profile = request.profile();
   if (profile == CrossPlay) {
-    if (!request.both(Never) || !request.end || request.ranking != ByMoves || request.fallback != 3) return false;
-  } else if (profile != LinePlay && profile != PointsPlay) return false;
-  for (int i = 0; i < 9; ++i) if (request.routes[i] != i) return false;
+    if (request.cols != 3 || request.rows != 3 || request.k != 3 || !request.identity() ||
+        !request.both(Never) || !request.end || request.ranking != ByMoves || request.fallback != 3) return false;
+  } else if (request.kernel(profile) == General) return false;
   grid.configure();
   return true;
 }
@@ -25,7 +25,7 @@ struct Board : Turn {
     auto &here = boards[b];
     const int made = here.put(side, c);
     int decision = None;
-    const int result = advance<false, true>(here, b, c, made, 0, &decision);
+    const int result = advance<General, true>(here, b, c, made, 0, &decision);
     if (result > 0) { next = 9; open[side] = 0; }
     return result < 0 ? settle() : result;
   }

@@ -1,4 +1,4 @@
-import { AI_LEVELS, availableModels, levelSettings, type ModelSet, type ModelSupport, type Settings } from '@uttt/core';
+import { AI_LEVELS, availableModels, levelSettings, resolveModel, type ModelSet, type ModelSupport, type Settings } from '@uttt/core';
 
 export { matchIssue, modelIssue, aiPresetFor, seatIssue, type ModelHeads, type ModelSet } from '@uttt/core';
 
@@ -31,16 +31,11 @@ export function modelsFor(settings: Settings, catalog = models) {
 }
 
 export function modelEntry(list: ModelSet, id: unknown) {
-  return list.available.find(m => m.id === id) ?? list.unsupported.find(m => m.id === id);
+  return resolveModel(list, id) ?? list.unsupported.find(m => m.id === id);
 }
 
-export function preferredModel({ available }: ModelSet) {
-  const first = available[0];
-  return available.find(m => m.verified === first?.verified && m.heads === 'dual') ?? first;
-}
-
-export function selectSeatModel(settings: Settings, list: ModelSet, id = settings['model']): Settings {
-  const model = id ? list.available.find(m => m.id === id) : preferredModel(list);
+export function selectSeatModel(settings: Settings, list: ModelSet, id = settings['model'] ?? 'auto'): Settings {
+  const model = resolveModel(list, id);
   if (!model) return id ? { ...settings, model: id } : settings;
   const before = modelEntry(list, settings['model'])?.heads ?? 'dual';
   if (before !== model.heads) {
@@ -48,5 +43,5 @@ export function selectSeatModel(settings: Settings, list: ModelSet, id = setting
       Object.entries(levelSettings(level, list.profile, before)).every(([key, value]) => settings[key] === value));
     if (grade) settings = { ...settings, ...levelSettings(grade, list.profile, model.heads) };
   }
-  return { ...settings, model: model.id, ...(model.heads === 'value' && { mode: 'puct' }) };
+  return { ...settings, model: id, ...(model.heads === 'value' && { mode: 'puct' }) };
 }

@@ -47,11 +47,11 @@ struct Geometry {
   int lines[72], slots[MOVES * 4 * 5];
   int macroK, macroCount, macros[72], crossK;
   bool spans[MOVES * 4], scoring, combined;
-  Strategy profile;
+  RuleProfile profile;
   int sym[8][BOARDS], transforms;
   Through through[BOARDS];
   Cross across[MOVES];
-  inline static int completions[65536];
+  inline static int spread[512], completions[65536];
   inline static uint16_t open[65536];
   inline static uint8_t scores[65536];
   int weights[BOARDS], neighbors[BOARDS];
@@ -110,6 +110,8 @@ struct Geometry {
         row.masks[row.size++] = lines[i];
       }
     }
+    if (small()) for (int v = 0; v < 512; ++v)
+      spread[v] = (v & 7) | ((v & 56) << 7) | ((v & 448) << 14);
     if constexpr (!indexed) return;
     for (int i = 0; i < n; ++i) weights[i] = through[i].size * 24;
     if (n > 16) {

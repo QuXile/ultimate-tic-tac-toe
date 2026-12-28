@@ -4,7 +4,7 @@ import { compile, moveOf, outcomes, REQUEST_WORDS, writePosition, Field, type Po
 import type { Rng } from '../types';
 import { randomUint32 } from '../rng';
 import { commonRules } from '../mechanics/moves';
-import { resolveStrategy, searchProfile, STRATEGIES } from './strategy';
+import { nativeStrategy, resolveStrategy, searchProfile } from './strategy';
 import { searchControl } from './util';
 
 declare const __UTTT_SEARCH__: string;
@@ -130,9 +130,9 @@ export function writeSearch(input: Int32Array, s: Position, job: SearchJob, work
   input[Field.Work] = work;
   input[Field.Seed] = seed;
   input[Field.Cap] = cap;
-  const key = resolveStrategy(searchProfile(s), job === 'minimax' ? 'minimax' : 'mcts', strategy);
+  const key = resolveStrategy(searchProfile(s), job === 'minimax' ? 'minimax' : 'mcts', strategy, job === 'estimate' ? 'rating' : 'seat');
   if (!key) throw Error('当前规则没有匹配的搜索策略，请在 AI 设置中选择适用的策略。');
-  input[Field.Strategy] = STRATEGIES[key][0];
+  input[Field.Strategy] = nativeStrategy(key);
 }
 
 export function search(s: Position, job: SearchJob, work: number, rng: Rng | undefined,

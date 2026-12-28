@@ -255,9 +255,9 @@ export class WorkerRatingHost {
     this.#estimator = new Lane(options);
   }
 
-  async prepare({ method, proofNodes }: RatingOptions) {
+  async prepare({ method, proofNodes }: RatingOptions, proofOnly = false) {
     const model = method.engine === 'gnn' ? method.model : undefined;
-    const estimate = !this.#estimator.connected || model !== this.#model;
+    const estimate = !proofOnly && (!this.#estimator.connected || model !== this.#model);
     const prove = proofNodes && !this.#solver.connected;
     if (!estimate && !prove) return;
     const ready = { rating: 'prepare', settings: this.settings } as const;
@@ -265,10 +265,10 @@ export class WorkerRatingHost {
       estimate && this.#estimator.send({ ...ready, model }).result,
       prove && this.#solver.send(ready).result,
     ]);
-    this.#model = model;
+    if (estimate) this.#model = model;
   }
 
-  async analyze(state: Position, { method, proofNodes, share, distances }: RatingOptions, ms: number) {
+  async analyze(state: Position, { method, proofNodes, share, distances }: RatingOptions, ms: number, proofOnly = false) {
     const start = performance.now(), origin = performance.timeOrigin + start;
     const ids = ratingIds(state);
     const solve = async () => {
@@ -280,6 +280,7 @@ export class WorkerRatingHost {
       return result;
     };
     const estimate = async (proof?: Proof): Promise<Estimates> => {
+      if (proofOnly) return { values: [], units: 0, weakUnits: 0 };
       const weakOnly = proof && ids.every(id => {
         const bound = proof.bounds[id];
         return bound && bound[0] === bound[1];

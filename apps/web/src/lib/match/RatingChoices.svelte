@@ -30,7 +30,7 @@
   const best = $derived(pick?.grade === 'best' ? pick.actual : pick?.best);
   const ties = $derived(ranked.filter(c => c.grade === 'best').length);
   const preferred = $derived(ranked.filter(c => c.tempo).length);
-  const column = $derived(entry?.analysis.proved ? '得分 / 已证' : '估分');
+  const column = $derived(ranked.some(c => c.actual.low > 0 || c.actual.high < 1) ? '估分 / 已证' : '估分');
   const solved = $derived(entry?.analysis.proved === ranked.length);
   let local = $state<number>();
   let hover = $state<number>();
@@ -112,8 +112,9 @@
       {#each ranked as rate (rate.actual.id)}
         {const c = $derived(rate.actual)}
         {const actual = $derived(played === c.id)}
+        {const note = $derived(distanceNote(c.steps))}
         <button class={['line option', { active: focus === c.id, played: actual }]}
-          title={gradeText(rate) + (distanceNote(c.steps) ? ' · ' + distanceNote(c.steps) : '') + ((c.exact || c.low === .5 || c.high === .5) && c.estimate !== undefined ? ' · 估分 ' + points(c.estimate) : '')}
+          title={gradeText(rate) + (note ? ' · ' + note : '') + ((c.exact || c.low === .5 || c.high === .5) && c.estimate !== undefined ? ' · 估分 ' + points(c.estimate) : '')}
           aria-pressed={selected?.actual === c}
           onpointerenter={e => { if (e.pointerType === 'mouse') hover = c.id; }}
           onpointerleave={() => hover = undefined} onblur={() => hover = undefined} onfocus={e => { if (e.currentTarget.matches(':focus-visible')) hover = c.id; }}

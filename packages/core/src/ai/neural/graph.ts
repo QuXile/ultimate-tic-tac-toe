@@ -21,10 +21,10 @@ export interface Predictor {
 export function supportsGraph(state: Position) {
   const [x, o] = state.ban;
   if (x !== o || !['line', 'anyStuck', 'bothStuck', 'never'].includes(x)) return false;
-  const g = state.goals, { strategy } = searchProfile(state);
-  if (strategy === 'points' || strategy === 'cross') return g.ranking.length === 1 || g.fallback === 'draw';
-  return g.ownership === 'first' && (strategy === 'claim' && g.ranking[0] === 'territory' ||
-    strategy === 'line' && !g.ranking.length);
+  const g = state.goals, { kind } = searchProfile(state);
+  if (kind === 'points' || kind === 'cross') return g.ranking.length === 1 || g.fallback === 'draw';
+  return g.ownership === 'first' && (kind === 'claim' && g.ranking[0] === 'territory' ||
+    kind === 'line' && !g.ranking.length);
 }
 
 export function graphEncoder(initial: Position) {

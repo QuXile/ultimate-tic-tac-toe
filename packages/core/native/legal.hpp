@@ -71,7 +71,7 @@ static inline int playChecked(int b, int c, int *output) {
   request.marks[m] = p + 1;
   int decision = None;
   const int spans = request.crossK ? t.spanningGain<true>(nullptr, m) : 0;
-  const int end = t.advance<false, true>(here, b, c, made, spans, &decision);
+  const int end = t.advance<General, true>(here, b, c, made, spans, &decision);
   request.owners[b] = (t.own[0] & (1 << b)) ? 1 : (t.own[1] & (1 << b)) ? 2 : 0;
   request.last = t.last;
   request.local[p] = t.local[p];

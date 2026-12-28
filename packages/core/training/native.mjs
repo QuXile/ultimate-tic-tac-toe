@@ -13,7 +13,7 @@ export function preferredBackend() {
   return spawnSync('g++', ['--version'], { windowsHide: true }).status === 0 ? 'native' : 'wasm';
 }
 
-function compile(kind) {
+export function compile(kind) {
   const windows = process.platform === 'win32';
   const file = { teacher: '../native/main.cpp', solve: 'native/solver.cpp', puct: 'native/selfplay.cpp' }[kind];
   if (!file) throw Error('未知本机程序 ' + kind);

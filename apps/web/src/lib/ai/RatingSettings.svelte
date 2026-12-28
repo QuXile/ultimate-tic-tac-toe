@@ -32,7 +32,7 @@
   const delay = (ms: number | null) => ms === null ? '手动' : !ms ? '立即' : ms / 1000 + ' 秒';
   const goal = $derived(raw['goal'] === 'outcome' ? '仅胜负' : '胜负与步数');
   const features = $derived(solverInfo(proofFeatures(game.position, Number(raw['proofNodes']))));
-  const timing = $derived(timeLabel(raw) + ' · ' + (raw['prove'] ? goal + ' · ' + formatCount(Number(raw['proofNodes'])) + ' 节点' : '不另行求解'));
+  const timing = $derived(timeLabel(raw) + ' · ' + goal + ' · ' + (raw['prove'] ? formatCount(Number(raw['proofNodes'])) + ' 节点' : '不另行求解'));
   const algorithm = $derived(neural ? direct ? '直接预测' : '引导搜索 · 每个落点 ' + raw['visits'] + ' 次访问'
     : '每个落点 ' + formatCount(Number(raw['iterations'])) + ' 次' + (raw['calibrate'] && calibration ? ' · 开启校准' : ' · 原始比例'));
 </script>

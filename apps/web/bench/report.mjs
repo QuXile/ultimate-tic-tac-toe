@@ -25,7 +25,7 @@ function cases(b) {
     tests.set(`快速模拟 ${label} 4×3 / 2000 次`, () => b.estimateWinRateMcts(rule, state.grid, state, {
       budget: { playouts: 2000, timeLimitMs: 0 }, rng,
     }));
-    const ai = rule.ais.find(a => a.id === 'minimax').create({ strategy: b.searchProfile(state).strategy, budget: 'work', depth: 6, temperature: 0 }, undefined, rng);
+    const ai = rule.ais.find(a => a.id === 'minimax').create({ strategy: b.specializedStrategy(b.searchProfile(state), 'minimax').id, budget: 'work', depth: 6, temperature: 0 }, undefined, rng);
     tests.set(`Minimax ${label} 4×3 / 6 层`, () => ai.selectMove(state, state.current));
   }
   let seed = 0;
@@ -39,7 +39,7 @@ function cases(b) {
         step => advance(b, rule, settings, step, 0x5eed0000 + ++seed * 101),
       );
       const ai = rule.ais.find(a => a.id === 'minimax').create({
-        strategy: b.searchProfile(states[0]).strategy, budget: 'work', depth: side === 3 ? 6 : 4, temperature: 0,
+        strategy: b.specializedStrategy(b.searchProfile(states[0]), 'minimax').id, budget: 'work', depth: side === 3 ? 6 : 4, temperature: 0,
       }, undefined, b.createRng(312));
       tests.set(`Minimax ${label} ${side}×${side} / ${states.length * repeats} 次`, () => {
         for (let i = 0; i < repeats; i++) {
@@ -80,6 +80,7 @@ function cases(b) {
 }
 
 const probes = `
+  export { specializedStrategy } from '@uttt/core'
   export { estimateWinRateMcts } from './packages/core/src/winRate'
   export { mctsSearch, MCTS_TUNING_DEFAULTS } from './packages/core/src/ai/mcts'
   export * as wasm from './packages/core/src/ai/wasm'

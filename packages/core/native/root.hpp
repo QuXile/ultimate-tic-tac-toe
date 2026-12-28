@@ -1,11 +1,3 @@
-static Kernel kernelFor() {
-  if (grid.combined || request.classic() || !grid.small() || !request.identity()) return General;
-  if (grid.scoring) return request.both(Never) && request.end && !request.crossK && request.ranking == ByMoves && request.fallback == 3
-    ? Scoring : General;
-  return !request.target && request.both(Line) && !request.end &&
-    request.owner == First && !request.ranking ? Standard : General;
-}
-
 // 一手胜优先，其次排除对方一手可胜的落点。若无安全走法，保留所有候选。
 static int claimThreats(const Turn &t, const Local *boards, int p) {
   if (grid.scoring || grid.combined) return 0;

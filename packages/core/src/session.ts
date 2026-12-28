@@ -42,7 +42,7 @@ import {
   type EditResult,
 } from './edit';
 import type { AIHost } from './aiHost';
-import { matchIssue, seatIssue, type ModelSet } from './ai/models';
+import { matchIssue, resolveModel, seatIssue, type ModelSet } from './ai/models';
 import type { Rule } from './rule';
 
 export type RunMode = 'idle' | 'playing' | 'paused';
@@ -604,7 +604,10 @@ export class Session<S> {
     this.#generation += 1;
     const generation = this.#generation;
     // 搜索期间仍可切换记录开关，落子时再决定是否写入棋谱。
-    const settings = 'noteInfo' in seat.settings ? { ...seat.settings, noteInfo: true } : seat.settings;
+    const settings = { ...seat.settings };
+    if ('noteInfo' in settings) settings['noteInfo'] = true;
+    if (this.#models && seat.aiId === 'gnn' && settings['model'] === 'auto')
+      settings['model'] = resolveModel(this.#models)!.id;
     const handle = this.#host.request({
       aiId: seat.aiId, settings, ruleSettings: this.#state.archive.config.settings, state, player,
     });

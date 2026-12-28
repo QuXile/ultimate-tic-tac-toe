@@ -1,49 +1,62 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { strategyFamily, type MatchConfig, type SettingValue } from '@uttt/core';
+  import { resourcesFor, type AiPurpose, type MatchConfig, type Resource, type Settings, type SettingValue } from '@uttt/core';
   import type { ModelSet } from '../../../models/catalog';
   import Icon from '../Icon.svelte';
   import AiLibrary from './AiLibrary.svelte';
-  import { initialChoice, choiceSummary, type LibraryKind } from './library';
+  import { initialChoice, choiceSummary, recommended, type LibraryKind } from './library';
 
-  let { label, role, choices, active, models, config, value, remote = false,
-    reading = false, disabled = false, pending = $bindable(null), remember, onselect }: {
+  let { label, role, purpose = 'seat', choices, active, models, config, remote = false,
+    reading = false, disabled = false, pending = $bindable(null), read, onselect }: {
     label: string;
     role: string;
+    purpose?: AiPurpose;
     choices: readonly { id: string; name: string; description?: string }[];
     active: string;
     models: ModelSet;
     config: MatchConfig | null | undefined;
-    value: SettingValue | undefined;
     remote?: boolean;
     reading?: boolean;
     disabled?: boolean;
     pending: string | null;
-    remember: (id: LibraryKind) => SettingValue | undefined;
-    onselect: (id: string, key?: string) => void;
+    read: (id: string, field: Resource) => SettingValue | undefined;
+    onselect: (id: string, keys: Settings) => void;
   } = $props();
 
+  const titles = { gnn: '神经网络模型', mcts: 'MCTS 模拟策略', minimax: 'Minimax 评估策略' };
+  const kinds = ['mcts', 'minimax', 'gnn'] as const;
   let open = $state<LibraryKind | null>(null);
+  let draft = $state.raw<Settings>({});
   const selected = $derived(pending ?? active);
-  const kind = $derived(selected === 'gnn' || strategyFamily(selected) ? selected : null);
+  const fields = $derived(resourcesFor(selected));
   const index = $derived(choices.findIndex(item => item.id === selected));
   const row = $derived(Math.floor(index / 3));
-  const current = $derived(pending ? '' : String(value ?? (kind === 'gnn' ? '' : 'auto')));
-  const summary = $derived(kind && choiceSummary(kind, models, current));
+
+  function value(field: Resource) {
+    return String(pending ? draft[field.key] || '' : read(selected, field) || 'auto');
+  }
 
   function select(id: string) {
     if (active === id) { pending = null; return; }
     if (pending === id) return;
-    if (id === 'gnn' || strategyFamily(id)) {
-      const key = config && initialChoice(id, models, remember(id));
-      if (!key) { pending = id; return; }
-      apply(id, key);
-    } else apply(id);
+    apply(id, Object.fromEntries(resourcesFor(id).map(f =>
+      [f.key, config && initialChoice(f.kind, models, read(id, f), purpose) || ''])));
   }
 
-  function apply(id: string, key?: string) {
-    open = pending = null;
-    onselect(id, key);
+  function choose(kind: LibraryKind, key: string) {
+    apply(selected, Object.fromEntries(fields.map(f => [f.key, f.kind === kind ? key : value(f)])));
+  }
+
+  // 混合决策的两个选择一起提交，避免中途把未配置完的 AI 放上座位。
+  function apply(id: string, keys: Settings) {
+    open = null;
+    if (resourcesFor(id).some(f => !keys[f.key] || choiceSummary(f.kind, models, String(keys[f.key]), purpose).issue)) {
+      draft = keys;
+      pending = id;
+      return;
+    }
+    pending = null;
+    onselect(id, keys);
   }
 
   onDestroy(() => { pending = null; });
@@ -60,31 +73,58 @@
     {/each}
   </div>
 {/if}
-{#if kind && summary}
+{#each fields as field (field.kind)}
+  {const kind = $derived(field.kind)}
   {const topic = $derived(kind === 'gnn' ? '模型库' : '策略库')}
-  <button class="current" aria-haspopup="dialog" aria-label={'打开' + topic + '，' + summary.name + '，' + summary.detail}
-    onclick={() => open = kind}>
-    <span>
-      <strong>{config ? summary.name : '请先修正规则'}</strong>
-      <small class={{ 'tone-warning': summary.warning }}>{config ? summary.detail : '可以浏览，暂时无法选用'}</small>
-    </span>
-    <span class="browse">{topic}<Icon name="chevronRight" size={16}/></span>
-  </button>
-  {#if pending}
+  {const id = $derived(value(field))}
+  {const auto = $derived(id === 'auto')}
+  {const match = $derived(recommended(kind, models, purpose))}
+  {const summary = $derived(choiceSummary(kind, models, id, purpose))}
+  <section class="resource">
     <div class="section-head">
-      <span class="section-note" role="status">尚未切换，当前仍为 {choices.find(item => item.id === active)?.name}。</span>
-      <button class="minor" onclick={() => pending = null}>取消切换</button>
+      <strong>{titles[kind]}</strong>
+      {#if reading}
+        <small>{auto ? '自动匹配' : '手动指定'}</small>
+      {:else}
+        <div class="segments modes" role="group" aria-label={titles[kind] + '选择方式'} style:--slot={auto ? 0 : 1}>
+          <button aria-pressed={auto} disabled={disabled || !config || !match}
+            title={match ? '按规则自动选择，当前为' + match.name : '暂无可自动匹配的选项'}
+            onclick={() => { if (!auto) choose(kind, 'auto'); }}>自动匹配</button>
+          <button aria-pressed={!auto} disabled={disabled || !config}
+            title={auto && match ? '固定使用' + match.name : '点击下方' + topic + '选择'}
+            onclick={() => { if (auto) choose(kind, match?.id ?? ''); }}>手动指定</button>
+        </div>
+      {/if}
     </div>
-  {:else if summary.issue}
-    <p class="tone-error" role="alert">{summary.issue}。</p>
-  {/if}
+    <button class="current" aria-haspopup="dialog" aria-label={'打开' + topic + '，' + titles[kind] + '，' + summary.name + '，' + summary.detail}
+      onclick={() => open = kind}>
+      <span>
+        <strong>{config ? summary.name : '请先修正规则'}</strong>
+        <small class={{ 'tone-warning': summary.warning }}>{config ? summary.detail : '可以浏览，暂时无法选用'}</small>
+      </span>
+      <span class="browse">{topic}<Icon name="chevronRight" size={16}/></span>
+    </button>
+    {#if summary.issue}<p class="tone-error" role="alert">{summary.issue}。</p>{/if}
+  </section>
+{/each}
+{#if pending}
+  <div class="section-head">
+    <span class="section-note" role="status">{pending === active && fields.length === 2 ? '两路策略都可用后，修改才会生效。'
+      : '尚未切换，当前仍为 ' + choices.find(item => item.id === active)?.name + '。'}</span>
+    <button class="minor" onclick={() => pending = null}>取消切换</button>
+  </div>
 {/if}
-{#if reading && kind !== 'gnn'}
-  <button class="minor" aria-haspopup="dialog" onclick={() => open = 'gnn'}>浏览模型库<Icon name="chevronRight" size={15}/></button>
+{#if reading}
+  <div class="browse-all">
+    {#each kinds.filter(k => !fields.some(f => f.kind === k)) as k}
+      <button class="minor" aria-haspopup="dialog" onclick={() => open = k}>{k === 'gnn' ? '模型库' : k === 'minimax' ? 'Minimax 策略' : 'MCTS 策略'}<Icon name="chevronRight" size={14}/></button>
+    {/each}
+  </div>
 {/if}
 {#if open}
-  <AiLibrary kind={open} {models} {config} {role} {remote} {reading} {disabled} active={open === kind ? current : ''}
-    close={() => open = null} choose={key => apply(open!, key)}/>
+  {const current = $derived(fields.find(f => f.kind === open))}
+  <AiLibrary kind={open} {purpose} {models} {config} {role} {remote} {reading} {disabled} active={current ? value(current) : ''}
+    close={() => open = null} choose={key => choose(open!, key)}/>
 {/if}
 
 <style>
@@ -92,9 +132,14 @@
   .five::before { transition-property: transform, width; }
   .choice button { grid-column: span 2; min-height: 40px; line-height: 1.25; }
   .choice.two button, .choice.five button:nth-last-child(-n+2) { grid-column: span 3; }
+  .resource { display: grid; gap: 7px; min-width: 0; }
+  .resource .section-head { justify-content: space-between; gap: 6px; font-size: var(--fs-sm); }
+  .modes { flex: 0 0 auto; }
+  .modes button { min-height: 26px; padding-inline: 8px; font-size: var(--fs-xs); }
+  .browse-all { display: flex; flex-wrap: wrap; gap: 10px; }
   .current { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 9px 12px; text-align: left; }
   .current span:first-child { min-width: 0; }
-  strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .current strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { margin-top: 3px; color: var(--fg-2); font-weight: 400; }
   .current:hover { border-color: var(--accent); background: var(--accent-soft); }
   .browse { display: flex; align-items: center; flex: none; color: var(--accent-strong); gap: 4px; }

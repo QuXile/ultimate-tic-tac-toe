@@ -38,8 +38,8 @@ export function certainty(entry: Assessment) {
   const { exact, loss, actual, best } = entry;
   const proof = actual.propagated ? '反推' : '已证';
   if (exact) return proof + ' ' + (loss && best ? resultText(best) + ' → ' : '') + resultText(actual);
-  if (actual.exact) return proof + resultText(actual) + ' · 最优结果未定';
-  if (actual.low === .5 || actual.high === .5) return proof + outcome(actual) + ' · 结果未定';
+  if (actual.exact) return proof + ' ' + resultText(actual) + ' · 最优结果未定';
+  if (actual.low === .5 || actual.high === .5) return proof + ' ' + outcome(actual) + ' · 结果未定';
   if (entry.reason === 'symmetric') return '对称等价';
   if (entry.reason === 'shallow') return '复查未完成';
   if (entry.reason === 'flat') return '估分相同';

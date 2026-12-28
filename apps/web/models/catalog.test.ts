@@ -2,7 +2,8 @@ import { expect, it } from 'vitest';
 import {
   AI_LEVELS, BUILTIN_PRESETS, supportsModelPreset, createArchive, levelSettings, loadArchive, matchConfig, resolveAiSettings, saveArchive, presetSettings, gameRule as rule,
 } from '@uttt/core';
-import { matchIssue, modelsFor, preferredModel, seatIssue, selectSeatModel } from './catalog';
+import { resolveModel, resolveEvaluation } from '@uttt/core';
+import { matchIssue, modelsFor, seatIssue, selectSeatModel } from './catalog';
 import { matchesGraph } from './loader';
 
 it('导入模型只提供图接口能表达的内置玩法', () => {
@@ -40,10 +41,14 @@ it('切换到纯价值模型时同步切换为搜索，旧的直接选点参数�
     { ...model, id: 'value', heads: 'value' }, { ...model, id: 'both' },
   ]);
   expect(list.available.map(m => m.heads)).toEqual(['value', 'dual']);
-  expect(selectSeatModel({}, list)['model']).toBe('both');
+  expect(selectSeatModel({}, list)['model']).toBe('auto');
+  expect(resolveModel(list)?.id).toBe('both');
+  expect(resolveEvaluation({ neural: { model: 'auto', mode: 'value', visits: 1, exploration: 1.5 },
+    playouts: 0, timeLimitMs: 0 }, list, 'heatmap').neural?.model).toBe('value');
+  expect(resolveModel({ ...list, available: list.available.map(m => ({ ...m, verified: false })) })).toBeUndefined();
   expect(selectSeatModel({ model: 'missing' }, list)['model']).toBe('missing');
   expect(selectSeatModel({ model: 'value' }, list)['model']).toBe('value');
-  expect(preferredModel({ ...list, available: [list.available[0]!, { ...list.available[1]!, verified: false }] })?.id).toBe('value');
+  expect(resolveModel({ ...list, available: [list.available[0]!, { ...list.available[1]!, verified: false }] })?.id).toBe('value');
   const direct = { model: 'both', mode: 'policy', visits: 32 };
   const seat = { kind: 'ai', aiId: 'gnn', settings: direct } as const;
   expect(seatIssue(seat, list)).toBeNull();

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { GRADE_NAMES, METRICS, metricCounts, scoring, resolveStrategy, STRATEGIES, strategyFamily, strategyStatus, formatElapsed, type Player, type Seat } from '@uttt/core';
+  import { GRADE_NAMES, METRICS, metricCounts, scoring, resourcesFor, formatElapsed, type Player, type Seat } from '@uttt/core';
+  import { choiceSummary } from '../ai/library';
   import { game } from '../game.svelte';
   import { ratings } from '../ai/ratings.svelte';
   import { lossText, points } from './ratingText';
@@ -25,14 +26,15 @@
   const ai = $derived.by(() => {
     if (seat.kind !== 'ai') return;
     const factory = game.rule.ais.find(item => item.id === seat.aiId)!;
-    const model = game.seatModels.available.find(m => m.id === seat.settings['model']);
-    const family = factory.id, profile = game.seatModels.profile;
-    const strategy = strategyFamily(family) && resolveStrategy(profile, family, seat.settings['strategy']);
-    const method = strategy && strategyFamily(family) ? STRATEGIES[strategy][1] +
-      (strategyStatus(profile, family, strategy) === 'untested' ? '（未验证）' : '') : null;
+    const method = resourcesFor(factory.id).map(({ kind, key }) => {
+      const value = String(seat.settings[key] ?? 'auto');
+      const info = choiceSummary(kind, game.seatModels, value, 'seat');
+      const name = kind === 'gnn' ? '' : (factory.id === 'dual' ? (kind === 'mcts' ? 'MCTS ' : 'Minimax ') : '') + info.name + ' · ';
+      return name + (value === 'auto' ? '自动匹配' : '手动指定') + ' · ' + (info.issue || info.detail);
+    }).join(' / ');
     return {
       params: describeAi(activeSettings(factory.settings(), seat.settings)),
-      method: factory.id === 'gnn' ? model ? model.heads === 'value' ? '纯价值模型' : '双头模型' : '模型不可用' : method,
+      method,
       description: factory.description,
     };
   });

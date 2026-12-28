@@ -95,18 +95,19 @@ struct Turn {
     return request.fallback;
   }
 
+  template<Kernel Mode = General>
   [[gnu::always_inline]] int put(Local *boards, int b, int c) {
     Local &here = boards[b];
     const int made = here.put(side, c);
     // 仅在终局比较跨宫线时，可用行位图一次计数，省去模拟中逐手扫描。
-    const bool late = grid.combined && request.crossK == grid.k && !request.goalCross &&
+    const bool late = Mode == General && grid.combined && request.crossK == grid.k && !request.goalCross &&
       !(request.goalScore && request.crossWeight);
-    const int spans = !late && grid.combined && request.crossK ? spanningGain<false>(boards, b * grid.n + c) : 0;
-    const int result = advance(here, b, c, made, spans);
+    const int spans = Mode == General && !late && grid.combined && request.crossK ? spanningGain<false>(boards, b * grid.n + c) : 0;
+    const int result = advance<Mode>(here, b, c, made, spans);
     if (result >= 0) return result;
     if (late) for (int p = 0; p < 2; ++p) spanning[p] = crossPoints(boards, p) - local[p];
-    if (grid.scoring && request.crossK) diff = crossPoints(boards, 0) - crossPoints(boards, 1);
-    return settle();
+    if ((Mode == Scoring || grid.scoring) && request.crossK) diff = crossPoints(boards, 0) - crossPoints(boards, 1);
+    return Mode == Scoring ? scoringResult(diff, side) : settle();
   }
 
   bool take(int p, int b) {
@@ -193,11 +194,14 @@ struct Turn {
   }
 
   // 同一手先更新归属和计数，再按下一方的权限路由。即时胜利优先于所有终局比较。
-  template<bool Fixed = false, bool Complete = false>
+  template<Kernel Mode = General, bool Complete = false>
   [[gnu::always_inline]] int advance(const Local &l, int b, int c, int made, int spans = 0, int *decision = nullptr) {
     int won = 0;
-    if constexpr (Fixed) {
+    if constexpr (Mode == Standard) {
       if (made && take(side, b)) return side + 1;
+    } else if constexpr (Mode == Scoring) {
+      ++ply;
+      if (!request.crossK) diff += side ? -made : made;
     } else {
       ++ply;
       if (made) {
@@ -218,7 +222,7 @@ struct Turn {
         }
       }
     }
-    const int bit = 1 << b, mask = restricted(l, bit, made);
+    const int bit = 1 << b, mask = Mode == Scoring ? (l.empty() ? 0 : 3) : restricted(l, bit, made);
     open[0] = (open[0] | bit) & ~((mask & 1) << b);
     open[1] = (open[1] | bit) & ~((mask >> 1) << b);
     side ^= 1;
@@ -226,7 +230,7 @@ struct Turn {
     const bool forced = open[side] & (1 << next);
     if (!forced && !request.end) next = grid.n;
     if constexpr (Complete) if (won) return won;
-    if constexpr (!Fixed) if (grid.combined) {
+    if constexpr (Mode == General) if (grid.combined) {
       if (request.limit && ply >= request.limit) return -MoveLimit;
       if (request.allOwned && (own[0] | own[1]) == grid.full) return -AllOwned;
     }
@@ -237,19 +241,18 @@ struct Turn {
 
 static int crossPoints(const Local *boards, int player) {
   if (grid.small()) {
-    // 每行 9 格留一位隔断。按起点所在的三行计数，下一组三行只供向下连线。
+    // 每行 9 格留一位隔断。按起点分成前四行与后五行，各用一个 64 位整数计数。
     auto band = [&](int base) {
-      auto spread = [](int v) { return (v & 7) | ((v & 56) << 7) | ((v & 448) << 14); };
-      return spread(boards[base].marks[player]) | (spread(boards[base + 1].marks[player]) << 3)
-        | (spread(boards[base + 2].marks[player]) << 6);
+      auto spread = [&](int b) { return grid.spread[boards[b].marks[player]]; };
+      return spread(base) | (spread(base + 1) << 3) | (spread(base + 2) << 6);
     };
-    auto count = [](int a, int b) {
-      const u64 rows = u64(a) | (u64(b) << 30);
-      auto runs = [&](int d) { return pop(a & (rows >> d) & (rows >> (2*d))); };
+    auto count = [](u64 rows, u64 starts) {
+      auto runs = [&](int d) { return __builtin_popcountll(starts & (rows >> d) & (rows >> (2*d))); };
       return runs(1) + runs(9) + runs(10) + runs(11);
     };
-    const int top = band(0), mid = band(3), bottom = band(6);
-    return count(top, mid) + count(mid, bottom) + count(bottom, 0);
+    const u64 top = band(0), mid = band(3), bottom = band(6);
+    const u64 upper = top | (mid << 30), lower = (mid >> 10) | (bottom << 20);
+    return count(upper, upper & ((1ull << 40) - 1)) + count(lower, lower);
   }
   int rows[BOARDS];
   const int width = grid.cols, height = grid.rows, k = grid.k, mask = (1 << width) - 1;

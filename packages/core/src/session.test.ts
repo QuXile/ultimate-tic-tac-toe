@@ -311,7 +311,7 @@ it('读档失败不干扰原搜索，读档成功取消旧搜索并在暂停时�
 it('缺少本地模型时可以读档回看，补齐后只预先思考，继续才落子', async () => {
   const { game, calls, steps, respond } = table();
   const seat = { kind: 'ai', aiId: 'gnn', settings: { model: 'custom', mode: 'puct' } } as const;
-  game.setModels({ profile: { strategy: 'line', verified: true }, available: [], unsupported: [] });
+  game.setModels({ profile: { kind: 'line', preset: 'standard-default', kernel: 'standard' }, available: [], unsupported: [] });
   expect(game.load(line(0, [human, seat]), 'idle').ok).toBe(true);
   expect(game.play(mv(0, 0), 'idle').ok).toBe(false);
   expect(game.state.run).toBe('idle');
@@ -319,7 +319,7 @@ it('缺少本地模型时可以读档回看，补齐后只预先思考，继续�
   expect(game.start().ok).toBe(false);
   expect(game.snapshot()).toMatchObject({ run: 'paused', error: null, thinking: false });
   expect(calls).toHaveLength(0);
-  game.setModels({ profile: { strategy: 'line', verified: true }, available: [{ id: 'custom', name: '本地模型', heads: 'value', verified: false }], unsupported: [] });
+  game.setModels({ profile: { kind: 'line', preset: 'standard-default', kernel: 'standard' }, available: [{ id: 'custom', name: '本地模型', heads: 'value', verified: false }], unsupported: [] });
   await respond();
   expect(steps()).toBe(1);
   expect(game.start().ok).toBe(true);

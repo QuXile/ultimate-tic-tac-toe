@@ -55,7 +55,7 @@ struct Solver {
   }
 
   template<class Evaluate>
-  auto play(int b, int c, Evaluate evaluate) {
+  auto play(int b, int c, const Evaluate &evaluate) {
     ++reply.nodes;
     const Turn before = state;
     const Local here = state.boards[b];
@@ -64,7 +64,7 @@ struct Solver {
     if (standard) {
       ++state.ply;
       auto &local = state.boards[b];
-      result = state.advance<true>(local, b, c, local.put(state.side, c), 0);
+      result = state.advance<Standard>(local, b, c, local.put(state.side, c), 0);
       if (result < 0) result = 3;
       if (!result) {
         const int bit = 1 << b;
@@ -75,7 +75,8 @@ struct Solver {
           possible[state.side] &= ~bit;
         }
       }
-    } else result = state.put(b, c);
+    } else if (local || cross) result = state.Turn::put<Scoring>(state.boards, b, c);
+    else result = state.put(b, c);
     const auto value = evaluate(result, before.side);
     if (standard) { possible[0] = x; possible[1] = o; }
     static_cast<Turn &>(state) = before;
@@ -127,7 +128,7 @@ struct Solver {
   }
 
   bool winsNow() const {
-    for (int targets = state.legal() & grid.macroWinning(state.own[state.side]); targets; targets &= targets - 1)
+    for (int targets = state.legal() & grid.winning(state.own[state.side]); targets; targets &= targets - 1)
       if (state.boards[first(targets)].wins(state.side)) return true;
     return false;
   }
@@ -135,18 +136,24 @@ struct Solver {
   Bounds search(int depth, int alpha, int beta, bool *dead = nullptr) {
     if (out()) return {};
     const int p = state.side;
+    int low = -1, high = 1;
     if (standard) {
       if (winsNow()) return {1, 1, 1};
-      const bool can = grid.macroLines(possible[p]);
-      const bool rival = grid.macroLines(possible[p ^ 1]);
+      const bool can = grid.points(possible[p]);
+      const bool rival = grid.points(possible[p ^ 1]);
       if (!can && !rival) {
         if (dead) *dead = true;
         return {0, 0};
       }
-      if (!can && alpha >= 0) return {-1, 0};
-      if (!rival && beta <= 0) return {0, 1};
+      if (!can) {
+        if (alpha >= 0) return {-1, 0};
+        high = beta = 0;
+      } else if (!rival) {
+        if (beta <= 0) return {0, 1};
+        low = 0;
+      }
     }
-    Bounds best{-1, -1};
+    Bounds best{low, -1};
     int finish = 0;
     if (local) {
       // 满宫会立即结算，先处理这些落点，余下应手再递归。
@@ -202,9 +209,9 @@ struct Solver {
       const int b = first((focus & bits) ? focus & bits : bits);
       bits ^= 1 << b;
       int empty = state.boards[b].empty() & ~finish;
-      const int preferred = priority(b, empty);
+      int preferred = priority(b, empty);
       while (empty) {
-        if (out()) return {best.low, 1};
+        if (out()) return {best.low, high};
         const int c = first((preferred & empty) ? preferred & empty : empty);
         empty ^= 1 << c;
         const Bounds v = after(b, c, depth, max(alpha, int(best.low)), beta);
@@ -218,14 +225,17 @@ struct Solver {
         best.high = max(best.high, v.high);
         if (best.low >= beta) {
           if ((standard || cross) && grid.n <= 9) killer[state.ply][b] = 1 << c;
-          if (best.low != 1) return save({best.low, 1});
+          if (best.low != 1) return save({best.low, high});
           // 一个胜着给出上界。仍有其他可能胜着时，不能断言这是最快的路线。
           const int least = unique || v.steps.most == 1 ? v.steps.least : standard ? 3 : 1;
           return save({1, 1, {least, v.steps.most}});
         }
+        // 直接结算未能截断时，余下的跨宫应手仍按战术顺序搜索。
+        if (cross && (preferred & ~state.open[p]) && !(preferred & empty)) preferred = priority(b, empty);
       }
     }
     if (best.high == -1) best.steps = longest;
+    if (!high && best.high > 0) best.high = 0;
     return save(best);
   }
 
@@ -309,6 +319,14 @@ struct Solver {
       __builtin_memcpy(result, hit->draws, N * sizeof(u32));
       return true;
     }
+    auto complete = [&]() {
+      if constexpr (N == 3) if (hit) {
+        key.value = {0, 0};
+        __builtin_memcpy(key.draws, result, N * sizeof(u32));
+        *hit = key;
+      }
+      return true;
+    };
     // 自由换宫且只比大盘连线时，保和必走到所有宫关闭。
     // 每宫至多填完空格。能提前关闭的宫至少还需一手，无现成威胁则至少两手。
     int lengths = 0;
@@ -350,17 +368,12 @@ struct Solver {
         if (lengths) {
           int found = 0;
           for (int k = 0; k < N; ++k) found += pop(result[k]);
-          if (found == lengths) return true;
+          if (found == lengths) return complete();
         }
         if (!done) return false;
       }
     }
-    if constexpr (N == 3) if (hit) {
-      key.value = {0, 0};
-      __builtin_memcpy(key.draws, result, N * sizeof(u32));
-      *hit = key;
-    }
-    return true;
+    return complete();
   }
 
   template<int N>
@@ -394,8 +407,7 @@ struct Solver {
     }
   }
 
-  void solve(bool steps = false) {
-    state.init();
+  void solve(bool steps) {
     limit = request.work;
     const int features = request.proofFeatures(limit);
     reply.kernel = features;
@@ -452,13 +464,13 @@ struct Solver {
     };
     bool complete = false;
     for (int d = 1; !complete && d <= min(3, left); ++d) complete = round(d, 0);
-    if (!complete && left > 3 && steps && limit >= 4096) {
-      measure(3);
+    if (!complete && left > 3 && limit >= 4096) {
+      if (steps) measure(3);
       // 先均分一小部分预算，让容易证明的结果和步数不受候选顺序影响。
-      const int quota = limit / (16 * reply.count);
+      const int quota = limit / ((standard ? 8 : 16) * reply.count);
       if (reply.count > 1 && quota) {
         complete = round(left, quota);
-        if (!complete) {
+        if (steps && !complete) {
           measure(left, quota);
           if (grid.n <= 9) measureDraws<3>(left, quota);
           else measureDraws<WORDS>(left, quota);
@@ -490,6 +502,7 @@ static int run(bool steps) {
     c[1] = c[2] = c[3] = 0;
   }
   Solver solver;
+  solver.state.init();
   solver.solve(steps);
   return 1;
 }

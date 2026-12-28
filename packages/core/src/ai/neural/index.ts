@@ -14,7 +14,7 @@ export const exploration = {
 const MODEL_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const modes: SettingDef[] = [
   {
-    key: 'model', label: '模型', type: 'text', default: '',
+    key: 'model', label: '模型', type: 'text', default: 'auto',
     validate: id => MODEL_ID.test(String(id)) ? null : '请选择可用的模型。',
   },
   {
@@ -42,7 +42,7 @@ export function neuralAi<S extends Position>(rule: Rule<S>): AIFactory {
     description: '用神经网络搜索走法，双头模型也可直接选点。',
     settings: () => settings,
     create(options, context, rng = randomRng()) {
-      const id = String(options['model'] ?? '');
+      const id = String(options['model'] ?? 'auto');
       const direct = options['mode'] === 'policy';
       const { amount, timeLimitMs } = searchBudget(options, limit);
       return {

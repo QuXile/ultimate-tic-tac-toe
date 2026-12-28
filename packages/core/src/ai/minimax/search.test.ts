@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { evaluateLeaf } from '../wasm';
 import { createRng } from '../../rng';
-import { searchProfile } from '../strategy';
+import { specializedStrategy, searchProfile } from '../strategy';
 import type { Settings } from '../../types';
 import type { Position } from '../../engine';
 import { gameRule as rule } from '../../rules';
@@ -46,7 +46,7 @@ function checkSearch(base: Settings) {
       const moves = rule.legal(s, grid);
       if (n % Math.ceil(s.cells.length / 8) === 1 || moves.length <= 2) {
         const best = score(s, maxDepth);
-        const move = minimaxSearch(rule, s, s.current, { maxDepth, strategy: searchProfile(s).strategy, temperature: 0, timeLimitMs: 0 }, rng);
+        const move = minimaxSearch(rule, s, s.current, { maxDepth, strategy: specializedStrategy(searchProfile(s), 'minimax')!.id, temperature: 0, timeLimitMs: 0 }, rng);
         expect(-score(rule.apply(s, grid, move), maxDepth - 1),
           `${rule.meta.name} ${grid.cols}×${grid.rows} 第 ${n + 1} 步`).toBe(best);
       }

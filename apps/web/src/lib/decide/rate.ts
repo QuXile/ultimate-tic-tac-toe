@@ -69,7 +69,9 @@ function reading(c: RatingCandidate | undefined, player: Player, preferProof: bo
   const proof = c.exact ? certain(c.low, player) : undefined;
   const useProof = proof && (preferProof || !c.rates);
   const rates = useProof ? proof : c.rates;
-  if (!rates) return empty('未完成一轮估算', false);
+  const bound = !proof && (c.low === .5 || c.high === .5)
+    ? (c.propagated ? '反推已证' : '已证') + ' · 此着' + (player ? '后手' : '先手') + (c.low === .5 ? '至少和' : '至多和') : '';
+  if (!rates) return empty(bound || '未完成一轮估算', false);
   const played = Number(!opening);
   const distance = distanceLabel(c.steps, played);
   const proven = proof && (c.propagated ? '反推已证' : '已证') + ' · ' +
@@ -80,7 +82,7 @@ function reading(c: RatingCandidate | undefined, player: Player, preferProof: bo
     opening && '开局首选 · ' + opening, proven, proof && distanceNote(c.steps, played),
     c.rates && estimate + ' · ' + describe(c.rates),
     c.rawRates && '原始模拟 · ' + describe(c.rawRates),
-    !proof && (c.high === .5 || c.low === .5) && '仅证明了结果范围，胜率仍为估计。',
+    bound && bound + '，胜率仍为估计。',
   ].filter(Boolean).join('\n');
   return { ready: true, source: useProof ? 'proved' : 'estimate', alternateProof: !!proof && !useProof, label, title, ...read(rates) };
 }

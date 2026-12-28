@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    FALLBACK, METRICS, OWNERSHIP, STRATEGIES, gameRule, openingLabel, openingMasks, routingName,
+    FALLBACK, METRICS, OWNERSHIP, resolveStrategy, resolveModel, gameRule, openingLabel, openingMasks, routingName,
     scoring, victoryLabels, type Settings,
   } from '@uttt/core';
   import { modelsFor, seatIssue } from '../../../models/catalog';
@@ -58,7 +58,11 @@
   {#if String(settings['routing']).includes(':')}
     <dt>各格指向</dt><dd>{state.routes.map(n => n + 1).join(' · ')}</dd>
   {/if}
-  <dt>自动策略</dt><dd>{models.profile.verified ? 'MCTS、Minimax · ' + STRATEGIES[models.profile.strategy][1] : '经典 MCTS'}</dd>
+  <dt>自动匹配</dt><dd>
+    MCTS · {resolveStrategy(models.profile, 'mcts')?.name}<br/>
+    Minimax · {resolveStrategy(models.profile, 'minimax')?.name ?? '需手动选择'}<br/>
+    神经网络 · {resolveModel(models)?.name ?? '暂无匹配模型'}
+  </dd>
   <dt>{game.shared ? '随附模型' : '本机模型'}</dt><dd>{models.available.length ? models.available.length + ' 个可选，' + models.available.filter(m => m.verified).length + ' 个已验证' : '无可用模型'}</dd>
 </dl>
 

@@ -154,7 +154,7 @@ static int run(double exploration, int batch, double temperature, bool timed) {
   if (!request.classic() && request.strategy != grid.profile) return -1;
   __builtin_memset(&reply, 0, __builtin_offsetof(Reply, children));
   reply.seed = request.seed;
-  reply.kernel = request.cap && request.job != Minimax ? General : kernelFor();
+  reply.kernel = request.classic() || (request.cap && request.job != Minimax) ? General : request.kernel(grid.profile);
   if (request.job == Random) {
     Turn t;
     t.load();

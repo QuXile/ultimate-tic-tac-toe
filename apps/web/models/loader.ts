@@ -1,6 +1,6 @@
 import type { InferenceSession, Tensor } from 'onnxruntime-web';
 import layouts from './builtin/layout.json';
-import { builtinPredictor, GRAPH_WIDTH, type ModelLoader, type Predictor } from '@uttt/core';
+import { builtinPredictor, resolveModel, GRAPH_WIDTH, type ModelLoader, type Predictor } from '@uttt/core';
 import { modelIssue, modelsFor, type Model, type ModelHeads } from './catalog';
 
 type Runtime = typeof import('onnxruntime-web');
@@ -60,8 +60,9 @@ export function modelLoader(runtime: URL, read: (id: string) => Promise<Uint8Arr
   return async (id, _rule, settings) => {
     const record = local && await local(id);
     const list = modelsFor(settings, record && [record.model]);
-    const model = list.available.find(m => m.id === id);
+    const model = resolveModel(list, id);
     if (!model) throw new Error(modelIssue(id, list) + '。');
+    id = model.id;
     const active = sessions.get(id);
     if (active) {
       sessions.delete(id);

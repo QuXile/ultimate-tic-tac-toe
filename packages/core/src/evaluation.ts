@@ -67,7 +67,7 @@ function evaluation(prefix: 'fairness' | 'heatmap') {
   }
   const all: SettingDef[] = [
     { key: enabled, label: '开启评估', type: 'bool', default: true }, selector,
-    { key: model, label: '模型', type: 'text', default: '', visibleWhen: s => s[engine] === 'gnn' },
+    { key: model, label: '模型', type: 'text', default: 'auto', visibleWhen: s => s[engine] === 'gnn' },
     { ...strategySetting('mcts'), key: strategy, visibleWhen: s => s[engine] === 'mcts' },
     ...forEngine('mcts'), ...forEngine('gnn'), tolerance,
   ];

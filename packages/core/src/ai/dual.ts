@@ -10,7 +10,7 @@ import { noteInfoSetting, readNoteInfo } from './searchInfo';
 
 export function dualAi<S>(rule: Rule<S>, simulation: AIFactory, search: AIFactory): AIFactory {
   const defs: readonly SettingDef[] = [
-    strategySetting('dual'),
+    strategySetting('mcts'), strategySetting('minimax', 'minimaxStrategy'),
     ...searchSettings('搜索量', { ...countLimit(), label: 'MCTS 模拟次数', type: 'int',
       description: '两种算法并行计算，Minimax 使用下方的深度和节点上限。' }, ...minimaxLimits),
     noteInfoSetting('在每步备注中记录两种算法的建议和最终选择。'),
@@ -20,7 +20,9 @@ export function dualAi<S>(rule: Rule<S>, simulation: AIFactory, search: AIFactor
     description: '同时运行 MCTS 与 Minimax。开局侧重模拟，越接近收官越倾向 Minimax。',
     settings: () => defs,
     create(options, context, rng = randomRng()) {
-      const settings = { ...options, noteInfo: false };
+      const { minimaxStrategy = 'auto', ...common } = options;
+      const simulationSettings = { ...common, noteInfo: false };
+      const minimaxSettings = { ...simulationSettings, strategy: minimaxStrategy };
       const note = readNoteInfo(options) ? context?.note : undefined;
       function choose(state: S, a: Move, b: Move): Move {
         const grid = gridOf(state);
@@ -35,10 +37,10 @@ export function dualAi<S>(rule: Rule<S>, simulation: AIFactory, search: AIFactor
       return {
         async selectMove(state, player) {
           requireCurrent(rule, state as S, player);
-          const run = (ai: AIFactory) => context?.run
+          const run = (ai: AIFactory, settings: typeof common) => context?.run
             ? context.run({ aiId: ai.id, settings, state, player })
             : ai.create(settings, undefined, rng).selectMove(state, player);
-          const [a, b] = await Promise.all([run(simulation), run(search)]);
+          const [a, b] = await Promise.all([run(simulation, simulationSettings), run(search, minimaxSettings)]);
           return choose(state as S, a, b);
         },
       };

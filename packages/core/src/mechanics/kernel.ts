@@ -7,6 +7,7 @@ interface Rules {
   input(): number;
   output(): number;
   profile(): number;
+  kernel(): number;
   proofFeatures(nodes: number): number;
   start(n: number): number;
   legal(): number;

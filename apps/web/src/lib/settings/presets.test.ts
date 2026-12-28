@@ -14,12 +14,12 @@ it('棋手与建议使用同一组固定搜索量，四档可直接应用且不�
   for (const strategy of ['points', 'exclusive', 'line', 'combined'] as const) for (const ai of gameRule.ais.filter(a => a.id !== 'random')) {
     const defaults = resolveAiSettings(ai, { model: 'test', noteInfo: true });
     for (const pure of ai.id === 'gnn' ? [true, false] : [false]) {
-      const levels = aiPresets(ai.settings(), defaults, { strategy, verified: true }, pure);
+      const levels = aiPresets(ai.settings(), defaults, { kind: strategy, kernel: 'general' }, pure);
       expect(levels.map(p => p.name)).toEqual(['初级', '中级', '高级', '极致']);
       if (!pure) expect(levels[1]!.settings).toEqual(activeSettings(ai.settings(), defaults));
       for (const { settings } of levels) {
         expect(settings['budget']).toBe('work');
-        for (const key of ['timeLimitMs', 'model', 'noteInfo', 'strategy']) expect(settings).not.toHaveProperty(key);
+        for (const key of ['timeLimitMs', 'model', 'noteInfo', 'strategy', 'minimaxStrategy']) expect(settings).not.toHaveProperty(key);
         expect(checkSettings(ai.settings(), { ...defaults, ...settings }).ok).toBe(true);
       }
     }

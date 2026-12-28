@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from 'svelte';
-  import { budgetIsOff, evaluationIssue, formatMargin, ruleById, type WinRateBudget } from '@uttt/core';
+  import { budgetIsOff, evaluationIssue, resolveEvaluation, formatMargin, ruleById, type WinRateBudget } from '@uttt/core';
   import { fairness, heatmap, type AnalysisSnapshot } from '../ai/fairness';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
@@ -16,12 +16,13 @@
   const analysis = $derived(map ? heatmap : fairness);
   const title = $derived(map ? '首步热力图' : '公平性评估');
   const config = $derived(map ? game.heatmapConfig : game.fairnessConfig);
-  const budget = $derived(map ? prefs.options.heatmapBudget : prefs.options.fairnessBudget);
+  const models = $derived(map ? game.heatmapModels : game.fairnessModels);
+  const budget = $derived(resolveEvaluation(map ? prefs.options.heatmapBudget : prefs.options.fairnessBudget, models, target));
   const goal = $derived(map ? prefs.options.heatmapTolerance : prefs.options.fairnessTolerance);
   const allowed = $derived(game.room.ratesAllowed);
   const blocked = $derived(!allowed ? '房间已关闭评估' : budgetIsOff(budget) ? '已关闭'
     : !config ? '请先修正规则设置'
-    : evaluationIssue(budget, map ? game.heatmapModels : game.fairnessModels));
+    : evaluationIssue(budget, models));
   const direct = $derived(budget.neural?.mode === 'value');
   const method = $derived(direct ? '模型直接预测' : budget.neural ? '模型逐手对弈'
     : budget.movePlayouts ? 'MCTS 逐手对弈' : 'MCTS 快速模拟');

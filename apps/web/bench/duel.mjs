@@ -18,7 +18,7 @@ async function engine(path = '.', id, side) {
   if (id !== 'gnn') return load(path, source);
   const web = resolve(path, 'apps/web');
   const { define, modelDir } = await import(pathToFileURL(resolve(web, 'models/build.ts')));
-  const api = await load(path, source + "export { modelLoader } from './apps/web/models/loader'; export { preferredModel } from './apps/web/models/catalog';", define);
+  const api = await load(path, source + "export { modelLoader } from './apps/web/models/loader';", define);
   const runtime = pathToFileURL(resolve(import.meta.dirname, '../node_modules/onnxruntime-web/dist/ort.wasm.min.mjs'));
   return { ...api, models: JSON.parse(define.__UTTT_MODELS__),
     predict: api.modelLoader(runtime, name => readFile(resolve(modelDir, name + '.onnx'))) };
@@ -33,7 +33,7 @@ async function player(api, rule, config, id, level, model, strategy) {
   let heads, predict;
   if (id === 'gnn') {
     const list = core.availableModels(config, api.models);
-    const pick = model ? list.available.find(m => m.id === model) : api.preferredModel(list);
+    const pick = core.resolveModel(list, model);
     if (!pick && !PRESET) return;
     if (!pick) throw Error(core.modelIssue(model, list) + '，请检查 PRESET 与模型');
     ({ id: model, heads } = pick);
@@ -42,11 +42,12 @@ async function player(api, rule, config, id, level, model, strategy) {
   const profile = core.searchProfile(rule.create(config));
   const defaults = grade || (predict && core.AI_LEVELS[1]);
   const settings = defaults ? core.levelSettings(defaults, profile, heads) : {};
-  if (core.strategyFamily(id)) {
-    const key = strategy ?? (id === 'mcts' ? 'auto' : profile.strategy);
-    const issue = core.strategyIssue(profile, id, key);
+  for (const { kind, key } of core.resourcesFor(id)) {
+    if (kind === 'gnn') continue;
+    const value = (key === 'minimaxStrategy' ? strategy?.split('/')[1] : strategy?.split('/')[0]) ?? 'auto';
+    const issue = core.strategyIssue(profile, kind, value);
     if (issue) throw Error(issue);
-    settings.strategy = core.resolveStrategy(profile, id, key);
+    settings[key] = core.resolveStrategy(profile, kind, value).id;
   }
   if (!grade) Object.assign(settings, manual);
   if (predict) settings.model = model;
@@ -58,7 +59,7 @@ async function player(api, rule, config, id, level, model, strategy) {
     });
     return factory.create(settings, { cache, run, loadModel: async () => predict }, rng);
   }
-  return { name: [predict ? model : id, settings.strategy, grade?.label].filter(Boolean).join('/'), create };
+  return { name: [predict ? model : id, settings.strategy, settings.minimaxStrategy, grade?.label].filter(Boolean).join('/'), create };
 }
 
 const current = await engine('.', AI, 0);

@@ -1,5 +1,5 @@
 import {
-  checkSettings, PROOF_FEATURES, modelExploration, modelIssue, strategyIssue, STRATEGIES, STRATEGY_IDS, withDefaults,
+  checkSettings, PROOF_FEATURES, modelExploration, modelIssue, strategyIssue, strategySetting, resolveStrategy, resolveModel, withDefaults,
   type ModelSet, type RatingMethod, type RatingPolicy, type SettingDef, type Settings,
 } from '@uttt/core';
 import { isSymmetricModel } from '../../../models/catalog';
@@ -42,8 +42,8 @@ export const ratingTime: SettingDef[] = [
   { ...integer('totalSec', '总用时（秒）', 30, 1, 3600, '本批剩余时间由待分析步骤均分。暂停不计时，单独分析一步或请求建议可用全部时间。'),
     visibleWhen: s => s['limit'] === 'total' },
   flag('prove', '精确求解', true, '独立搜索到终局。关闭后仍识别一步终局和引导搜索已证明的结果。'),
-  { ...choice('goal', '求解目标', [['steps', '胜负与步数'], ['outcome', '仅胜负']],
-    '优先证明胜、和、负，再求最快胜、最长抵抗和保和步数。仅胜负时不再追查步数，也不显示皇冠。'), visibleWhen: s => !!s['prove'] || s['engine'] === 'gnn' && s['mode'] === 'puct' },
+  choice('goal', '求解目标', [['steps', '胜负与步数'], ['outcome', '仅胜负']],
+    '优先证明胜、和、负，再求最快胜、最长抵抗和保和步数。仅胜负时不追查步数，也不显示皇冠。此选择也适用于一步终局和反向更新。'),
   { ...choice('schedule', '运行方式', [['parallel', '同时计算'], ['serial', '依次计算']],
     '同时计算时两路共用同一段时间。设备负担较重时可改为依次计算。'), visibleWhen: s => !!s['prove'] },
   { ...integer('share', '终局用时占比（%）', 50, 5, 95, '先求解终局，省下的时间留给估算。'),
@@ -86,12 +86,11 @@ export const gradingFields: SettingDef[] = [
   integer('tolerance', '复核容差（分）', 6, 1, 20, '两次复查的损失相差超过此值时暂不评级。已证明的结论不受影响。'),
 ];
 
-const strategies = [['auto', '自动匹配'], ...STRATEGY_IDS.map(id => [id, STRATEGIES[id][1]])];
 const all: SettingDef[] = [
   ...autoFields, ...rateFields, ...markFields, ...ratingTime, ...gradingFields, ...Object.values(engineFields).flat(),
   choice('engine', '分析方法', ratingEngines.map(e => [e.id, e.name])),
-  choice('mcts', '模拟策略', strategies),
-  { key: 'gnn', label: '模型', type: 'text', default: '' },
+  strategySetting('mcts', 'mcts'),
+  { key: 'gnn', label: '模型', type: 'text', default: 'auto' },
 ];
 
 export const ratingDefaults = withDefaults(all, {});
@@ -104,17 +103,19 @@ export function checkedRating(input: Settings) {
 
 export function ratingIssue(s: Settings, models: ModelSet) {
   const id = s['engine'];
-  return id === 'gnn' ? modelIssue(s['gnn'], models) : strategyIssue(models.profile, 'mcts', s['mcts']);
+  return id === 'gnn' ? modelIssue(s['gnn'], models, undefined, 'rating') : strategyIssue(models.profile, 'mcts', s['mcts']);
 }
 
 export function ratingMethod(s: Settings, models: ModelSet): RatingMethod {
   if (s['engine'] === 'gnn') {
-    const model = String(s['gnn']);
-    const exploration = Number(s['exploration']) || modelExploration(models.available.find(m => m.id === model)?.heads);
+    const selected = resolveModel(models, s['gnn'], 'rating');
+    const model = selected?.id ?? String(s['gnn']);
+    const exploration = Number(s['exploration']) || modelExploration(selected?.heads);
     return { engine: 'gnn', model, exploration, symmetric: isSymmetricModel(model), visits: s['mode'] === 'value' ? 0 : Number(s['visits']) };
   }
   return {
-    engine: 'mcts', strategy: String(s['mcts']), iterations: Number(s['iterations']),
+    engine: 'mcts', strategy: resolveStrategy(models.profile, 'mcts', s['mcts'], 'rating')?.id ?? String(s['mcts']),
+    iterations: Number(s['iterations']),
     weakIterations: Number(s['weakIterations']),
   };
 }

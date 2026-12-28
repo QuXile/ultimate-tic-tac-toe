@@ -225,6 +225,7 @@ class Game {
   readonly hostingSeats = $derived(roomSeats(this.config.seats));
 
   modelName(id: string) {
+    if (id === 'auto') return '暂无匹配模型';
     return this.catalog.find(m => m.id === id)?.name ?? (isLocalModel(id) ? '本地模型 · ' + id.slice(6, 14) : id);
   }
 

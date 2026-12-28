@@ -10,14 +10,17 @@ if (!presets.has(rule) || !source) throw Error('需要规则、棋谱文件和�
 const manifest = resolve(dirname(source), 'manifest.json');
 if (source !== '-' && existsSync(manifest) && !JSON.parse(readFileSync(manifest, 'utf8')).id.startsWith(rule + '/'))
   throw Error('规则与棋谱来源不符。');
-const { gameRule: game, ANY_OPENING, presetSettings, assessMove, calibrateAnalysis, combineRatings, ratingIds, estimateMoves, prove, GRADE_NAMES } = await load('.', `
-  export { assessMove, calibrateAnalysis, combineRatings, GRADE_NAMES } from './packages/core/src/review';
-  export { ratingIds, estimateMoves, prove } from './packages/core/src/ai/review';
+const { gameRule: game, ANY_OPENING, presetSettings, assessMove, projectAnalysis, combineRatings, ratingIds, estimateMoves, immediateProof, prove, GRADE_NAMES } = await load('.', `
+  export { assessMove, projectAnalysis, combineRatings, GRADE_NAMES } from './packages/core/src/review';
+  export { ratingIds, estimateMoves, immediateProof, prove } from './packages/core/src/ai/review';
 `);
 const settings = { ...presetSettings(presets.get(rule)), ...ANY_OPENING };
 const initial = game.create(settings), grid = initial.grid;
 const iterations = Number(process.env.PLAYOUTS ?? 32768);
 const nodes = Number(process.env.SOLVE_NODES ?? 2_000_000);
+const goal = process.env.SOLVE_GOAL ?? 'steps';
+if (!['steps', 'outcome'].includes(goal)) throw Error('SOLVE_GOAL 应为 steps 或 outcome。');
+const distances = goal === 'steps';
 if (!Number.isSafeInteger(iterations) || iterations < 256 || iterations > 8_000_000 ||
     !Number.isSafeInteger(nodes) || nodes < 0 || nodes > 256_000_000) throw Error('请检查搜索量。');
 const method = { engine: 'mcts', strategy: 'auto', iterations, weakIterations: Math.min(512, Math.floor(iterations / 4)) };
@@ -33,11 +36,11 @@ async function analyse({ index, moves, start = 0, winner }) {
     const step = { id, owners: child.owners, scores: child.scores, next: child.nextBoard };
     if (i >= start) {
       const t = performance.now();
-      const bounds = nodes ? prove(s, nodes) : undefined;
+      const bounds = nodes ? prove(s, nodes, 0, distances) : immediateProof(s);
       const estimates = await estimateMoves(s, settings, method, 0, (index ?? 0) * 81 + i + 1);
-      const analysis = calibrateAnalysis(combineRatings(ratingIds(s), bounds, estimates, performance.now() - t));
-      const { best, grade, brilliant, loss, exact, reason } = assessMove(analysis, id, policy);
-      Object.assign(step, analysis, { best: best?.id, grade: GRADE_NAMES[grade], brilliant, loss, exact, reason });
+      const analysis = projectAnalysis(combineRatings(ratingIds(s), bounds, estimates, performance.now() - t), true, distances);
+      const { best, grade, brilliant, tempo, loss, exact, reason } = assessMove(analysis, id, policy);
+      Object.assign(step, analysis, { best: best?.id, grade: GRADE_NAMES[grade], brilliant, tempo, loss, exact, reason });
     }
     steps.push(step);
     s = child;
@@ -45,7 +48,7 @@ async function analyse({ index, moves, start = 0, winner }) {
   const result = s.settled;
   if (winner !== undefined && (!result || (result.kind === 'win' ? result.winner : 2) !== winner))
     throw Error('规则与棋谱胜负不符。');
-  return { rule, index, start, method, nodes, steps, result };
+  return { rule, index, start, method, nodes, goal, steps, result };
 }
 
 const wanted = new Set(ids.map(Number));

@@ -3,6 +3,7 @@ import { createArchive, MAX_THINKING_MS, withNote } from '../archive';
 import { createBranch, jumpTo, play } from '../edit';
 import { gameRule as rule } from '../rules';
 import { ai, config, grid, human, line, must } from '../test/game';
+import { withDefaults } from '../settings';
 import { mv } from '../test/mv';
 import { loadArchive, saveArchive } from './save';
 import { addSave, EMPTY_SAVE_LIST, parseSaves, removeSaves, saveRow, serializeSaves, setActiveSave } from './persist';
@@ -41,6 +42,20 @@ it('多次落子共用一份座位设置，换座前后都能还原', () => {
   const loaded = loadArchive(rule, file);
   expect(loaded).toEqual(b);
   expect(saveArchive(loaded)).toEqual(file);
+});
+
+it('混合决策同名策略共用标识，独立选择分别保存在当前和历史座位中', () => {
+  const dual = rule.ais.find(a => a.id === 'dual')!;
+  const settings = withDefaults(dual.settings(), { strategy: 'line', minimaxStrategy: 'line' });
+  const shared = { kind: 'ai', aiId: dual.id, settings } as const;
+  const mixed = { ...shared, settings: { ...settings, strategy: 'classic' } };
+  const game = line(2, [shared, mixed]);
+  const file = JSON.parse(JSON.stringify(saveArchive(game)));
+  expect(file.archive.config.seats[0].settings.minimaxStrategy).toBeUndefined();
+  expect(file.archive.config.seats[1].settings.minimaxStrategy).toBe('line');
+  expect(loadArchive(rule, file)).toEqual(game);
+  delete file.archive.config.seats[1].settings.minimaxStrategy;
+  expect(() => loadArchive(rule, file)).toThrow();
 });
 
 it('拒绝损坏、跨版本、分支成环、备注不可达及非当前分支上的非法走法', () => {

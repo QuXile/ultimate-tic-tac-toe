@@ -1,24 +1,26 @@
 <script lang="ts">
-  import { BUILTIN_PRESETS, ruleName, supportsModelPreset, type MatchConfig } from '@uttt/core';
+  import { BUILTIN_PRESETS, ruleName, supportsModelPreset, type AiPurpose, type MatchConfig } from '@uttt/core';
   import { aiPresetFor, type ModelSet } from '../../../models/catalog';
   import { importLocalModels, removeLocalModel } from '../../../models/local';
-  import { modelEntries, strategyEntries, presetName, type LibraryKind } from './library';
+  import { modelEntries, strategyEntries, recommended, presetName, type LibraryKind } from './library';
   import Library from '../Library.svelte';
   import { game } from '../game.svelte';
   import { prefs } from '../prefs.svelte';
   import Icon from '../Icon.svelte';
 
-  let { kind, models, config, role, remote, reading, disabled, active, close, choose }: {
-    kind: LibraryKind; models: ModelSet; config?: MatchConfig | null; role: string;
+  let { kind, purpose, models, config, role, remote, reading, disabled, active, close, choose }: {
+    kind: LibraryKind; purpose: AiPurpose; models: ModelSet; config?: MatchConfig | null; role: string;
     remote: boolean; reading: boolean; disabled: boolean; active: string;
     close: () => void; choose: (id: string) => void;
   } = $props();
 
   const neural = $derived(kind === 'gnn');
   const topic = $derived(neural ? '模型' : '策略');
-  const algorithm = $derived(kind === 'dual' ? '混合决策' : kind === 'minimax' ? 'Minimax' : 'MCTS');
+  const algorithm = $derived(kind === 'minimax' ? 'Minimax' : 'MCTS');
   const preset = $derived(config && aiPresetFor(config.settings));
-  const entries = $derived(kind === 'gnn' ? modelEntries(game.catalog, models, remote) : strategyEntries(kind, models));
+  const entries = $derived(kind === 'gnn' ? modelEntries(game.catalog, models, remote, purpose) : strategyEntries(kind, models, purpose));
+  const automatic = $derived(recommended(kind, models, purpose)?.id);
+  const used = $derived(active === 'auto' ? automatic : active);
   const available = $derived(entries.filter(e => e.status === 'verified'));
   const trials = $derived(entries.filter(e => e.status === 'untested'));
   const groups = $derived([
@@ -27,7 +29,7 @@
     { label: '不可用', rows: entries.filter(e => e.status === 'incompatible') },
   ]);
   let picked = $state<string>();
-  const item = $derived(entries.find(e => e.id === (picked ?? active)) ?? available[0] ?? trials[0] ?? entries[0]);
+  const item = $derived(entries.find(e => e.id === (picked ?? used ?? automatic)) ?? available[0] ?? trials[0] ?? entries[0]);
   const support = $derived(config && item && item.status !== 'incompatible');
   const current = $derived(item?.id === active);
   const count = $derived(available.length + trials.length);
@@ -67,7 +69,7 @@
     try {
       await removeLocalModel(item.id);
       await game.refreshModels();
-      review(active);
+      review(used);
       info = '已移除本地模型。';
     } catch { error = '无法移除模型，请允许浏览器修改本站数据。'; }
     finally { busy = false; }
@@ -104,7 +106,7 @@
               <strong>{row.name}</strong>
               <span>{row.type}
                 <small class={{ ok: row.status === 'verified', trial: row.status === 'untested' }}>
-                  {row.id === active && !unavailable ? '使用中' : row.badge}
+                  {row.id === used && !unavailable ? active === 'auto' ? '自动选用' : '使用中' : row.id === automatic ? '推荐' : row.badge}
                 </small>
               </span>
             </button>
@@ -160,12 +162,12 @@
         <button class="minor remove" disabled={!!inUse || busy} onclick={() => confirming = true}><Icon name="delete" size={15}/>移除</button>
       {/if}
       <span class="fine">{inUse ? inUse + '正在使用' : reading ? '当前设置只读' : !support ? '仅可查看' + topic + '资料'
-        : current ? '已在使用此' + topic : item.status === 'untested' ? '尚未验证，谨慎试用' : '确认后生效'}</span>
+        : current ? '已指定此' + topic : item.id === used ? '已自动匹配，指定后保持不变' : item.status === 'untested' ? '尚未验证，谨慎试用' : '确认后生效'}</span>
       {#if reading || (current && support)}
         <button disabled={busy} onclick={dismiss}>{reading ? '关闭' : '完成'}</button>
       {:else}
         <button class="primary" disabled={disabled || !support || busy}
-          onclick={() => choose(item.id)}>{!support ? '当前不可用' : item.status === 'untested' ? '试用此' + topic : '使用此' + topic}</button>
+          onclick={() => choose(item.id)}>{!support ? '当前不可用' : item.status === 'untested' ? '试用此' + topic : '指定此' + topic}</button>
       {/if}
     {/if}
   {/snippet}

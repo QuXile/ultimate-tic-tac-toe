@@ -81,7 +81,7 @@ export function sampling(core, plan, { initial, grid }) {
   const spanning = plan.strategy === 'cross';
   if (spanning) {
     assert.equal(plan.rule, 'scoring-cross-balanced');
-    assert.equal(core.searchProfile(initial).strategy, 'cross');
+    assert.equal(core.searchProfile(initial).kind, 'cross');
   }
   const stratum = schedule(plan.goals, spanning);
   const total = Object.values(plan.goals).reduce((a, b) => a + b);

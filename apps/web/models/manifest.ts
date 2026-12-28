@@ -14,7 +14,7 @@ export function parseManifest(text: string, builtin = false): Model[] {
   if (!Array.isArray(models) || !models.length) throw new Error('模型清单为空。');
   const seen = new Set<string>();
   return models.map((m: Model) => {
-    if (!valid(m?.id)) throw new Error('模型标识格式无效。');
+    if (!valid(m?.id) || m.id === 'auto') throw new Error('模型标识格式无效。');
     const { id, name, heads = 'dual', verified = [], experimental = [], parameters } = m;
     if (heads !== 'value' && heads !== 'dual') throw new Error(`模型「${id}」的 heads 仅支持 value 或 dual。`);
     if (seen.has(id) || typeof name !== 'string' || !name.trim() ||

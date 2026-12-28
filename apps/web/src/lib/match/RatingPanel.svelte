@@ -78,7 +78,11 @@
       <div class="status" title={status}>
         <span class={{ complete: complete && !ratings.pending }} role="status">
           {#if complete && !ratings.pending}<Icon name="check" size={14}/>{/if}
-          {ratings.paused ? '已暂停' : ratings.pending ? '分析中' : '已分析'} {ratings.pending ? ratings.batchSize - ratings.pending : ratings.count} / {ratings.pending ? ratings.batchSize : total}
+          {#if ratings.pending && complete}
+            {ratings.paused ? '已暂停' : '更新中'} · 余 {ratings.pending} 步
+          {:else}
+            {ratings.paused ? '已暂停' : ratings.pending ? '分析中' : '已分析'} {ratings.count} / {total}
+          {/if}
         </span>
         <span class="key" title="未评包含尚未分析和评级未定。已证表示实着与最优结果均已证明。"><i></i>未评<i></i>估计<i></i>已证</span>
       </div>

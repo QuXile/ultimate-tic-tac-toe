@@ -69,6 +69,11 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
     method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
     proofNodes: 1_000, share: 0, stepMs: 0, totalMs: 0,
   } as const;
+  await host.prepare(options, true);
+  const proof = await host.analyze(state, options, 0, true);
+  expect(env.channels).toHaveLength(1);
+  expect(proof.nodes).toBeGreaterThan(0);
+  expect(proof.units).toBe(0);
   await host.prepare(options);
   const a = await host.analyze(state, options, 0);
   expect(env.channels).toHaveLength(2);
@@ -76,7 +81,7 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
   expect(a.choices.every(c => c.weak !== undefined && c.estimate !== undefined && !c.exact)).toBe(true);
   const b = await host.analyze(state, { ...options, share: .5 }, 0);
   expect(b.choices.map(c => c.id).sort()).toEqual(a.choices.map(c => c.id).sort());
-  expect(b.choices.every(c => c.rates && c.rates[0] + c.rates[1] + c.rates[2] === 1)).toBe(true);
+  for (const c of b.choices) expect(c.rates?.reduce((sum, p) => sum + p, 0)).toBeCloseTo(1, 12);
   // 只有一手时不比较损失，但仍需给走完这手后的棋盘提供胜和负。
   const forced = rule.create({ ...settings, firstBoards: 'center', firstCells: 'center' });
   const only = await host.analyze(forced, { ...options, proofNodes: 0 }, 0);

@@ -57,7 +57,7 @@ export function modelExploration(heads: 'dual' | 'value' = 'dual') {
 
 export function levelSettings(level: typeof AI_LEVELS[number], profile: SearchProfile, heads?: 'dual' | 'value'): Settings {
   const easy = level.label === AI_LEVELS[0].label;
-  const points = profile.strategy === 'points' || profile.strategy === 'cross';
+  const points = profile.kind === 'points' || profile.kind === 'cross';
   if (heads) return {
     budget: 'work', mode: 'puct', visits: heads === 'value' ? level.valueVisits : level.visits,
     exploration: modelExploration(heads),

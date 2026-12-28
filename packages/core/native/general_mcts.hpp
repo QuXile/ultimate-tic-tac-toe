@@ -165,7 +165,7 @@ struct State : Turn {
         auto &l = boards[b];
         l.marks[side] |= 1 << c;
         if (grid.n > 16 && !win) l.threats[side] = grid.winning(l.marks[side]);
-        const int result = advance<true>(l, b, c, win);
+        const int result = advance<Standard>(l, b, c, win);
         if (result) return result > 0 ? result : settle();
       } else {
         const int result = put(b, c);

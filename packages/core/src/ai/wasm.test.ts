@@ -1,4 +1,4 @@
-import { searchProfile } from './strategy';
+import { specializedStrategy, searchProfile } from './strategy';
 import { expect, it } from 'vitest';
 import { createRng } from '../rng';
 import type { Settings } from '../types';
@@ -26,7 +26,7 @@ function sample(settings: Settings) {
     const rng = createRng(132);
     const play = mctsSearch(rule, start, { ...MCTS_TUNING_DEFAULTS, rng, iterations: 512 });
     const rate = estimateWinRateMcts(rule, grid, state, { rng, budget: { playouts: 2048, timeLimitMs: 0 } });
-    const move = minimaxSearch(rule, state, state.current, { strategy: searchProfile(state).strategy, maxDepth: grid.cells > 9 ? 3 : 7, timeLimitMs: 0, temperature: 0 }, rng);
+    const move = minimaxSearch(rule, state, state.current, { strategy: specializedStrategy(searchProfile(state), 'minimax')!.id, maxDepth: grid.cells > 9 ? 3 : 7, timeLimitMs: 0, temperature: 0 }, rng);
     return { play: { ...play, elapsedMs: 0 }, rate: { ...rate, elapsedMs: 0 }, move, seed: rng.snapshot() };
   };
   const reference = run();

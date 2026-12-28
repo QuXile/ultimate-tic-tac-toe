@@ -40,7 +40,7 @@ enum Restriction { Never, Line, AnyStuck, BothStuck, OwnLine, OtherLine, BothLin
 enum Ownership { First, Last, Lead, Cancel, NoOwner };
 enum Metric { None, Score, Territory, Lines, Spanning, Fewer, Earlier, Macro };
 enum EndReason { Playing, Victory, Exhausted, Unavailable, MoveLimit, AllOwned };
-enum Strategy { Classic, LinePlay, ClaimPlay, PointsPlay, CrossPlay, ExclusivePlay, CombinedPlay };
+enum RuleProfile { LinePlay = 1, ClaimPlay, PointsPlay, CrossPlay, ExclusivePlay, CombinedPlay };
 static constexpr int Race = Territory | (Earlier << 4), ByMoves = Score | (Fewer << 4);
 
 // 规则、网页搜索和本机采集共用同一份输入。只跨边界传一次局面，候选在内核生成。
@@ -53,13 +53,13 @@ struct Request {
   int work;
   u32 seed;
   int cap;
-  Strategy strategy;
+  int strategy; // 0 是通用随机模拟。专用实现必须与生效规则的结构相符。
   int routes[BOARDS], owners[BOARDS], opening[BOARDS], marks[MOVES];
-  bool classic() const { return strategy == Classic && job != Minimax; }
+  bool classic() const { return strategy == 0 && job != Minimax; }
   bool both(Restriction rule) const { return ban[0] == rule && ban[1] == rule; }
   int size() const { return cols * rows; }
   // 只在计分、即时胜负和终局次序都等价时才允许使用精简状态。
-  Strategy profile() const {
+  RuleProfile profile() const {
     if (limit || allOwned || goalScore || goalLocal || goalCross || boardWeight || macroWeight) return CombinedPlay;
     if (owner == NoOwner && !macroWin && !target && localWeight == 1 && (ranking == Score || ranking == ByMoves)) {
       if (!crossK) return both(OtherLine) ? ExclusivePlay : PointsPlay;
@@ -74,6 +74,13 @@ struct Request {
   bool identity() const {
     for (int i = 0; i < size(); ++i) if (routes[i] != i) return false;
     return true;
+  }
+
+  Kernel kernel(RuleProfile kind) const {
+    if (cols != 3 || rows != 3 || k != 3 || !identity()) return General;
+    if (kind == PointsPlay && both(Never) && end && ranking == ByMoves && fallback == 3) return Scoring;
+    if (kind == LinePlay && both(Line) && !end && owner == First && !ranking) return Standard;
+    return General;
   }
 
   // 精确证明只依赖实际规则和预算，不读取棋手或估算的启发策略。

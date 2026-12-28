@@ -1,10 +1,10 @@
 import {
-  BUILTIN_PRESETS, gameRule, presetSettings, resolveStrategy, searchProfile, STRATEGIES, STRATEGY_IDS, strategyIssue, strategyStatus,
-  type SettingValue, type Strategy, type StrategyFamily, type StrategyStatus,
+  BUILTIN_PRESETS, gameRule, resolveModel, resolveStrategy, STRATEGIES, strategyIssue, strategyStatus, calibrationOf,
+  type AiPurpose, type Resource, type SettingValue, type StrategyFamily, type StrategyStatus,
 } from '@uttt/core';
-import { modelEntry, modelIssue, preferredModel, type Model, type ModelSet } from '../../../models/catalog';
+import { modelIssue, type Model, type ModelSet } from '../../../models/catalog';
 
-export type LibraryKind = StrategyFamily | 'gnn';
+export type LibraryKind = Resource['kind'];
 
 export interface Entry {
   id: string;
@@ -18,13 +18,19 @@ export interface Entry {
   local?: boolean;
 }
 
-export function initialChoice(kind: LibraryKind, list: ModelSet, previous: SettingValue | undefined) {
+export function recommended(kind: LibraryKind, list: ModelSet, purpose: AiPurpose) {
+  return kind === 'gnn' ? resolveModel(list, 'auto', purpose) : resolveStrategy(list.profile, kind, 'auto', purpose);
+}
+
+// 只有可自动采用的项能随算法一起切换。试用、失配或缺失时留在原算法，等用户明确选择。
+export function initialChoice(kind: LibraryKind, list: ModelSet, previous: SettingValue | undefined, purpose: AiPurpose) {
+  if (!previous || previous === 'auto') return recommended(kind, list, purpose) ? 'auto' : '';
   if (kind === 'gnn') {
-    const model = previous ? list.available.find(m => m.id === previous) : preferredModel(list);
-    return model?.verified ? model.id : undefined;
+    const model = resolveModel(list, previous, purpose);
+    return model?.verified ? model.id : '';
   }
-  const key = resolveStrategy(list.profile, kind, previous);
-  return key && strategyStatus(list.profile, kind, key) === 'verified' ? String(previous ?? 'auto') : undefined;
+  const item = resolveStrategy(list.profile, kind, previous, purpose);
+  return item && strategyStatus(list.profile, item) === 'verified' ? item.id : '';
 }
 
 interface Summary {
@@ -34,27 +40,29 @@ interface Summary {
   warning?: boolean;
 }
 
-export function choiceSummary(kind: LibraryKind, list: ModelSet, id: string): Summary {
+export function choiceSummary(kind: LibraryKind, list: ModelSet, id: string, purpose: AiPurpose): Summary {
   const { available, profile } = list;
+  const auto = id === 'auto';
   if (kind === 'gnn') {
     if (!id) return !available.length ? { name: '暂无可用模型', detail: '查看适用规则或导入本地模型' }
-      : { name: '请选择模型', detail: available.some(m => m.verified) ? '上次选择的模型不可用' : '当前只有试用模型' };
-    const model = available.find(m => m.id === id);
-    const status = !model ? '未找到模型' : model.verified ? '已验证' : '试用';
-    const issue = modelIssue(id, list);
+      : { name: '请选择模型', detail: available.some(m => m.verified) ? '请重新选择或开启自动匹配' : '请在模型库确认试用' };
+    const model = resolveModel(list, id, purpose);
+    const issue = modelIssue(id, list, undefined, purpose);
     return {
-      name: modelEntry(list, id)?.name ?? id, issue, warning: !model?.verified,
-      detail: issue ? '请重新选择或导入模型' : (model?.heads === 'value' ? '纯价值' : '双头') + ' · ' + status,
+      name: model?.name ?? (auto ? '暂无匹配模型' : list.unsupported.find(m => m.id === id)?.name ?? id),
+      issue, warning: !model?.verified,
+      detail: model ? (model.heads === 'value' ? '纯价值' : '双头') + (model.verified ? ' · 已验证' : ' · 试用') : '请重新选择或导入模型',
     };
   }
-  if (!id) return { name: '请选择策略', detail: resolveStrategy(profile, kind) ? '上次选择的策略不适用' : '当前只有试用策略' };
-  const key = resolveStrategy(profile, kind, id);
-  const selected = key ?? STRATEGY_IDS.find(value => value === id);
-  const untested = !!key && strategyStatus(profile, kind, key) === 'untested';
+  if (!id) return { name: '请选择策略', detail: recommended(kind, list, purpose) ? '请重新选择或开启自动匹配' : '请在策略库确认试用' };
+  const item = resolveStrategy(profile, kind, id, purpose);
+  const trial = item && strategyStatus(profile, item) === 'untested';
   return {
-    name: selected ? STRATEGIES[selected][1] : '无匹配策略', issue: strategyIssue(profile, kind, id),
-    detail: (id === 'auto' ? '自动匹配' : '手动选择') + ' · ' + (!key ? '不可用' : untested ? '试用' : key === 'classic' ? '通用' : '已验证'),
-    warning: !key || untested,
+    name: item?.name ?? STRATEGIES[kind].find(s => s.id === id)?.name ?? '暂无匹配策略',
+    issue: strategyIssue(profile, kind, id), warning: !item || trial,
+    detail: !item ? '不可用' : !item.kind ? '通用模拟' : trial ? '试用 · 棋力未验证'
+      : purpose === 'rating' ? calibrationOf(profile.preset, item) ? '支持概率校准' : '使用原始模拟比例'
+      : purpose === 'seat' ? '对弈已验证' : '原始对局统计',
   };
 }
 
@@ -62,7 +70,7 @@ export function presetName(id: string) {
   return BUILTIN_PRESETS.find(p => p.id === id)?.name ?? (id === gameRule.meta.id ? '图接口可表示的规则' : id);
 }
 
-export function modelEntries(catalog: readonly Model[], list: ModelSet, remote: boolean): Entry[] {
+export function modelEntries(catalog: readonly Model[], list: ModelSet, remote: boolean, purpose: AiPurpose): Entry[] {
   return catalog.map(item => {
     const localOnly = remote && item.local;
     const support = !localOnly && list.available.find(m => m.id === item.id);
@@ -77,7 +85,10 @@ export function modelEntries(catalog: readonly Model[], list: ModelSet, remote: 
         : !support ? '不支持当前规则。可查看模型资料，无法用于本局。'
         : !support.verified ? '该模型尚未验证当前规则下的棋力与预测准确性。' : undefined,
       facts: [
-        ['适用规则', item.verified.map(presetName).join('、') || '仅试用'],
+        ['当前用途', purpose === 'seat' ? (value ? '用价值预测引导搜索。' : '可直接选点或引导搜索。')
+          : purpose === 'rating' ? '比较候选落点，用于建议、胜率与评级。模型预测本身不能证明胜负。'
+          : '可直接预测或引导逐手对弈。单次预测不计作终局样本。'],
+        [item.local ? '自行声明' : '适用规则', item.verified.map(presetName).join('、') || '仅试用'],
         ['试用规则', item.experimental.map(presetName).join('、')],
         ['模型输出', value ? '纯价值 · 胜和负' : '双头 · 胜和负与落子策略'],
         ['来源', [item.local ? '本地导入' : '随游戏提供', item.author, item.version].filter(Boolean).join(' · ')],
@@ -91,49 +102,44 @@ export function modelEntries(catalog: readonly Model[], list: ModelSet, remote: 
   });
 }
 
-function verifiedPresets() {
-  return BUILTIN_PRESETS.map(p => ({ name: p.name, ...searchProfile(gameRule.create(presetSettings(p))) }))
-    .filter(p => p.verified);
-}
+const usage = {
+  seat: '比较合法走法，选择实际落点。棋手不使用局面分析的概率校准。',
+  rating: '落子建议、胜率和评级共用所有候选的估算。精确证明独立搜索，不依赖这里的选择。',
+  fairness: '只比较允许的首步。快速模拟统计搜索中的终局，逐手对弈统计换边实战。两者都不使用概率校准。',
+  heatmap: '逐格比较全部首步，不受当前首步限制影响。统计结果取决于对弈方法和强度，不使用概率校准。',
+};
 
-let verified: ReturnType<typeof verifiedPresets>;
+const prediction = {
+  standard: '标准规则 · 验证分区 1,503 局。每个局面模拟 10 万次，校准后对数损失为 0.6946。',
+  scoring: '宫内连线 · 验证分区 3,760 局。每个局面模拟 10 万次，校准后对数损失由 0.5549 降至 0.5314。',
+};
 
-export function strategyEntries(family: StrategyFamily, { profile }: ModelSet): Entry[] {
-  verified ??= verifiedPresets();
-  const auto = resolveStrategy(profile, family);
-  const match = STRATEGIES[profile.strategy][1];
-  const classic = family === 'mcts';
-  const fallback = classic ? '没有已验证的专用策略时，使用经典 MCTS。' : '没有已验证的评估函数时，需要手动选用可试用的策略。';
-  const automatic: Entry = {
-    id: 'auto', name: '自动匹配', type: auto ? STRATEGIES[auto][1] : '无匹配',
-    status: auto ? 'verified' : 'incompatible', badge: auto ? '推荐' : '不可用',
-    description: '换规则后自动重新匹配。改预设名称或首步范围不影响选择。' + fallback,
-    note: auto ? undefined : '当前规则未验证，可选择「' + match + '」试用。',
-    facts: [
-      ['本局策略', auto ? STRATEGIES[auto][1] : '暂无匹配'], ['决策方式', auto ? STRATEGIES[auto][2] : undefined],
-      ['匹配依据', '根据棋盘、落子限制、指引、归属、计分和胜负条件判断。'],
-      ['手动选择', '固定使用所选策略。换规则后若不兼容，需要重新选择。'],
-    ],
-  };
-  return [automatic, ...STRATEGY_IDS.map((id: Strategy): Entry => {
-    const status = strategyStatus(profile, family, id);
-    const universal = id === 'classic';
+const kernels = { standard: '标准 3 × 3 专用搜索', scoring: '宫内 3 × 3 专用搜索', general: '通用棋盘搜索' };
+
+export function strategyEntries(family: StrategyFamily, { profile }: ModelSet, purpose: AiPurpose): Entry[] {
+  const simulation = family === 'mcts';
+  return STRATEGIES[family].map((s): Entry => {
+    const status = strategyStatus(profile, s);
+    const universal = !s.kind, compatible = status !== 'incompatible';
+    const calibration = calibrationOf(profile.preset, s);
     return {
-      id, name: STRATEGIES[id][1], type: universal ? '通用模拟' : '专用策略', status,
-      badge: status === 'verified' ? '适用' : status === 'untested' ? '未验证' : universal ? '算法不符' : '规则不符',
-      description: STRATEGIES[id][2],
-      note: status === 'untested' ? '可以运行，当前规则下的棋力与估计准确性尚未验证。'
-        : status === 'verified' ? undefined : universal ? '经典模拟不提供 Minimax 所需的局面评估函数。'
-        : '与当前规则不兼容。当前玩法对应「' + match + '」。',
+      id: s.id, name: s.name, type: universal ? '通用模拟' : simulation ? '模拟策略' : '评估函数',
+      status, badge: !compatible ? '规则不符' : universal ? '通用' : status === 'verified' ? '已验证' : '试用',
+      description: s.description,
+      note: !compatible ? '当前规则的计分、归属或胜负条件与这套策略不符。'
+        : status === 'untested' ? '可以运行，但未验证当前规则下的棋力和预测准确性。'
+        : universal ? '适用于所有合法规则。未匹配到已验证的专用策略时自动使用。' : undefined,
       facts: [
-        ['适用算法', universal ? 'MCTS' : 'MCTS、Minimax、混合决策'],
-        [universal ? '适用规则' : '已验证预设', universal ? '所有合法规则' : verified.filter(p => p.strategy === id).map(p => p.name).join('、') || '暂无'],
-        ['搜索方式', universal ? '搜索树比较各个落点，模拟阶段均匀随机落子，胜负与和棋分别统计。'
-          : classic ? '根据规则调整选点和模拟偏好，以实际终局结果估计走法。'
-          : family === 'dual' ? 'MCTS 与 Minimax 使用同一套规则策略，分别模拟对局和向前搜索。'
-          : '评估尚未结束的局面，引导走法排序。终局仍按本局规则裁决。'],
-        ['切换规则', '手动选择后保持固定。' + (universal ? '' : '不兼容时会提示重选。')],
+        ['适用算法', simulation ? 'MCTS' : 'Minimax'],
+        ['当前用途', usage[purpose]],
+        [universal ? '适用规则' : '对弈验证', universal ? '所有合法规则' : s.verified.map(presetName).join('、') || '暂无'],
+        ['本局执行', compatible ? kernels[universal ? 'general' : profile.kernel] : '不兼容'],
+        ['搜索方式', !simulation ? '逐层加深，优先检查有希望的应手。用 α–β 剪枝和置换表减少重复搜索。'
+          : universal ? '不使用专用攻防筛选和分差奖励。' : '先检查直接胜负，再比较各候选的模拟结果。'],
+        ['局面校准', simulation && compatible ? (calibration ? '支持 · 仅在局面分析且模拟量适用时生效' : '本局不适用，保留原始比例') : undefined],
+        ['预测验证', s.calibration ? prediction[s.calibration] : simulation ? '暂无独立的校准验证结果' : undefined],
+        ['切换规则', '自动匹配随规则更新，手动指定保持不变。只改首步不影响匹配。'],
       ],
     };
-  })];
+  });
 }

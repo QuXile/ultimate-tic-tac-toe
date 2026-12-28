@@ -4,6 +4,7 @@ import { chartView } from '../chart/view';
 import { chartSvg } from '../chart/export';
 import { boardCells, fairnessViewOf, historyRows, primaryAction, statusLine, undoPlan, type Snap } from './index';
 import { rateSeries, recommendation } from './rate';
+import { resultText } from '../match/ratingText';
 import { logText } from './actions';
 import { tableFrame } from '../table';
 import { followReview, LIVE_VIEW, reviewAt } from './review';
@@ -142,6 +143,21 @@ it('同一批样本在图表、棋谱提示和公平性评估中按同一精度�
   expect(point.p0).toBe(0.2);
   expect(fair.reading?.p0).toBe(point.p0);
   expect(point.title).toContain('0.2%');
+});
+
+it('候选包含本手，剩余距离两端和每一种保和步数各减一，部分证明不冒充确证', () => {
+  const { play, snap } = game();
+  play(2);
+  const win = { ...move, exact: true, low: 1, high: 1, score: 1, steps: { lower: 5, upper: 9 } };
+  const draw = { ...move, exact: true, low: .5, high: .5, score: .5, steps: { draws: [4, 8], complete: true } };
+  expect(resultText(win)).toBe('5～9 步胜');
+  expect(resultText(draw)).toBe('4 或 8 步和');
+  const rates = rateSeries(snap(), [win, draw], opening, null, { preferProof: true });
+  expect(rates[1]?.title).toContain('还需 4～8 步');
+  expect(rates[2]?.title).toContain('还需 3 或 7 步');
+  const bounded = rateSeries(snap(), [{ ...move, low: .5 }, { ...move, high: .5 }], opening, null, { preferProof: true });
+  expect(bounded[1]?.title).toContain('先手至少和');
+  expect(bounded[2]).toMatchObject({ title: expect.stringContaining('后手至多和'), source: 'estimate' });
 });
 
 it('实着已证与评级已证独立，双方视角、剩余步数、终局和导出一致', () => {

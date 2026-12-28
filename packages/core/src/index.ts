@@ -147,8 +147,8 @@ export {
   type Goals, type Metric,
 } from './mechanics/goals';
 export {
-  STRATEGIES, STRATEGY_IDS, strategyFamily, strategyIssue, strategyStatus, searchProfile, resolveStrategy,
-  type SearchProfile, type Strategy, type StrategyFamily, type StrategyStatus,
+  STRATEGIES, resourcesFor, strategySetting, strategyIssue, strategyStatus, searchProfile, specializedStrategy, resolveStrategy, calibrationOf,
+  type SearchProfile, type Strategy, type StrategyFamily, type StrategyStatus, type AiPurpose, type Resource,
 } from './ai/strategy';
 
 export {
@@ -172,6 +172,6 @@ export {
 export type { Distance } from './distance';
 export { PROOF_FEATURES, proofFeatures } from './mechanics/kernel';
 export { mctsTreeBytes } from './ai/mcts';
-export { availableModels, evaluationIssue, matchIssue, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';
+export { availableModels, resolveModel, resolveEvaluation, evaluationIssue, matchIssue, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';
 export { builtinPredictor } from './ai/neural/inference';
 export { graphEncoder, GRAPH_WIDTH, type GameGraph, type Predictor } from './ai/neural/graph';

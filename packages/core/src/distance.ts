@@ -5,7 +5,8 @@ export type Distance = number | { lower: number; upper: number } | { draws: numb
 
 export function interval(lower: number, upper: number): Distance | undefined {
   if (upper && lower > upper) throw Error('终局步数上下界矛盾。');
-  if (lower === upper) return upper || undefined;
+  if (upper === 1 || lower === upper) return upper || undefined;
+  if (!upper && lower <= 1) return;
   return { lower, upper };
 }
 

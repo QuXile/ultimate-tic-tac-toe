@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ratings } from './ratings.svelte';
-  import { checkSettings, seatIssue, strategyFamily, resolveAiSettings, type Player, type SettingDef, type Settings } from '@uttt/core';
+  import { checkSettings, seatIssue, resourcesFor, resolveAiSettings, type Player, type SettingDef, type Settings } from '@uttt/core';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
   import { playerName, settingsEqual } from '../settings/format';
@@ -31,13 +31,14 @@
   const models = $derived(game.seatModels);
   const defaults = $derived.by(() => {
     if (!factory) return {};
-    const base = resolveAiSettings(factory, { noteInfo: values['noteInfo'] ?? false, strategy: values['strategy'] ?? 'auto' });
+    const keys = Object.fromEntries(resourcesFor(factory.id).map(f => [f.key, values[f.key] ?? 'auto']));
+    const base = resolveAiSettings(factory, { noteInfo: values['noteInfo'] ?? false, ...keys });
     return neural ? selectSeatModel(base, models, values['model']) : base;
   });
 
   const validate = (input: Settings) => checkSettings(defs, input);
   const valueOnly = $derived(neural && modelEntry(models, values['model'])?.heads === 'value');
-  const fields = $derived(defs.filter(def => def.key !== 'model' && def.key !== 'strategy'
+  const fields = $derived(defs.filter(def => !(factory && resourcesFor(factory.id).some(f => f.key === def.key))
     && (!valueOnly || def.key !== 'mode')));
   const advanced = $derived(fields.filter(d => ['temperature', 'exploration'].includes(d.key)));
   const basic = $derived(fields.filter(d => !advanced.includes(d) && d.key !== 'noteInfo'));
@@ -67,12 +68,12 @@
   });
   const forAnalysis = $derived.by(() => {
     if (!factory) return;
-    const engine = ratingEngines.find(item => item.id === factory.id)?.id;
+    const engine = factory.id === 'dual' ? 'mcts' : ratingEngines.find(item => item.id === factory.id)?.id;
     if (!engine) return;
     const key = values[engine === 'gnn' ? 'model' : 'strategy'] ?? 'auto';
     const patch = { engine, [engine]: key };
     const issue = ratingIssue({ ...prefs.rating, ...patch }, game.analysisModels);
-    return { patch, issue, same: prefs.rating['engine'] === engine && prefs.rating[engine] === key };
+    return { patch, issue, hybrid: factory.id === 'dual', same: prefs.rating['engine'] === engine && prefs.rating[engine] === key };
   });
   const builtin = $derived(aiPresets(defs, defaults, models.profile, !!valueOnly));
   const search = $derived(activeSettings(defs, values));
@@ -96,7 +97,7 @@
       items.push(['直接选点', '双头模型只看当前局面，按策略给出的偏好选择落点。如果希望比较后续变化，可改用引导搜索。']);
     }
     if (factory && factory.id === 'dual') {
-      items.push(['两种建议不一致时', '两种算法同时思考，各选出一个落点。程序会按对局进度随机选用其中一个。越接近收官，采纳 Minimax 的机会越大。']);
+      items.push(['两种建议不一致时', '两种算法同时思考，各选出一个落点。程序会按对局进度随机选用其中一个。越接近收官，采纳 Minimax 的机会越大。复制到局面分析时只沿用 MCTS 模拟策略。']);
     }
     items.push(['和评估的关系', '棋手自行选点。建议、胜率和评级共用局面分析。概率校准不会改变棋手的选点。']);
     if (copy && !unavailable) items.push(['复制设置', '另一席会采用当前算法和参数，保留原来的备注开关。局面分析按每个落点分配用量，只复制算法和策略或模型。']);
@@ -107,11 +108,11 @@
     return prefs.aiSeat(target, game.rule.ais.find(ai => ai.id === id)!);
   }
 
-  function choose(id: string, key?: string) {
+  function choose(id: string, keys: Settings) {
     if (id === 'human') return game.setSeat(target, { kind: 'human' });
     const next = seat.kind === 'ai' && seat.aiId === id ? seat : saved(id);
-    const settings = id === 'gnn' ? selectSeatModel(next.settings, models, key)
-      : strategyFamily(id) ? { ...next.settings, strategy: key! } : next.settings;
+    const settings = id === 'gnn' ? selectSeatModel(next.settings, models, keys['model']) : { ...next.settings, ...keys };
+    if (seat === next && settingsEqual(settings, next.settings)) return;
     game.setSeat(target, { ...next, settings });
   }
 
@@ -147,14 +148,14 @@
     <AiChoice label={playerName(target) + '由谁落子'}
       role={playerName(target)} {choices} active={factory ? factory.id : 'human'}
       {models} config={game.config} remote={game.shared} reading={!editable} {disabled} bind:pending
-      value={values[neural ? 'model' : 'strategy']} remember={id => saved(id).settings[id === 'gnn' ? 'model' : 'strategy']}
+      read={(id, field) => (factory && id === factory.id ? values : saved(id).settings)[field.key]}
       onselect={choose}/>
     {#if !pending && factory}
       <p class="section-note">{valueOnly ? '纯价值模型通过搜索比较走法。' : factory.description}{factory.id !== 'random' ? (!game.shared ? '在本机计算。' : '在房间服务器计算。') : ''}</p>
-      {#if valueOnly && values['mode'] === 'policy' && models.available.some(m => m.id === values['model'])}
+      {#if valueOnly && values['mode'] === 'policy' && !models.unsupported.some(m => m.id === values['model'])}
         <div class="section-head">
           <span class="tone-error">{unavailable}</span>
-          {#if editable}<button {disabled} onclick={() => choose('gnn', String(values['model']))}>改用引导搜索</button>{/if}
+          {#if editable}<button {disabled} onclick={() => choose('gnn', { model: values['model']! })}>改用引导搜索</button>{/if}
         </div>
       {/if}
     {:else if !pending && game.room.host && game.room.occupant(target) && editable}
@@ -226,12 +227,12 @@
     </button>
     {#if forAnalysis}
       <button disabled={!!forAnalysis.issue || forAnalysis.same} class={{ matched: forAnalysis.same }}
-        title={forAnalysis.issue || '局面分析沿用此算法和策略或模型，保留独立的计算量'}
+        title={forAnalysis.issue || (forAnalysis.hybrid ? '复制 MCTS 模拟策略，保留局面分析的计算量' : '局面分析沿用此算法和策略或模型，保留独立的计算量')}
         onclick={() => {
           prefs.setRating(forAnalysis.patch);
-          params.notice('局面分析已采用该算法，计算量保持不变。');
+          params.notice(forAnalysis.hybrid ? '局面分析已采用 MCTS 模拟策略，计算量保持不变。' : '局面分析已采用该算法，计算量保持不变。');
         }}>
-        <Icon name="rating" size={15}/>局面分析
+        <Icon name="rating" size={15}/>局面分析{forAnalysis.hybrid ? ' · MCTS' : ''}
         {#if forAnalysis.same}<span class="done"><Icon name="check" size={14}/></span>{/if}
       </button>
     {/if}
