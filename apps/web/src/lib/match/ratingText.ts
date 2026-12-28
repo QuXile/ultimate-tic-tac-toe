@@ -18,6 +18,7 @@ export function outcome(c: RatingCandidate) {
 
 export function resultText(c: RatingCandidate) {
   if (!c.exact) return outcome(c);
+  if (c.steps === null) return '必和 · 步数不一';
   const label = '必' + outcome(c);
   return c.steps ? c.steps + ' 步' + label : label + ' · 步数未定';
 }
@@ -36,7 +37,8 @@ export function certainty(entry: Assessment) {
   if (exact) return proof + ' ' + (loss && best ? resultText(best) + ' → ' : '') + resultText(actual);
   if (actual.exact) return proof + resultText(actual) + ' · 最优结果未定';
   if (actual.propagated) return '反推' + outcome(actual) + ' · 结果未定';
-  if (entry.reason === 'shallow') return '仅完成初看';
+  if (entry.reason === 'symmetric') return '对称等价';
+  if (entry.reason === 'shallow') return '复查未完成';
   if (entry.reason === 'flat') return '估分相同';
   if (entry.reason === 'unstable') return '复查有分歧';
   if (entry.reason === 'conflict') return '估算与求解有分歧';
@@ -61,7 +63,8 @@ export function explanation(entry: Assessment, analysis: RatedStep['analysis']) 
   if (entry.tempo === 'longest') return '所有走法都必负。此着能让对方最晚取胜，不计入平均损失。';
   if (grade === 'forced') return '只有一个合法落点，不计入平均损失。';
   if (reason === 'equal') return '所有合法落点都' + (actual.score === .5 ? '能保和' : actual.score ? '能获胜' : '会落败') + '，不计入平均损失。';
-  if (reason === 'shallow') return '仅完成初看，尚未复查所有落点。可增加用时再分析。';
+  if (reason === 'shallow') return '复查未全部完成，暂不计分。可增加用时再分析。';
+  if (reason === 'symmetric') return '所有合法落点经旋转或镜像后局面相同。胜和负尚未证实，不计入平均损失。';
   if (reason === 'flat') return '各落点评分相同，暂时无法区分优劣。';
   if (reason === 'unstable') return '两次复查的损失分歧较大。可以增加计算量再试。';
   if (reason === 'conflict') return '首选与此着只解出了一边。用已证结果替换估分才会判为失误，暂不计分。';

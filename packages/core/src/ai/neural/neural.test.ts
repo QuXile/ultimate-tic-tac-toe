@@ -3,7 +3,7 @@ import { moveOf } from '../../engine';
 import { createRng } from '../../rng';
 import { gameRule as rule } from '../../rules';
 import { conquest, scoring } from '../../test/game';
-import { neuralSearch } from './search';
+import { infer, neuralSearch } from './search';
 import { evaluateNeural } from './evaluate';
 import { GRAPH_WIDTH, graphEncoder, type Predictor } from './graph';
 
@@ -54,7 +54,7 @@ it('纯价值模型拒绝直接选点，搜索使用随机顺序和本方价值�
   for (const seed of [0, 1]) expect(await choose(seed, 3)).toEqual({ board: 0, cell: 1 });
 });
 
-it('纯价值搜索保留完整合法格给模型，并优先挡住对方下一手的必胜', async () => {
+it('引导搜索保留完整合法格给模型，即便策略反对也先挡住对方下一手的必胜', async () => {
   let state = rule.create({ ...conquest, cols: 2, rows: 2, k: 2, target: 1, firstCells: '*' });
   for (const index of [0, 1, 5, 6, 10]) {
     state = rule.apply(state, state.grid, moveOf(index, 4));
@@ -63,10 +63,14 @@ it('纯价值搜索保留完整合法格给模型，并优先挡住对方下一�
     expect([...cells].filter(i => nodes[i * GRAPH_WIDTH + 10])).toEqual([8, 9, 11]);
     return { wdl: new Float32Array(3) };
   };
-  const result = await neuralSearch(rule, state, predict, {
-    mode: 'puct', limit: 2, timeLimitMs: 0, temperature: 0, exploration: .45, rng: createRng(1),
+  const dual: Predictor = async graph => ({ ...await predict(graph), policy: Float32Array.from(graph.cells, i => i === 8 ? 100 : 0) });
+  const search = (model: Predictor, mode: 'policy' | 'puct') => neuralSearch(rule, state, model, {
+    mode, limit: 2, timeLimitMs: 0, temperature: 0, exploration: .45, rng: createRng(1),
   });
-  expect(result.move).toEqual({ board: 2, cell: 3 });
+  expect((await search(dual, 'policy')).move).toEqual(moveOf(8, 4));
+  for (const model of [predict, dual]) {
+    expect(await search(model, 'puct')).toMatchObject({ move: moveOf(11, 4), proven: false });
+  }
 });
 
 it('抢宫达到目标后按真实终局停止搜索，非法模型输出不可代替走法', async () => {
@@ -85,14 +89,53 @@ it('抢宫达到目标后按真实终局停止搜索，非法模型输出不可�
   expect(calls).toBe(1);
   const load = async () => async () => ({ policy, wdl: Float32Array.of(0, 0, 10) });
   const options = { mode: 'puct', model: 'test', visits: 8, exploration: 1.5 } as const;
+  policy.fill(100, 1);
+  const found = await neuralSearch(rule, state, await load(), {
+    ...options, mode: 'evaluate', limit: 8, probe: 4, timeLimitMs: 0, temperature: 0, rng: createRng(12),
+  });
+  expect(found).toMatchObject({ proven: true, steps: 1, probe: [1, 0, 0] });
   const budget = { neural: options, playouts: 0, timeLimitMs: 0 };
   expect(await evaluateNeural(rule, state, budget, load))
-    .toMatchObject({ proven: true, probabilities: [1, 0, 0], visits: 2, playouts: 0 });
-  const won = rule.apply(state, state.grid, rule.legal(state, state.grid)[0]!);
+    .toMatchObject({ proven: true, probabilities: [1, 0, 0], visits: 1, playouts: 0 });
+  const won = rule.apply(state, state.grid, found.move);
   expect(await evaluateNeural(rule, won, budget, async () => { throw Error('终局不应加载模型'); }))
     .toMatchObject({ decided: true, wins: [1, 0] });
   policy[0] = NaN;
   await expect(ai.selectMove(state, state.current)).rejects.toThrow('模型输出无效');
+});
+
+it('复查复用初看，读取中间胜率和独立搜索一致，保留先手视角', async () => {
+  const start = rule.create(scoring);
+  const s = rule.apply(start, start.grid, rule.legal(start, start.grid)[0]!);
+  const encode = graphEncoder(s);
+  let calls = 0;
+  const predict: Predictor = async ({ cells }) => {
+    ++calls;
+    return { policy: new Float32Array(cells.length), wdl: Float32Array.of(2, 1, 0) };
+  };
+  const options = { mode: 'evaluate', timeLimitMs: 0, temperature: 0, exploration: 1.5, rng: createRng(42) } as const;
+  const initialPrediction = await infer(predict, encode(s, rule.legal(s, s.grid)));
+  const result = await neuralSearch(rule, s, predict, { ...options, initialPrediction, limit: 11, probe: 5 }, encode);
+  expect(calls).toBe(11);
+  expect(result.probe).toEqual((await neuralSearch(rule, s, predict, { ...options, limit: 5 })).probabilities);
+  expect(result.probabilities).toEqual((await neuralSearch(rule, s, predict, { ...options, limit: 11 })).probabilities);
+});
+
+it('引导搜索只报告可证的最短胜或最长抵抗，并区分不同长度的保和路线', async () => {
+  const root = rule.create({ ...scoring, cols: 2, rows: 2, k: 2, firstBoards: '*', firstCells: '*' });
+  const predict: Predictor = async () => ({ policy: new Float32Array(16), wdl: new Float32Array(3) });
+  for (const [path, steps] of [
+    [[5, 4, 2, 10, 11, 14, 9, 7, 12, 3], 5],
+    [[12, 1, 4, 2, 9, 5, 7, 14, 8, 3, 15], 4],
+    [[7, 15, 14, 11, 12, 0, 1, 4, 2], 7],
+    [[3, 15, 14, 10, 8, 1, 5, 6, 9], null],
+  ] as const) {
+    const s = path.reduce((s, m) => rule.apply(s, s.grid, moveOf(m, 4)), root);
+    const result = await neuralSearch(rule, s, predict, {
+      mode: 'evaluate', limit: 96, timeLimitMs: 0, temperature: 0, exploration: 1.5, rng: createRng(1),
+    });
+    expect(result).toMatchObject({ proven: true, steps });
+  }
 });
 
 it('首步后限制消失，等价起点只合并已验证对称的模型，按先手视角显示', async () => {

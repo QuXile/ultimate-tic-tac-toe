@@ -82,10 +82,15 @@ static int start(u32 seed, int history, double exploration, int limit) {
 
 // 宿主仅保留展开过的不可变局面。返回父局面序号及走法，新叶子只走一步。
 static int visit(int count, bool hasPrior, double value, double draw, double exploration, bool more, bool evaluate) {
+  // 负数表示候选全是一手胜，根仍需保留胜着供选点。
+  const bool won = count < 0;
+  if (won) count = depth ? 0 : -count;
   if (count && !allocate(count)) return -2;
   Node &leaf = nodes[path[depth]];
-  if (!count) leaf.proof = int(value);
-  else {
+  if (!count) {
+    leaf.proof = won ? 1 : int(value);
+    leaf.slot = won; // 叶子不占用局面槽，记录离真正终局还剩 0 或 1 手。
+  } else {
     leaf.slot = expanded++;
     leaf.len = count;
     leaf.first = used - count;
@@ -97,13 +102,45 @@ static int visit(int count, bool hasPrior, double value, double draw, double exp
       children[i].prior = -1;
       moves[j] = moves[i];
     }
+    if (won) {
+      leaf.proof = 1;
+      for (int i = 0; i < count; ++i) children[i].proof = -1;
+    }
   }
   puct::backup<true>(nodes, path, depth, value, draw);
   if (!more || nodes[0].proof != puct::unknown || (!evaluate && nodes[0].len == 1)) return -1;
   return select(exploration);
 }
 
-static double result[6];
+// 只沿已证最优应手取步数。攻防筛掉的必败着至多撑两手，保留的安全着若仍必负，至少能撑三手。
+static int distance(const Node &parent) {
+  int best = 0;
+  for (int i = parent.first; i < parent.first + parent.len; ++i) {
+    const Node &child = nodes[i];
+    if (child.proof == puct::unknown) return 0;
+    if (child.proof != -parent.proof) continue;
+    int d = child.len ? distance(child) : child.slot;
+    if (child.len && d <= 0) return d;
+    ++d;
+    if (!parent.proof && best && best != d) return -1;
+    best = parent.proof > 0 && best ? min(best, d) : max(best, d);
+  }
+  return best;
+}
+
+static double result[7];
+static double *read() {
+  const Node &root = nodes[0];
+  const bool proven = root.proof != puct::unknown;
+  result[1] = root.n;
+  result[2] = proven;
+  result[3] = proven ? root.proof : root.sum / root.n;
+  result[4] = proven ? root.proof == 0 : root.draws / root.n;
+  result[5] = rng.seed;
+  result[6] = proven ? distance(root) : 0;
+  return result;
+}
+
 static double *finish(double temperature) {
   const Node &root = nodes[0];
   int ids[MOVES], n = 0;
@@ -117,13 +154,7 @@ static double *finish(double temperature) {
     positive |= ranks[n++] > 0;
   }
   if (temperature > 0 && positive) for (int i = 0; i < n; ++i) ranks[i] = logarithm(ranks[i]);
-  const bool proven = root.proof != puct::unknown;
   result[0] = ids[choose(ranks, n, temperature, rng)];
-  result[1] = root.n;
-  result[2] = proven;
-  result[3] = proven ? root.proof : root.sum / root.n;
-  result[4] = proven ? root.proof == 0 : root.draws / root.n;
-  result[5] = rng.seed;
-  return result;
+  return read();
 }
 }

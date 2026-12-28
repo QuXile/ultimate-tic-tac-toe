@@ -164,10 +164,11 @@ template<int W>
 static void activate(float (*rows)[W], int n) {
   for (int i = 0; i < n; ++i) for (int j = 0; j < W; j += 4) {
     const V x = (V)wasm_v128_load(rows[i] + j);
-    const V a = (V)wasm_f32x4_max(wasm_f32x4_splat(-80.f), wasm_f32x4_min(wasm_f32x4_splat(80.f), (v128_t)-x));
+    const V a = (V)wasm_f32x4_pmax(wasm_f32x4_splat(-80.f), wasm_f32x4_pmin(wasm_f32x4_splat(80.f), (v128_t)-x));
     const V k = (V)wasm_f32x4_nearest((v128_t)(a * 1.44269504f));
     const V r = a - k * .69314718f;
-    const V b = (V)wasm_i32x4_shl(wasm_i32x4_trunc_sat_f32x4((v128_t)(k + 127.f)), 23);
+    // k 是 −115 到 115 的整数。加 2²³ 后，尾数低位正好是 k + 127，左移到指数位得到 2^k。
+    const V b = (V)wasm_i32x4_shl((v128_t)(k + (8388608.f + 127.f)), 23);
     const V p = 1.f + r * (1.f + r * (.5f + r * (1.f/6 + r * (1.f/24 + r * (1.f/120 + r * (1.f/720))))));
     wasm_v128_store(rows[i] + j, (v128_t)(x / (1.f + b * p)));
   }

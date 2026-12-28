@@ -20,7 +20,7 @@ export const ratingEngines = [
 export const autoFields = [
   choice('auto', '自动分析', [['each', '每次落子后'], ['end', '对局结束后'], ['off', '仅手动']],
     '一次分析同时用于胜率、建议与评级。选「仅手动」时，可点击空白的胜率条分析当前局面。请求过建议的步骤也会保留结果。'),
-  flag('propagate', '反向更新证明结果', false, '沿本分支从后往前，用已证明的应手更新实着的结果。遇到未分析的步骤即停止。关闭后恢复原分析。'),
+  flag('propagate', '反向更新证明结果', false, '沿本分支从后往前，用已证明的应手更新实着的结果和步数。遇到未分析的步骤即停止。关闭后恢复原分析。'),
 ];
 
 export const rateFields = [
@@ -58,7 +58,7 @@ export const engineFields: Record<RatingMethod['engine'], SettingDef[]> = {
   ],
   gnn: [
     choice('mode', '评估方法', [['puct', '引导搜索'], ['value', '直接预测']],
-      '引导搜索从直接预测开始。时间不足时使用已完成的预测，只有一轮预测时不判妙手。'),
+      '引导搜索复用直接预测，在同一棵树的半程和结束时复查。时间不足时采用所有落点都完成的轮次。'),
     { ...integer('visits', '每个落点访问上限', 32, 4, 16_384), visibleWhen: s => s['mode'] === 'puct' },
     { key: 'exploration', type: 'float', label: '探索系数', default: 0, min: 0, max: 10,
       visibleWhen: s => s['mode'] === 'puct', description: '设为 0 自动匹配模型。调高后更愿意尝试访问较少的走法。' },

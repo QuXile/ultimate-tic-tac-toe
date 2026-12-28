@@ -3,11 +3,13 @@ import { cellIndex } from '../grid';
 import { commonRules } from '../mechanics/moves';
 import { createRng, randomUint32 } from '../rng';
 import { gameRule } from '../rules';
-import type { Settings, WinRateBudget } from '../types';
+import type { Settings } from '../types';
 import type { Estimates, Probabilities, Proof, RatingMethod } from '../review';
-import { drawRateOf, winRateOf } from '../winRate';
+import { drawRateOf, estimateWinRateMcts, winRateOf } from '../winRate';
 import { calibrateMcts, calibrationFor } from './calibration';
-import { evaluatePosition, type ModelLoader } from './tasks';
+import type { ModelLoader } from './tasks';
+import { graphEncoder, type Predictor } from './neural/graph';
+import { infer, neuralSearch } from './neural/search';
 import { searchControl } from './util';
 import { now, Reply, reviewSearch, searchMemory } from './wasm';
 
@@ -16,9 +18,9 @@ export type RatingRequest =
   | { rating: 'prove'; state: Position; nodes: number; until: number }
   | { rating: 'estimate'; state: Position; method: RatingMethod; settings: Settings; until: number; seed?: number; weakOnly?: boolean };
 
-function groups(s: Position, symmetric = true) {
+function groups(s: Position, source = s) {
   const legal = commonRules.legal(s, s.grid);
-  return symmetric ? commonRules.symmetryGroups(s, s.grid, legal) : legal.map(m => [m]);
+  return commonRules.symmetryGroups(source, s.grid, legal);
 }
 
 export function ratingIds(s: Position) {
@@ -36,23 +38,19 @@ export function immediateProof(s: Position): Proof {
   return { bounds, nodes: 0 };
 }
 
-function expand<T>(s: Position, data: Int32Array, read: (a: number, b: number, c: number) => T) {
-  const values: T[] = [];
+export function prove(s: Position, nodes: number, deadline = 0): Proof {
+  const data = reviewSearch(s, nodes, deadline);
+  const bounds: Proof['bounds'] = [];
   for (let i = 0; i < data[Reply.Count]!; ++i) {
     const j = Reply.Header + 4 * i;
-    values[data[j]!] = read(data[j + 1]!, data[j + 2]!, data[j + 3]!);
+    const steps = data[j + 3]!;
+    bounds[data[j]!] = [(data[j + 1]! + 1) / 2, (data[j + 2]! + 1) / 2, steps < 0 ? null : steps || undefined];
   }
   if (s.ply < 3) for (const group of groups(s)) {
     const first = group[0]!;
-    const value = values[cellIndex(s.grid, first.board, first.cell)]!;
-    for (const m of group) values[cellIndex(s.grid, m.board, m.cell)] = value;
+    const value = bounds[cellIndex(s.grid, first.board, first.cell)]!;
+    for (const m of group) bounds[cellIndex(s.grid, m.board, m.cell)] = value;
   }
-  return values;
-}
-
-export function prove(s: Position, nodes: number, deadline = 0): Proof {
-  const data = reviewSearch(s, nodes, deadline);
-  const bounds = expand<[number, number, number?]>(s, data, (a, b, steps) => [(a + 1) / 2, (b + 1) / 2, steps || undefined]);
   return { bounds, nodes: data[Reply.Nodes]! };
 }
 
@@ -63,48 +61,122 @@ function average(values: Probabilities[]): Probabilities {
 
 export async function estimateMoves(s: Position, settings: Settings, method: RatingMethod, deadline = 0,
     seed = randomUint32(), load?: ModelLoader, weakOnly = false): Promise<Estimates> {
+  const job = prepare(s, method.engine === 'mcts' || method.symmetric, seed, deadline, weakOnly);
+  if (method.engine === 'gnn') {
+    if (!load) throw Error('当前环境无法加载模型。');
+    return neuralMoves(job, method, await load(method.model, gameRule, settings));
+  }
+  return simulateMoves(job, method, settings);
+}
+
+function prepare(s: Position, symmetric: boolean, seed: number, deadline: number, weakOnly: boolean) {
   const { grid, current: p } = s;
-  const candidates = groups(s, method.engine !== 'gnn' || method.symmetric).map(group => ({
+  // 先按限制列出合法首步。比较落子后的等价性时首步限制已失效。
+  const source = s.ply ? s : { ...s, nextBoard: null, opening: null };
+  const orbits = groups(s, source);
+  const moves = symmetric ? orbits : orbits.flat().map(m => [m]);
+  const candidates = moves.map(group => ({
     ids: group.map(m => cellIndex(grid, m.board, m.cell)), state: commonRules.apply(s, grid, group[0]!),
   }));
-  const net = method.engine === 'gnn' ? await load?.(method.model, gameRule, settings) : undefined;
-  const calibration = method.engine === 'mcts' && calibrationFor({ settings }, method.strategy);
   const rng = createRng(seed);
   const result: Estimates = { values: [], units: 0, weakUnits: 0 };
+  if (orbits.length === 1 && orbits[0]!.length > 1) result.equivalent = true;
   const score = (r: Probabilities) => r[2 * p]! + r[1] / 2;
 
-  const pass = async (n: number) => {
+  return { s, grid, candidates, rng, result, score, deadline, weakOnly };
+}
+
+async function neuralMoves(job: ReturnType<typeof prepare>, method: RatingMethod & { engine: 'gnn' }, net: Predictor) {
+  const { s, grid, candidates, rng, result, score, deadline, weakOnly } = job;
+  const encode = graphEncoder(s);
+  const started = now();
+  const search = method.visits > 0 && !weakOnly;
+  const roots = [];
+  let buffer: Float32Array | undefined;
+  const initial: Estimates['values'] = [];
+  for (const { state, ids } of candidates) {
+    if (deadline && now() >= deadline) return result;
+    let rates: Probabilities;
+    const end = state.settled;
+    if (end) {
+      rates = end.kind !== 'win' ? [0, 1, 0] : end.winner ? [0, 0, 1] : [1, 0, 0];
+      for (const id of ids) (result.proven ??= [])[id] = [score(rates), 1];
+    } else {
+      const graph = encode(state, gameRule.legal(state, grid), buffer);
+      buffer = graph.nodes;
+      const prediction = await infer(net, graph, search ? 'legal' : 'value');
+      const [win, draw, loss] = prediction.probabilities;
+      rates = state.current ? [loss, draw, win] : prediction.probabilities;
+      if (search) roots.push({ state, ids, prediction });
+    }
+    const value = score(rates);
+    for (const id of ids) initial[id] = {
+      rates, weak: method.visits ? value : undefined, estimate: search && !end ? undefined : value,
+      first: end ? value : undefined, second: end ? value : undefined,
+    };
+  }
+  result.values = initial;
+  if (!roots.length) return result;
+
+  // 同一棵树在半程读数，完整保留初看。各候选只发布共同完成的最深一轮。
+  const available = deadline ? 1 + Math.floor((deadline - now()) * .8 / Math.max(.1, now() - started)) : method.visits;
+  const limit = Math.min(method.visits, available);
+  if (limit < 4) return result;
+  const probe = Math.floor(limit / 2);
+  const complete = initial.slice(), partial = initial.slice();
+  let finished = true;
+  for (const { state, ids, prediction } of roots) {
+    const left = deadline ? deadline - now() : 0;
+    if (deadline && left <= 0) return result;
+    const r = await neuralSearch(gameRule, state, net, {
+      mode: 'evaluate', limit, probe, initialPrediction: prediction,
+      timeLimitMs: left, exploration: method.exploration, temperature: 0, rng,
+    }, encode);
+    if (!r.probe) return result;
+    if (!r.proven && r.visits < limit) finished = false;
+    const first = score(r.probe), second = score(r.probabilities);
+    for (const id of ids) {
+      if (r.proven) (result.proven ??= [])[id] = [second, r.steps && r.steps + 1];
+      partial[id] = { ...initial[id], rates: r.probe, estimate: first, first };
+      complete[id] = { ...initial[id], rates: r.probabilities, estimate: second, first, second };
+    }
+  }
+  result.units = finished ? limit : probe;
+  result.values = finished ? complete : partial;
+  return result;
+}
+
+function simulateMoves(job: ReturnType<typeof prepare>, method: RatingMethod & { engine: 'mcts' }, settings: Settings) {
+  const { grid, candidates, rng, result, score, deadline, weakOnly } = job;
+  const calibration = calibrationFor({ settings }, method.strategy);
+  const pass = (n: number) => {
     const rates: Probabilities[] = [], corrected: Probabilities[] = [], costs: number[] = [];
     for (const { state, ids } of candidates) {
       searchControl.check();
       const left = deadline ? deadline - now() : 0;
       if (deadline && left <= 0) return;
-      const budget: WinRateBudget = method.engine === 'mcts'
-        ? { strategy: method.strategy, playouts: n, timeLimitMs: left }
-        : { neural: { model: method.model, mode: n ? 'puct' : 'value', visits: n, exploration: method.exploration },
-            playouts: 0, timeLimitMs: left };
-      const r = await evaluatePosition(gameRule, { settings, state, budget, rngSeed: rng.int(2 ** 32) },
-        net ? async () => net : undefined);
-      if ('truncated' in r ? r.truncated : r.engine === 'puct' && r.visits < n && !r.proven) return;
+      const r = estimateWinRateMcts(gameRule, grid, state, {
+        budget: { strategy: method.strategy, playouts: n, timeLimitMs: left }, rng: createRng(rng.int(2 ** 32)),
+      });
+      if (r.truncated) return;
       const raw: Probabilities = [winRateOf(r, 0), drawRateOf(r), winRateOf(r, 1)];
       const adjusted = calibrateMcts(r, state.ply, calibration);
       for (const id of ids) {
         rates[id] = raw;
         if (adjusted) corrected[id] = adjusted;
-        if (r.engine === 'mcts' && !r.decided && r.elapsedMs >= 4) costs[id] = r.elapsedMs / r.playouts;
-        if ('proven' in r && r.proven || r.decided) (result.proven ??= [])[id] = score(raw);
+        if (!r.decided && r.elapsedMs >= 4) costs[id] = r.elapsedMs / r.playouts;
+        if (r.decided) (result.proven ??= [])[id] = [score(raw), 1];
       }
     }
     return { rates, corrected, costs };
   };
 
-  const direct = method.engine === 'gnn' && !method.visits;
-  let weak = method.engine === 'mcts' ? method.weakIterations : 0;
-  let budget = method.engine === 'mcts' ? method.iterations : method.visits;
+  let weak = method.weakIterations;
+  let budget = method.iterations;
   // 限时下先用完整的一轮估计吞吐量。预留大部分时间给两轮复查，测量本身也计入上限。
-  if (deadline && weak && !weakOnly) {
+  if (deadline && !weakOnly) {
     const t = now(), sample = 16;
-    const trial = await pass(sample);
+    const trial = pass(sample);
     if (!trial) return result;
     result.weakUnits = sample;
     result.values = trial.rates.map(rates => ({ rates, weak: score(rates), impressions: [score(rates)] }));
@@ -115,37 +187,39 @@ export async function estimateMoves(s: Position, settings: Settings, method: Rat
   }
   const start = now();
   const rounds: Probabilities[][] = [];
-  for (let k = 0; k < (weak ? 4 : 1); k++) {
-    const trial = await pass(weak ? Math.floor((weak + k) / 4) : 0);
+  for (let k = 0; k < 4; k++) {
+    const trial = pass(Math.floor((weak + k) / 4));
     if (!trial) return result;
     rounds.push(trial.rates);
   }
   result.weakUnits = weak;
-  result.values = rounds[0]!.map((rates, i) => {
-    if (!weak) return { rates, weak: direct ? undefined : score(rates), estimate: weakOnly ? undefined : score(rates) };
+  result.values = rounds[0]!.map((_, i) => {
     const samples = rounds.map(round => round[i]!);
     const mean = average(samples);
     return { rates: mean, weak: score(mean), impressions: samples.map(score) };
   });
-  if (weakOnly || direct) return result;
+  if (weakOnly) return result;
 
-  const left = budget - (weak || 1);
-  // 先按初看实际耗时分配两轮。两次模拟用独立随机流，网络比较两种搜索量。
-  const available = deadline ? Math.floor((deadline - now()) * (weak || 1) / Math.max(.1, now() - start) * .75) : left;
-  if (weak && available < 128) return result;
-  const units = Math.min(left, Math.max(3, available));
-  const n = Math.floor(units / (net ? 3 : 2)), m = net ? units - n : n;
-  const first = await pass(n);
-  const second = first && await pass(m);
-  if (first && second) {
-    result.units = n + m;
-    const summarize = (a: Probabilities, b: Probabilities) => {
-      const rates = net ? b : average([a, b]);
+  const left = budget - weak;
+  // 两次复查使用独立随机流。
+  const available = deadline ? Math.floor((deadline - now()) * weak / Math.max(.1, now() - start) * .75) : left;
+  if (available < 128) return result;
+  const n = Math.floor(Math.min(left, available) / 2);
+  const first = pass(n);
+  if (first) {
+    const second = pass(n);
+    result.units = second ? n * 2 : n;
+    const summarize = (a: Probabilities, b?: Probabilities) => {
+      if (!b) return { rates: a, first: score(a), estimate: score(a) };
+      const rates = average([a, b]);
       return { rates, first: score(a), second: score(b), estimate: score(rates) };
     };
     result.values = result.values.map((preview, i) => {
-      const a = first.corrected[i], b = second.corrected[i];
-      return { ...preview, msPerPlayout: second.costs[i] ?? first.costs[i], ...summarize(first.rates[i]!, second.rates[i]!), correction: a && b && summarize(a, b) };
+      const a = first.corrected[i], b = second?.corrected[i];
+      return {
+        ...preview, msPerPlayout: second?.costs[i] ?? first.costs[i],
+        ...summarize(first.rates[i]!, second?.rates[i]), correction: a && (!second || b) ? summarize(a, b) : undefined,
+      };
     });
   }
   return result;

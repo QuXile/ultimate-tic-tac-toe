@@ -16,13 +16,14 @@ interface Engine {
   search(exploration: number, batch: number, temperature: number, timed: number, path: number): number;
   analyze(): number;
   evaluate(): number;
-  candidates(valueOnly: number): number;
+  candidates(neuralSearch: number, prior: number): number;
   neuralStart(seed: number, path: number, exploration: number, limit: number): number;
   neuralRemap(): number;
   neuralMoves(): number;
   neuralPolicy(): number;
   neuralVisit(count: number, hasPrior: number, value: number, draw: number, c: number, more: number, evaluate: number): number;
   neuralFinish(temperature: number): number;
+  neuralRead(): number;
 }
 
 // 与 native/search.hpp 的 Reply 一一对应。两种编译目标共用同一份读取逻辑。
@@ -106,13 +107,13 @@ export function evaluateLeaf(s: Position) {
   return prepare(s).evaluate();
 }
 
-export function valueCandidates(engine: Engine, s: Position) {
-  return prepare(s, engine).candidates(1);
+export function neuralCandidates(engine: Engine, s: Position, prior: boolean) {
+  return prepare(s, engine).candidates(1, +prior);
 }
 
 export function tacticalMoves(s: Position) {
   const engine = prepare(s);
-  const n = engine.candidates(0);
+  const n = engine.candidates(0, 0);
   const moves = new Int32Array(engine.memory.buffer, engine.neuralMoves(), n);
   return Array.from(moves, m => moveOf(m, s.grid.cells));
 }

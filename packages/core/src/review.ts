@@ -29,7 +29,7 @@ export interface RatingPolicy {
 interface Scores {
   rates?: Probabilities;
   msPerPlayout?: number;
-  correction?: { rates: Probabilities; estimate: number; first: number; second: number };
+  correction?: { rates: Probabilities; estimate: number; first: number; second?: number };
   rawRates?: Probabilities;
   weak?: number;
   impressions?: number[];
@@ -39,14 +39,16 @@ interface Scores {
 }
 
 export interface Estimates {
+  equivalent?: boolean;
   values: Scores[];
-  proven?: number[];
+  proven?: [score: number, steps?: number | null][];
   units: number;
   weakUnits: number;
 }
 
 export interface Proof {
-  bounds: ([low: number, high: number, steps?: number] | undefined)[];
+  // 步数含当前落子。null 表示已证保和路线不等长，缺省表示还没算出。
+  bounds: ([low: number, high: number, steps?: number | null] | undefined)[];
   nodes: number;
 }
 
@@ -56,11 +58,12 @@ export interface RatingCandidate extends Scores {
   high: number;
   score?: number;
   exact: boolean;
-  steps?: number;
+  steps?: number | null;
   propagated?: boolean;
 }
 
 export interface RatingAnalysis {
+  equivalent?: boolean;
   choices: RatingCandidate[];
   proved: number;
   nodes: number;
@@ -69,7 +72,7 @@ export interface RatingAnalysis {
   elapsedMs: number;
 }
 
-type Reason = 'equal' | 'flat' | 'shallow' | 'unstable' | 'incomplete' | 'conflict';
+type Reason = 'symmetric' | 'equal' | 'flat' | 'shallow' | 'unstable' | 'incomplete' | 'conflict';
 export interface Assessment {
   actual: RatingCandidate;
   best?: RatingCandidate;
@@ -87,11 +90,11 @@ export interface RatedStep extends Assessment {
   choices: Assessment[];
 }
 
-function candidate(id: number, data: Scores, low: number, high: number, steps?: number): RatingCandidate {
+function candidate(id: number, data: Scores, low: number, high: number, steps?: number | null): RatingCandidate {
   if (low > high) throw Error('同一局面的终局证明冲突，请重新分析。');
   const exact = low === high;
-  const bound = (v?: number) => exact ? low : v === undefined ? undefined : Math.max(low, Math.min(high, v));
-  return { id, ...data, low, high, exact, steps, score: bound(data.estimate ?? data.weak), first: bound(data.first), second: bound(data.second) };
+  const bound = (v?: number) => v === undefined ? undefined : Math.max(low, Math.min(high, v));
+  return { id, ...data, low, high, exact, steps, score: exact ? low : bound(data.estimate ?? data.weak), first: bound(data.first), second: bound(data.second) };
 }
 
 function timing(c: RatingCandidate) {
@@ -104,18 +107,30 @@ function compare(a: RatingCandidate, b: RatingCandidate) {
     timing(b) - timing(a) || a.id - b.id;
 }
 
+function mergeDistance(a: RatingCandidate['steps'], b: RatingCandidate['steps']) {
+  if (a !== undefined && b !== undefined && a !== b) throw Error('同一局面的终局步数证明冲突。');
+  return a === undefined ? b : a;
+}
+
+// 仅在所有合法着法都对称等价时共享证明。未验证对称性的网络仍各自预测。
+function summarize(choices: RatingCandidate[], equivalent?: boolean) {
+  if (equivalent) {
+    const low = Math.max(...choices.map(c => c.low)), high = Math.min(...choices.map(c => c.high));
+    const steps = choices.reduce<RatingCandidate['steps']>((n, c) => mergeDistance(n, c.steps), undefined);
+    const propagated = choices.some(c => c.propagated);
+    choices = choices.map(c => candidate(c.id, propagated ? { ...c, propagated } : c, low, high, steps));
+  }
+  return { choices: choices.sort(compare), proved: choices.filter(c => c.exact).length, equivalent };
+}
+
 export function combineRatings(ids: number[], proof: Proof | undefined, estimates: Estimates, elapsedMs: number): RatingAnalysis {
   const { values, units, weakUnits } = estimates;
-  let proved = 0;
   const choices = ids.map((id): RatingCandidate => {
-    const verdict = estimates.proven?.[id];
+    const [verdict, distance] = estimates.proven?.[id] ?? [];
     const [lower, upper, steps] = proof?.bounds[id] ?? [0, 1];
-    const c = candidate(id, values[id] ?? {}, Math.max(lower, verdict ?? 0), Math.min(upper, verdict ?? 1), steps);
-    if (c.exact) proved++;
-    return c;
+    return candidate(id, values[id] ?? {}, Math.max(lower, verdict ?? 0), Math.min(upper, verdict ?? 1), mergeDistance(steps, distance));
   });
-  choices.sort(compare);
-  return { choices, proved, nodes: proof?.nodes ?? 0, units, weakUnits, elapsedMs };
+  return { ...summarize(choices, estimates.equivalent), nodes: proof?.nodes ?? 0, units, weakUnits, elapsedMs };
 }
 
 // 校准改变排序与评分，不改变样本或证明。始终由原始分析投影，切换时不重复校准。
@@ -134,9 +149,9 @@ export function retainProofs(analysis: RatingAnalysis, previous?: RatingAnalysis
     const old = known.get(c.id);
     if (!old) return c;
     const low = Math.max(c.low, old.low), high = Math.min(c.high, old.high);
-    return candidate(c.id, c, low, high, c.steps ?? old.steps);
+    return candidate(c.id, c, low, high, mergeDistance(c.steps, old.steps));
   });
-  return { ...analysis, choices: choices.sort(compare), proved: choices.filter(c => c.exact).length };
+  return { ...analysis, ...summarize(choices, analysis.equivalent) };
 }
 
 function bestTempo(choices: RatingCandidate[], best: RatingCandidate): Assessment['tempo'] {
@@ -186,7 +201,7 @@ export function assessMoves(analysis: RatingAnalysis, policy: RatingPolicy): Ass
   const optimal = best.exact && choices.every(c => c.high <= best.score!);
   const preferred = optimal && bestTempo(choices, best);
   const incomplete = choices.some(c => c.score === undefined);
-  const shallow = choices.some(c => !c.exact && c.estimate === undefined);
+  const shallow = choices.some(c => !c.exact && (c.estimate === undefined || c.first !== undefined && c.second === undefined));
   const tied = best.score === choices.at(-1)!.score;
   const checked = choices.every(c => c.first !== undefined && c.second !== undefined);
   const first = checked ? Math.max(...choices.map(c => c.first!)) : 0;
@@ -197,8 +212,9 @@ export function assessMoves(analysis: RatingAnalysis, policy: RatingPolicy): Ass
     const tempo = preferred && actual.score === best.score && actual.steps === best.steps ? preferred : undefined;
     let checks: [number, number] | undefined;
     const skip = (reason: Reason): Assessment => ({
-      actual, grade: reason === 'equal' ? 'equal' : 'unrated', brilliant: false, tempo, exact, reason, checks, loss: null,
+      actual, grade: reason === 'equal' || reason === 'symmetric' ? 'equal' : 'unrated', brilliant: false, tempo, exact, reason, checks, loss: null,
     });
+    if (!full && analysis.equivalent) return skip('symmetric');
     if (!exact && incomplete) return skip('incomplete');
     if (!exact && shallow) return skip('shallow');
     if ((full || !exact) && tied) return skip(full ? 'equal' : 'flat');
@@ -218,24 +234,40 @@ export function assessMoves(analysis: RatingAnalysis, policy: RatingPolicy): Ass
   });
 }
 
+// 应手方胜求快、负求慢。可能同样最优的应手尚未解出时，只有一步胜或保和不等长能提前确定。
+function replySteps(replies: RatingCandidate[], target: number) {
+  let distance = 0, complete = true;
+  for (const c of replies) {
+    if (c.high < target) continue;
+    if (!c.exact || c.steps === undefined) {
+      complete = false;
+      continue;
+    }
+    if (c.steps === null || target === .5 && distance && distance !== c.steps) return null;
+    if (target === 1 && c.steps === 1) return 2;
+    distance = target === 1 && distance ? Math.min(distance, c.steps) : Math.max(distance, c.steps);
+  }
+  return complete && distance ? distance + 1 : undefined;
+}
+
 // 只沿当前分支的连续实着反推。对方可以任选应手，两端都要取对方能达到的最大值。
 export function propagateProofs(entries: readonly (RatedStep | undefined)[], policy: RatingPolicy) {
   const result = entries.slice();
   for (let i = result.length - 2; i >= 0; i--) {
     const step = result[i], replies = result[i + 1]?.analysis.choices;
-    if (!step || step.actual.exact || !replies?.length) continue;
+    if (!step || step.actual.steps !== undefined || !replies?.length) continue;
     const { actual } = step;
     const low = Math.max(actual.low, 1 - Math.max(...replies.map(c => c.high)));
     const high = Math.min(actual.high, 1 - Math.max(...replies.map(c => c.low)));
-    if (low > high || low === actual.low && high === actual.high) continue;
-    const updated = candidate(actual.id, actual, low, high);
+    if (low > high) continue;
+    const steps = low === high ? replySteps(replies, 1 - low) : undefined;
+    if (low === actual.low && high === actual.high && steps === undefined) continue;
+    const updated = candidate(actual.id, actual, low, high, steps);
     updated.propagated = true;
-    const analysis = {
-      ...step.analysis, proved: step.analysis.proved + Number(updated.exact),
-      choices: step.analysis.choices.map(c => c.id === actual.id ? updated : c).sort(compare),
-    };
+    const revised = step.analysis.choices.map(c => c.id === actual.id ? updated : c);
+    const analysis = { ...step.analysis, ...summarize(revised, step.analysis.equivalent) };
     const choices = assessMoves(analysis, policy);
-    result[i] = { analysis, choices, ...choices.find(c => c.actual === updated)! };
+    result[i] = { analysis, choices, ...choices.find(c => c.actual.id === actual.id)! };
   }
   return result;
 }

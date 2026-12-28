@@ -1,22 +1,22 @@
 namespace review {
 // 区间是当前执子方能确保的结果。搜索未完成时只保留已证明的上下界。
+constexpr int varied = -2; // 已找到两条长度不同的保和路线
 struct Bounds {
-  int low = -1, high = 1;
+  int low = -1, high = 1, steps = 0;
   bool known() const { return low == high; }
-  Bounds flip() const { return {-high, -low}; }
+  Bounds flip() const { return {-high, -low, steps > 0 ? steps + 1 : steps}; }
 };
 
 struct Solver {
   general::State state{};
   int limit;
   int killer[81][9]{};
-  bool standard, local;
+  bool standard, local, cross;
 
   // 小盘的置换表逐宫核对双方占位、归属、禁落和指引，哈希只用于定位。
   struct Record {
     u32 flags, cells[9];
     Bounds value;
-    int steps;
   };
   Record *memo = nullptr;
   u32 mask;
@@ -59,7 +59,7 @@ struct Solver {
     return play(b, c, [&](int result, int side) -> Bounds {
       if (!result) return d > 1 ? search(d - 1, -beta, -alpha).flip() : Bounds{};
       const int v = outcome(result, side);
-      return {v, v};
+      return {v, v, 1};
     });
   }
 
@@ -74,8 +74,14 @@ struct Solver {
       if (last) return last;
       if (l.wins(p)) return l.wins(p);
     }
-    if (!local) return l.wins(p) | l.wins(p ^ 1);
-    // 宫内计分优先看能得分、能挡线、对手应手少的走法。排序不参与证明。
+    if (cross) {
+      const int finish = empty & ~state.open[p];
+      if (finish) return finish;
+      const int last = killer[state.ply][b] & empty;
+      if (last) return last;
+    }
+    if (!local && !cross) return l.wins(p) | l.wins(p ^ 1);
+    // 计分时优先看能得分、能挡线、对手应手少的走法。排序不参与证明。
     int preferred = 0, high = -1000;
     for (int bits = empty; bits; bits &= bits - 1) {
       const int c = first(bits), bit = 1 << c;
@@ -98,6 +104,7 @@ struct Solver {
     if (out()) return {};
     const int p = state.side;
     if (standard) {
+      if (winsNow()) return {1, 1, 1};
       // 剔除填满所有空格也无法成线的宫。
       int mine = state.own[p], theirs = state.own[p ^ 1];
       for (int open = state.open[p]; open; open &= open - 1) {
@@ -111,7 +118,6 @@ struct Solver {
       if (!can && !rival) return {0, 0};
       if (!can && alpha >= 0) return {-1, 0};
       if (!rival && beta <= 0) return {0, 1};
-      if (winsNow()) return {1, 1};
     }
     Bounds best{-1, -1};
     int finish = 0;
@@ -125,10 +131,10 @@ struct Solver {
         const int mark = board.marks[p];
         const int gain = grid.points(mark | (ends & -ends)) - grid.points(mark);
         const int result = Turn::scoringResult(state.diff + (p ? -gain : gain), p ^ 1);
-        if (result == p + 1) return {1, 1};
-        if (result == 3) best = {0, 0};
+        if (result == p + 1) return {1, 1, 1};
+        if (result == 3) best = {0, 0, 1};
       }
-      if (finish == empty) return best;
+      if (finish == empty) return {best.low, best.high, 1};
       if (best.low >= beta) return {best.low, 1};
       // 宫内计分的得分只增不减。把全部空格让给落后方仍追不上时，胜负已定。
       const int diff = state.diff;
@@ -152,11 +158,12 @@ struct Solver {
     }
     auto save = [&](Bounds v) {
       if (!hit || (v.low == -1 && v.high == 1)) return v;
-      key.value = {max(key.value.low, v.low), min(key.value.high, v.high)};
+      key.value = {max(key.value.low, v.low), min(key.value.high, v.high), v.steps};
       *hit = key;
       return key.value;
     };
     const int legal = state.legal();
+    int longest = finish ? 1 : 0;
     int focus = 0;
     if (standard && (legal & (legal - 1))) {
       for (int bits = legal; bits; bits &= bits - 1)
@@ -172,19 +179,24 @@ struct Solver {
         const int c = first((preferred & empty) ? preferred & empty : empty);
         empty ^= 1 << c;
         const Bounds v = after(b, c, depth, max(alpha, best.low), beta);
+        if (v.high == -1) longest = v.steps && longest >= 0 ? max(longest, v.steps) : -1;
+        const bool unique = v.low > best.high && !bits && !empty;
         best.low = max(best.low, v.low);
         best.high = max(best.high, v.high);
         if (best.low >= beta) {
-          if (standard) killer[state.ply][b] = 1 << c;
-          return save({best.low, 1});
+          if (standard || cross) killer[state.ply][b] = 1 << c;
+          // 直接取胜或已排除更快的赢法时，胜负搜索本身就足以定步数。
+          const bool fastest = unique || v.steps == 1 || (standard && v.steps == 3);
+          return save({best.low, 1, best.low == 1 && fastest ? v.steps : 0});
         }
       }
     }
+    best.steps = best.high == -1 && longest > 0 ? longest : 0;
     return save(best);
   }
 
-  // 只用剩余预算求步数。胜方求快、负方拖延；保和路线长短不同则不报步数。
-  int distance(int target, int cap) {
+  // 胜方找最短，负方找最长。超出 cap 的路线舍弃，至多 floor 步的路线只需证上界。
+  int distance(int target, int cap, int floor = 0) {
     if (cap <= 0 || out()) return 0;
     // 标准规则只能在自己的回合获胜，已排除一步胜时至少需再走三步。
     if (standard && target) {
@@ -195,7 +207,7 @@ struct Solver {
     Record *hit = memo ? lookup(key) : nullptr;
     if (hit && equal(*hit, key)) {
       if (target < hit->value.low || target > hit->value.high) return 0;
-      if (hit->steps) return hit->steps <= cap ? hit->steps : 0;
+      if (hit->value.steps) return hit->value.steps <= cap ? hit->value.steps : 0;
     }
     int best = 0;
     for (int boards = state.legal(); boards; boards &= boards - 1) {
@@ -214,77 +226,105 @@ struct Solver {
             if (v.low > 0) return -1;
             if (v.high > 0) return 0;
           }
-          const int d = distance(-target, cap - 1);
-          return d ? d + 1 : 0;
+          const int d = distance(-target, cap - 1, (target < 0 ? max(floor, best) : floor) - 1);
+          return d > 0 ? d + 1 : d;
         });
         if (target > 0) {
           if (n <= 0) continue;
-          if (n <= (standard ? 3 : 1)) return n;
+          if (n <= floor || n <= (standard ? 3 : 1)) return n;
           best = n;
           cap = n - 1;
         } else {
+          if (n == varied) return varied;
           if (!target && n < 0) continue;
-          if (n <= 0 || (!target && best && n != best)) return 0;
+          if (n <= 0) return 0;
+          if (!target && best && n != best) return varied;
           best = max(best, n);
         }
       }
     }
     if (out()) return 0;
-    if (hit && best) {
-      key.value = {target, target};
-      key.steps = best;
+    if (hit && best > 0 && best > floor) {
+      key.value = {target, target, best};
       *hit = key;
     }
     return best;
   }
 
-  void measure(int cap, bool draws = false) {
+  void measure(int cap, bool draws = false, int quota = 0) {
     for (int i = 0; i < reply.count; ++i) {
       auto &c = reply.children[i];
       if (c[1] != c[2] || c[3] || (c[1] == 0) != draws) continue;
       if (out()) return;
+      const int total = limit;
+      if (quota) limit = min(total, int(reply.nodes) + quota);
       c[3] = play(c[0] / grid.n, c[0] % grid.n, [&](int, int) {
         const int n = distance(-c[1], cap - 1);
-        return n ? n + 1 : 0;
+        return n > 0 ? n + 1 : n;
       });
+      limit = total;
     }
   }
 
   void solve(bool steps = false) {
     state.init();
     limit = request.work;
-    standard = kernelFor() == Standard;
-    local = kernelFor() == Scoring;
+    const auto kernel = kernelFor();
+    standard = kernel == Standard;
+    local = kernel == Scoring;
+    cross = grid.profile == CrossPlay && grid.small() && request.end && request.both(Never);
+    if (cross) for (int i = 0; i < 9; ++i) if (request.routes[i] != i) cross = false;
+    int left = (request.limit ? request.limit : grid.n * grid.n) - state.ply;
+    if (standard) {
+      left = 0;
+      for (int open = state.open[0]; open; open &= open - 1) left += pop(state.boards[first(open)].empty());
+    }
     if (grid.n <= 9 && limit >= 4096) {
-      const int size = limit < 200000 ? 4096 : 32768;
+      const int size = left <= 8 ? 512 : left <= 12 || limit < 200000 ? 4096 : 32768;
       if (reserve((size * sizeof(Record) + SLOT - 1) / SLOT)) {
         memo = reinterpret_cast<Record *>(storage);
         memset(memo, 0, size * sizeof(Record));
         mask = size - 1;
       }
     }
-    const int left = (request.limit ? request.limit : grid.n * grid.n) - state.ply;
     for (int i = 0; i < reply.count; ++i) {
       reply.children[i][1] = -1;
       reply.children[i][2] = 1;
     }
     // 所有候选先查短变化，避免一个难解分支独占整步的时间。
-    for (int d = 1;; d = d < 3 ? d + 1 : left) {
+    auto round = [&](int d, int quota) {
+      const int total = limit;
       bool complete = true;
       for (int i = 0; i < reply.count; ++i) {
         auto &c = reply.children[i];
         if (c[1] == c[2]) continue;
-        if (out()) return;
+        if (out()) return false;
+        if (quota) limit = min(total, int(reply.nodes) + quota);
         const Bounds v = after(c[0] / grid.n, c[0] % grid.n, d, -1, 1);
+        limit = total;
         c[1] = max(c[1], v.low);
         c[2] = min(c[2], v.high);
         if (c[1] != c[2]) complete = false;
-        else if (d == 1) c[3] = 1;
+        else c[3] = v.steps;
       }
       reply.visits = d;
-      if (complete || d == left) break;
-      if (steps && d == 3 && limit >= 4096) measure(3);
+      return complete;
+    };
+    bool complete = false;
+    for (int d = 1; !complete && d <= min(3, left); ++d) complete = round(d, 0);
+    if (!complete && left > 3 && steps && limit >= 4096) {
+      measure(3);
+      // 先均分一小部分预算，让容易证明的结果和步数不受候选顺序影响。
+      const int quota = limit / (16 * reply.count);
+      if (reply.count > 1 && quota) {
+        complete = round(left, quota);
+        if (!complete) {
+          measure(left, false, quota);
+          measure(left, true, quota);
+        }
+      }
     }
+    if (!complete && left > 3) round(left, 0);
     if (!steps || left < 2) return;
     for (int d = 4; d < left; d *= 2) measure(d);
     measure(left);

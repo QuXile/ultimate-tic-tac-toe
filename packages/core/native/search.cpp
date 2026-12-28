@@ -14,19 +14,19 @@ EXPORT(search) int search(double exploration, int batch, double temperature, int
 
 EXPORT(analyze) int analyze() { return review::run(); }
 
-EXPORT(candidates) int candidates(int valueOnly) {
+EXPORT(candidates) int candidates(int neuralSearch, int prior) {
   grid.configure();
   Turn t;
   Local boards[BOARDS];
   t.load(boards);
   rootMoves.list(t);
-  tactics(rootMoves, t, boards);
+  const bool wins = tactics(rootMoves, t, boards, neuralSearch);
   for (int i = 0; i < rootMoves.count; ++i) {
     const int m = rootMoves.items[i];
     neural::moves[i] = m;
-    if (valueOnly) neural::policy[m] = float(rootPrior(m, t, boards)) / 1024.f;
+    if (prior) neural::policy[m] = float(rootPrior(m, t, boards)) / 1024.f;
   }
-  return rootMoves.count;
+  return neuralSearch && wins ? -rootMoves.count : rootMoves.count;
 }
 
 EXPORT(evaluate) int evaluate() {
@@ -47,3 +47,4 @@ EXPORT(neuralVisit) int neuralVisit(int n, int hasPrior, double value, double dr
   return neural::visit(n, hasPrior, value, draw, c, more, evaluate);
 }
 EXPORT(neuralFinish) double *neuralFinish(double temperature) { return neural::finish(temperature); }
+EXPORT(neuralRead) double *neuralRead() { return neural::read(); }

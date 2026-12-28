@@ -23,14 +23,16 @@
     if (!entry) return '';
     const { units, weakUnits } = entry.analysis;
     const steps: string[] = [];
+    const partial = entry.analysis.choices.some(c => c.first !== undefined && c.second === undefined);
     if (raw['engine'] === 'mcts') {
       if (weakUnits) steps.push('初看 ' + formatCount(weakUnits) + ' 次');
-      if (units) steps.push('复查 ' + formatCount(units / 2) + ' 次 × 2');
+      if (units) steps.push('复查 ' + (partial ? formatCount(units) + ' 次' : formatCount(units / 2) + ' 次 × 2'));
       if (entry.actual.rawRates) steps.push('已校准');
     } else if (entry.actual.estimate !== undefined || entry.actual.weak !== undefined) {
       steps.push('直接预测');
-      if (units) steps.push('复查 ' + Math.floor(units / 3) + '、' + Math.ceil(2 * units / 3) + ' 次访问');
-      else if (!entry.exact && raw['mode'] === 'puct') steps.push('引导搜索未完成');
+      if (units) {
+        steps.push('复查上限 ' + (!partial ? Math.floor(units / 2) + '、' : '') + units + ' 次访问');
+      } else if (!entry.exact && raw['mode'] === 'puct') steps.push('引导搜索未完成');
     }
     return steps.join(' · ');
   });

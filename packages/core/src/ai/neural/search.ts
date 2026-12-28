@@ -3,7 +3,7 @@ import { symmetricPositions, symmetryMask } from '../../mechanics/symmetry';
 import type { Rule } from '../../rule';
 import type { Rng } from '../../types';
 import { moveOf, type Position } from '../../engine';
-import { continuation, valueCandidates, withSearchEngine } from '../wasm';
+import { continuation, neuralCandidates, withSearchEngine } from '../wasm';
 import { searchControl } from '../util';
 import { graphEncoder, type GameGraph, type Predictor } from './graph';
 
@@ -15,6 +15,14 @@ interface Options {
   temperature: number;
   rng: Rng;
   mode: 'policy' | 'puct' | 'evaluate';
+  initialPrediction?: Awaited<ReturnType<typeof infer>>;
+  probe?: number;
+}
+
+function rates(data: Float64Array, current: number) {
+  const advantage = data[3]! * (current ? -1 : 1), draw = data[4]!;
+  const x = Math.max(0, Math.min(1 - draw, (1 - draw + advantage) / 2));
+  return [x, draw, 1 - draw - x] as const;
 }
 
 function softmax(logits: number[]) {
@@ -91,53 +99,61 @@ export async function neuralSearch<S extends Position>(
     const share = predict.symmetric && next === -3 && !initial.ply && limit >= 4
       ? symmetricPredictions(initial) : undefined;
     const previous = states.length;
+    const root = mode === 'evaluate' ? options.initialPrediction : undefined;
+    let dual = !!root?.policy;
+    let probe: ReturnType<typeof rates> | undefined;
     let predictions = 0;
     let nodes: Float32Array | undefined;
     for (let visit = reused + 1; next !== -1; ++visit) {
       const state = next === -3 ? initial : rule.apply(states[next >> 10]!, grid, moveOf(next & 1023, grid.cells));
       const end = rule.outcome(state, grid);
-      let count = 0, value = 0, draw = 0, hasPrior = false;
+      let count = !end && mode !== 'policy' && state.ply ? neuralCandidates(engine, state, !dual) : 0;
+      let value = 0, draw = 0, hasPrior = false;
       if (end) {
         if (end.kind === 'win') value = end.winner === state.current ? 1 : -1;
         else draw = 1;
-      } else {
-        const legal = rule.legal(state, grid);
+      } else if (count >= 0 || next === -3) {
+        // 能一步胜的非根节点直接回传证明；根节点仍按策略在胜着中选点。
+        const legal = count ? undefined : rule.legal(state, grid);
         const analyze = () => {
           ++predictions;
-          const graph = encode(state, legal, nodes);
+          const graph = encode(state, legal ?? rule.legal(state, grid), nodes);
           nodes = graph.nodes;
           return infer(predict, graph);
         };
-        const { policy, probabilities } = await (share && next >= 0 ? share(next, analyze) : analyze());
+        const { policy, probabilities } = next === -3 && root ? root
+          : await (share && next >= 0 ? share(next, analyze) : analyze());
         searchControl.check();
         if (!policy && mode === 'policy') throw new Error('纯价值模型不支持直接选点，请改用引导搜索。');
         states.push(state);
-        if (!policy && state.ply && legal.length > 1) {
-          // 没有策略头时，借用引擎的一步攻防检查和连线偏好，模型仍读完整合法格。
-          count = valueCandidates(engine, state);
-          hasPrior = true;
-        } else {
+        // 模型读取完整合法格。搜索只展开攻防筛选后的候选，纯价值模型沿用引擎先验。
+        dual = !!policy;
+        hasPrior = dual || !!count;
+        if (legal) {
           count = legal.length;
           const moves = new Int32Array(engine.memory.buffer, engine.neuralMoves(), count);
           for (let i = 0; i < count; ++i) moves[i] = cellIndex(grid, legal[i]!.board, legal[i]!.cell);
-          hasPrior = !!policy;
-          if (policy) new Float32Array(engine.memory.buffer, engine.neuralPolicy(), policy.length).set(policy);
         }
+        if (policy) new Float32Array(engine.memory.buffer, engine.neuralPolicy(), policy.length).set(policy);
         value = probabilities[0] - probabilities[2];
         draw = probabilities[1];
       }
       const more = visit < limit && (!timeLimitMs || performance.now() - started < timeLimitMs);
       next = engine.neuralVisit(count, +hasPrior, value, draw, exploration, +more, +(mode === 'evaluate'));
       if (next === -2) throw new Error('搜索内存不足，请降低访问次数。');
+      if (visit === options.probe && next !== -1) {
+        probe = rates(new Float64Array(engine.memory.buffer, engine.neuralRead(), 7), initial.current);
+      }
     }
-    const data = new Float64Array(engine.memory.buffer, engine.neuralFinish(temperature), 6);
+    const data = new Float64Array(engine.memory.buffer, engine.neuralFinish(temperature), 7);
     rng.restore?.(data[5]!);
-    const advantage = data[3]! * (initial.current ? -1 : 1), draw = data[4]!;
-    const x = Math.max(0, Math.min(1 - draw, (1 - draw + advantage) / 2));
+    const probabilities = rates(data, initial.current);
+    const steps = data[6]! < 0 ? null : data[6] || undefined;
+    if (options.probe && !probe && (data[2] || data[1] === options.probe)) probe = probabilities;
     return {
       move: moveOf(data[0]!, grid.cells), visits: data[1]!, reused, predictions,
-      shared: states.length - previous - predictions,
-      elapsed: performance.now() - started, probabilities: [x, draw, 1 - draw - x] as const, proven: !!data[2],
+      shared: states.length - previous - predictions - Number(!!root),
+      elapsed: performance.now() - started, probabilities, probe, steps, proven: !!data[2],
     };
   });
 }

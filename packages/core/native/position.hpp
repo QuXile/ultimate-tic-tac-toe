@@ -236,6 +236,21 @@ struct Turn {
 };
 
 static int crossPoints(const Local *boards, int player) {
+  if (grid.small()) {
+    // 每行 9 格留一位隔断。按起点所在的三行计数，下一组三行只供向下连线。
+    auto band = [&](int base) {
+      auto spread = [](int v) { return (v & 7) | ((v & 56) << 7) | ((v & 448) << 14); };
+      return spread(boards[base].marks[player]) | (spread(boards[base + 1].marks[player]) << 3)
+        | (spread(boards[base + 2].marks[player]) << 6);
+    };
+    auto count = [](int a, int b) {
+      const u64 rows = u64(a) | (u64(b) << 30);
+      auto runs = [&](int d) { return pop(a & (rows >> d) & (rows >> (2*d))); };
+      return runs(1) + runs(9) + runs(10) + runs(11);
+    };
+    const int top = band(0), mid = band(3), bottom = band(6);
+    return count(top, mid) + count(mid, bottom) + count(bottom, 0);
+  }
   int rows[BOARDS];
   const int width = grid.cols, height = grid.rows, k = grid.k, mask = (1 << width) - 1;
   for (int b = 0; b < grid.n; b += width) for (int y = 0; y < height; ++y) {

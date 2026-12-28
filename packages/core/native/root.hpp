@@ -45,12 +45,12 @@ static bool losingReply(const Turn &t, Local *boards, int threats, bool settle) 
   return false;
 }
 
-static void tactics(Moves &moves, const Turn &t, Local *boards) {
-  if (!t.ply || moves.count < 2) return;
+static bool tactics(Moves &moves, const Turn &t, Local *boards, bool checkSingle = false) {
+  if (!t.ply || (!checkSingle && moves.count < 2)) return false;
   const bool settle = maySettle(t, boards);
   const int theirs = claimThreats(t, boards, t.side ^ 1);
   const int ours = claimThreats(t, boards, t.side);
-  if (!settle && !theirs && !(ours & t.legal())) return;
+  if (!settle && !theirs && !(ours & t.legal())) return false;
   int safe[MOVES], n = 0, won = 0;
   for (int i = 0; i < moves.count; ++i) {
     const int m = moves.items[i], b = m / grid.n, c = m % grid.n;
@@ -67,6 +67,7 @@ static void tactics(Moves &moves, const Turn &t, Local *boards) {
     moves.count = n;
     __builtin_memcpy(moves.items, safe, n * sizeof(int));
   }
+  return won != 0;
 }
 
 static double potential(int mine, int theirs) {

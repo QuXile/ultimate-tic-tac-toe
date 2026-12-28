@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { gameRule as rule } from '../rules';
 import { scoring } from '../test/game';
 import { WorkerAIHost, WorkerEstimateHost, WorkerRatingHost, type WorkerChannel } from './workerHost';
@@ -86,6 +86,30 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
   host.dispose();
   await expect(task).rejects.toThrow('已取消');
   expect(env.channels).toHaveLength(0);
+});
+
+it('评级仅在通道冷启动时预热，空闲回收后在下一手计时前重建', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const env = local(), host = new WorkerRatingHost(env, settings);
+  const options = {
+    method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
+    proofNodes: 1_000, share: 0, stepMs: 50, totalMs: 0,
+  } as const;
+  try {
+    await host.prepare(options);
+    const sends = env.channels.map(channel => vi.spyOn(channel, 'send'));
+    await host.prepare(options);
+    for (const send of sends) expect(send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(env.channels).toHaveLength(0);
+    await host.prepare({ ...options, proofNodes: 0 });
+    expect(env.channels).toHaveLength(1);
+    await host.prepare(options);
+    expect(env.channels).toHaveLength(2);
+  } finally {
+    host.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it('估算中断或失败后，后续请求按原顺序收到自己的样本', async () => {

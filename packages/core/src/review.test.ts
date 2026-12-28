@@ -50,6 +50,27 @@ it('对方至少和只能推出本方至多和，已有界限相交后才可证�
   expect(propagateProofs([open,uncertain], policy)[0]).toBe(open);
 });
 
+it('反推可为已证实着补步数，胜快负慢且计入本手，未知的应手不能当作实战续着', () => {
+  const win = step([[1,1]]), loss = step([[0,0],[0,0,6]]);
+  const [a, b] = propagateProofs([win, loss, step([[1,1,5],[1,1,3],[0,.5]])], policy);
+  expect(b).toMatchObject({ actual: { steps: 4, propagated: true }, analysis: { proved: 2 } });
+  expect(a).toMatchObject({ actual: { steps: 7 }, analysis: { proved: 1 } });
+  expect(loss.actual.steps).toBeUndefined();
+  expect(propagateProofs([loss, step([[1,1,3],[0,1]])], policy)[0]).toBe(loss);
+  expect(propagateProofs([loss, step([[0,1],[1,1,1]])], policy)[0]!.actual.steps).toBe(2);
+});
+
+it('反推区分等长保和、已证不等长和尚未算出，重评仍保留已有证明', () => {
+  const draw = step([[.5,.5]]);
+  const after = (bounds: Proof['bounds']) => propagateProofs([draw, step(bounds)], policy)[0]!;
+  expect(after([[.5,.5,2],[.5,.5,2],[0,0]]).actual.steps).toBe(3);
+  expect(after([[.5,.5,2],[0,.5]])).toBe(draw);
+  const varied = after([[.5,.5,2],[.5,.5,4],[0,.5]]);
+  expect(varied.actual.steps).toBeNull();
+  expect(after([[.5,.5,null]]).actual.steps).toBeNull();
+  expect(retainProofs(draw.analysis, varied.analysis).choices[0]!.steps).toBeNull();
+});
+
 it('最优角标保留全部并列，只有能区分步数的胜着或全败时最长的抵抗才标记', () => {
   const marked = (bounds: Proof['bounds']) => step(bounds).choices.filter(c => c.tempo).map(c => [c.actual.id, c.tempo]);
   expect(marked([[1,1,5],[1,1,3],[1,1,3],[0,.5]])).toEqual([[1,'fastest'],[2,'fastest']]);
@@ -68,7 +89,7 @@ it('同一父局面可以有两个胜着，剩余落点保和，截断不伪造�
   const result = combineRatings(ids, prove(s, 2_000_000), empty, 0);
   expect(result.proved).toBe(6);
   expect(result.choices.filter(c => c.score === 1).map(c => [c.id, c.steps])).toEqual([[18, 3], [23, 5]]);
-  expect(result.choices.find(c => c.id === 20)).toMatchObject({ exact: true, steps: undefined });
+  expect(result.choices.find(c => c.id === 20)).toMatchObject({ exact: true, steps: null });
   expect(assessMove(result, 23, policy)).toMatchObject({ exact: true, grade: 'best', loss: 0 });
   expect(assessMove(result, 20, policy)).toMatchObject({ exact: true, grade: 'blunder', loss: .5 });
 });
@@ -110,7 +131,7 @@ it('限时只够初看时可暂选，不能计分、判妙手或推翻已证结�
   expect(draft.every(c => c.reason === 'shallow' && c.loss === null)).toBe(true);
   const proof = { bounds: [[0, 0], [1, 1]] as [number, number][], nodes: 42 };
   expect(assessMoves(combineRatings([1, 0], proof, estimates, 0), policy)[0]).toMatchObject({
-    actual: { id: 1 }, grade: 'best', exact: true, brilliant: false,
+    actual: { id: 1, first: undefined, second: undefined }, grade: 'best', exact: true, brilliant: false,
   });
 });
 
@@ -139,6 +160,34 @@ it('网络预测下一家的胜和负，要换算回落子方，单次预测不�
     }
     expect(assessMove(result, result.choices[0]!.id, policy).reason).toBe('flat');
   }
+});
+
+it('跨宫四个首步对称等价。共用一棵树做两次复查，估算不冒充胜负证明', async () => {
+  const settings = presetSettings('scoring-cross-balanced');
+  const root = gameRule.create(settings), ids = ratingIds(root);
+  expect(ids).toEqual([4, 22, 58, 76]);
+  const method = { engine: 'gnn', model: 'test', visits: 32, exploration: 1, symmetric: true } as const;
+  let calls = 0;
+  const estimates = await estimateMoves(root, settings, method, 0, 1, async () => async ({ cells }) => {
+    calls++;
+    return { wdl: Float32Array.of(0, .1, .2), policy: new Float32Array(cells.length) };
+  });
+  expect(calls).toBeLessThanOrEqual(32);
+  expect(estimates.units).toBe(32);
+  const a = combineRatings(ids, undefined, estimates, 0);
+  expect(a.proved).toBe(0);
+  const choices = assessMoves(a, policy);
+  for (const c of choices) {
+    expect(c).toMatchObject({ grade: 'equal', reason: 'symmetric', exact: false, loss: null });
+    expect(c.actual.first).toBeTypeOf('number');
+    expect(c.actual.second).toBeTypeOf('number');
+  }
+  const replies = step([[1, 1, 1], [0, 1]]);
+  const initial = { ...choices.find(c => c.actual.id === 22)!, choices, analysis: a };
+  const [updated] = propagateProofs([initial, replies], policy);
+  expect(updated!.analysis.proved).toBe(4);
+  expect(updated!.analysis.choices.every(c => c.score === 0 && c.steps === 2)).toBe(true);
+  expect(a.proved).toBe(0);
 });
 
 it('单次浅搜偏差不能制造妙手，全部解出也必须复核初看难度', () => {
@@ -171,7 +220,7 @@ it('未解的其他候选不妨碍证明必胜或错失必胜，但单独证明�
 
 it('引导搜索和终局搜索的证明取交集，不能用冲突的结果覆盖已知界限', () => {
   const proof: Proof = { bounds: [[.5, 1]], nodes: 1 };
-  const merge = (score: number) => combineRatings([0], proof, { ...empty, proven: [score] }, 1);
+  const merge = (score: number) => combineRatings([0], proof, { ...empty, proven: [[score]] }, 1);
   expect(merge(.5).choices[0]).toMatchObject({ exact: true, score: .5 });
   expect(() => merge(0)).toThrow('证明冲突');
 });

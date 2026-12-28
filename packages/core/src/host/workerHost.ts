@@ -43,6 +43,7 @@ class Lane<Request, Result> {
   constructor(private readonly options: Options) {}
 
   get pendingCount() { return this.#queue.length; }
+  get connected() { return !!this.#channel; }
 
   send(request: Request) {
     let job!: Job<Request, Result>;
@@ -247,6 +248,7 @@ export class WorkerEstimateHost extends Lane<EstimateRequest, WinRateEstimate> i
 export class WorkerRatingHost {
   readonly #solver: Lane<RatingRequest, Proof | true>;
   readonly #estimator: Lane<RatingRequest, Estimates | true>;
+  #model?: string;
 
   constructor(options: Options, readonly settings: Settings) {
     this.#solver = new Lane(options);
@@ -254,11 +256,16 @@ export class WorkerRatingHost {
   }
 
   async prepare({ method, proofNodes }: RatingOptions) {
+    const model = method.engine === 'gnn' ? method.model : undefined;
+    const estimate = !this.#estimator.connected || model !== this.#model;
+    const prove = proofNodes && !this.#solver.connected;
+    if (!estimate && !prove) return;
     const ready = { rating: 'prepare', settings: this.settings } as const;
     await Promise.all([
-      this.#estimator.send({ ...ready, model: method.engine === 'gnn' ? method.model : undefined }).result,
-      proofNodes && this.#solver.send(ready).result,
+      estimate && this.#estimator.send({ ...ready, model }).result,
+      prove && this.#solver.send(ready).result,
     ]);
+    this.#model = model;
   }
 
   async analyze(state: Position, { method, proofNodes, share }: RatingOptions, ms: number) {

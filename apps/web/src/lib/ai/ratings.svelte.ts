@@ -23,9 +23,10 @@ function plan(): RatingOptions {
 }
 
 function reviewed(raw: RatingAnalysis) {
+  const empty = !raw.choices.some(c => c.rates || c.low > 0 || c.high < 1);
   const analysis = $derived(prefs.rating['calibrate'] ? calibrateAnalysis(raw) : raw);
   const choices = $derived(assessMoves(analysis, ratingPolicy(prefs.rating)));
-  return { raw, get analysis() { return analysis; }, get choices() { return choices; } };
+  return { raw, empty, get analysis() { return analysis; }, get choices() { return choices; } };
 }
 
 interface Job {
@@ -73,7 +74,7 @@ class MoveAnalysis {
     if (!game.room.ratesAllowed) return [];
     const entries = this.#moves.slice(0, this.#length).map((move, i) => {
       const row = this.#data.get(this.#prefixes[i]!);
-      if (!row) return;
+      if (!row || row.empty) return;
       const m = decodeMove(move);
       const id = cellIndex(game.projection.grid, m.board, m.cell);
       const actual = row.choices.find(c => c.actual.id === id);
@@ -178,7 +179,7 @@ class MoveAnalysis {
         if (changed || this.#dismissed !== cursor) this.#dismissed = null;
         if (next && (changed || next !== trigger)) {
           if (!this.pending) this.start('auto');
-          else this.#append(this.#missing());
+          else this.#append(this.#missing(true));
         }
         scope = currentScope;
         method = currentMethod;
@@ -235,7 +236,7 @@ class MoveAnalysis {
     if (this.unavailable) return;
     if (!automatic) {
       const row = this.#data.get(this.#cursor);
-      if (row?.choices[0]?.reason === 'incomplete') {
+      if (row && (row.empty || row.choices[0]?.reason === 'incomplete')) {
         this.#previous.set(this.#cursor, row.raw);
         this.#data.delete(this.#cursor);
       }
@@ -274,14 +275,18 @@ class MoveAnalysis {
     this.#queue = [...this.#queue, ...added];
   }
 
-  #missing(limit = this.#allowed) {
-    return this.#prefixes.slice(0, limit).flatMap((key, index) => this.#data.has(key) ? [] : [index + 1]);
+  #missing(automatic: boolean) {
+    // 空结果只记为尝试过，避免每次落子重复超时。手动分析时再试。
+    return this.#prefixes.slice(0, automatic ? this.#allowed : this.limit).flatMap((key, index) => {
+      const row = this.#data.get(key);
+      return !row || !automatic && row.empty ? [index + 1] : [];
+    });
   }
 
   start(target: 'auto' | 'branch' | number) {
     if (this.issue || !this.#allowed || this.pending) return;
     const automatic = target === 'auto';
-    const steps = typeof target === 'number' ? [target] : this.#missing(automatic ? this.#allowed : this.limit);
+    const steps = typeof target === 'number' ? [target] : this.#missing(automatic);
     if (target === 'branch' && !steps.length) {
       for (let i = 1; i <= this.limit; i++) steps.push(i);
     }
@@ -313,16 +318,15 @@ class MoveAnalysis {
   async #run(job: Job) {
     this.#active = job;
     const options = this.#options;
-    const fresh = !this.#host;
     const host = this.#host ??= createRatingHost(game.config.ruleId, game.config.settings);
     try {
-      if (fresh) await host.prepare(options);
-      if (host !== this.#host) return;
       if (options.totalMs && !job.hint && this.#remaining <= 0) {
         this.stop();
         this.error = '已到总用时上限，可继续分析剩余步骤。';
         return;
       }
+      await host.prepare(options);
+      if (host !== this.#host) return;
       const state = position(gameRule, game.archive, game.projection.grid, job.step - 1);
       const ms = options.totalMs ? job.hint ? options.totalMs : this.#remaining / this.pending : options.stepMs;
       this.#started = performance.now();
@@ -330,8 +334,11 @@ class MoveAnalysis {
       if (host !== this.#host) return;
       this.#lastCost = performance.now() - this.#started;
       if (!job.hint) this.#remaining -= this.#lastCost;
-      const prior = this.#data.get(job.prefix)?.raw ?? this.#previous.get(job.prefix);
-      this.#data.set(job.prefix, reviewed(retainProofs(result, prior)));
+      const cached = this.#data.get(job.prefix);
+      const row = reviewed(cached && !cached.empty && !result.choices.some(c => c.rates)
+        ? retainProofs(cached.raw, result)
+        : retainProofs(result, cached?.raw ?? this.#previous.get(job.prefix)));
+      this.#data.set(job.prefix, row);
       this.#previous.delete(job.prefix);
       this.#queue = this.#queue.filter(step => step !== job.step);
       if (this.#auto) this.#recent = !this.#recent;

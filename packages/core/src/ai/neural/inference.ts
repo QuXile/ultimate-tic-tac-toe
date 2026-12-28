@@ -48,6 +48,7 @@ export function builtinPredictor(bytes: Uint8Array, layout: Layout, dual: boolea
   engine.pack(kind);
   const input = new Float32Array(memory, engine.features(), 315 * GRAPH_WIDTH);
   const links = new Int32Array(memory, engine.links(), 1686 * 3);
+  let topology: Int32Array | undefined;
   const predict: Predictor = async ({ nodes, edges, cells }, output) => {
     const n = nodes.length / GRAPH_WIDTH, e = edges.length / 3;
     const standard = n === 171 && e === 822;
@@ -58,7 +59,10 @@ export function builtinPredictor(bytes: Uint8Array, layout: Layout, dual: boolea
       throw new Error('内置模型不支持此棋盘。');
     }
     input.set(nodes);
-    links.set(edges);
+    if (topology !== edges) {
+      links.set(edges);
+      topology = edges;
+    }
     const policy = output === 'value' ? 0 : layout.policy;
     const result = new Float32Array(memory, engine.infer(n, e, layout.value, policy, +!!output), 84);
     const wdl = result.slice(0, 3);
