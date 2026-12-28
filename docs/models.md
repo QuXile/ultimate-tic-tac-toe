@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 标准规则 | `standard-value-m4` | `standard-dual-m10`、`standard-dual-m10-compact`、`standard-dual-m8`、`standard-dual-m5` |
 | 宫内连线 | `scoring-value-m3` | `scoring-dual-m5`、`scoring-dual-m6`、`scoring-dual-m6-compact` |
-| 跨宫连线 | 可自行导入 | `cross-lines-routes-raw-001` |
+| 跨宫连线 | 可自行导入 | `cross-lines-selfplay-002`、`cross-lines-routes-raw-001` |
 | 其他玩法 | 可自行导入 | 可自行导入 |
 
 纯价值模型预测当前行棋方的胜、和、负。作为棋手时要配合搜索。双头模型另有逐格策略，可以直接选点或引导搜索。M5 是两套规则各自的双头基线。标准 M8 是用自弈数据续训的候选。胜负预测命中率不能直接用来比较实战棋力。
@@ -29,7 +29,9 @@
 
 宫内 M6 仅适用于 3×3、同号指引、宫内三子连线得一分、目标宫满时立即结算、同分比用子更少的玩法。独立测试覆盖已走 7 手及以后的局面。开局预测的不确定性更大，判断先后手是否均衡时可再做换边验证。详见[宫内连线实测](training.md#宫内连线实测)。
 
-**跨宫连线推荐随游戏提供的跨宫指引网络。** `cross-lines/models/routes-raw-001` 适用于 3×3、同号指引、宫内和跨宫三连线各一分、目标宫满立即结算、同分比用子更少。权重来自专用双头网络第 8 轮，未额外校准。网页和房间均可直接选用，无需导入。网络作棋手时建议从 64 次访问开始。着法分析若要检查残局，可同时开启终局求解。[换边与残局结果](training.md#跨宫换边实测)分别衡量整局表现和单步选择。
+**跨宫连线优先使用跨宫自弈网络。** 适用于 3×3、同号指引、宫内和跨宫三连线各一分、目标宫满立即结算、同分比用子更少。自弈版 `cross-lines/models/routes-selfplay-002` 继承初版，加入两批各 12,000 局强搜索自弈数据，并校准胜和负概率。首次切换时优先选用。初版「跨宫指引网络」`cross-lines/models/routes-raw-001` 仍在库中，已有选择保持不变。
+
+两版都可直接预测或引导搜索。自弈版在独立局面的对数损失较低，已解残局的直接选点更准，整体仍低估和棋。新的独立换边评测尚未完成。查看[自弈版检验](training.md#跨宫自弈版接入)与[初版换边实测](training.md#跨宫换边实测)。
 
 只修改首步可选宫、可选格或逐宫图案时，可以继续用对应模型。空盘会带上新的合法落点，落下第一子后不再受首步范围影响。只改首步限制不改变模型排序或验证状态。已验证指适用玩法，不能保证每种开局组合的胜率预测都同样准确。
 
@@ -109,4 +111,4 @@
 
 源码中 `apps/web/models/builtin/` 存放清单、十份 ONNX 和内置权重索引。开发或构建时可用 `UTTT_MODELS_DIR` 指定另一份模型目录的绝对路径。网页和房间服务使用同一份清单，更新后需要重建。
 
-本地导入使用 ONNX Runtime Web。随包模型通过 `inference.wasm` 读取原始权重。现有内核支持原版 5 层 64 维的图网络，标准 M10 和宫内 M6 的完整版与轻量版，以及跨宫指引网络。更新随包模型后，从项目根目录执行 `python packages/core/training/weights.py` 生成 `layout.json`，并对照 ONNX 输出。其他结构使用通用运行时。图编码和适用性判断分别在 `packages/core/src/ai/neural/graph.ts` 与 `packages/core/src/ai/models.ts`。
+本地导入使用 ONNX Runtime Web。随包模型通过 `inference.wasm` 读取原始权重。现有内核支持原版 5 层 64 维的图网络，标准 M10 和宫内 M6 的完整版与轻量版，以及两版跨宫网络。更新随包模型后，从项目根目录执行 `python packages/core/training/weights.py` 生成 `layout.json`，并对照 ONNX 输出。其他结构使用通用运行时。图编码和适用性判断分别在 `packages/core/src/ai/neural/graph.ts` 与 `packages/core/src/ai/models.ts`。
