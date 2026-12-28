@@ -47,7 +47,7 @@ def selfplay_targets(data, folder):
     assert counts[:, 1].sum() == meta["totals"]["policy"]
     assert torch.allclose(outcomes.sum(1), torch.ones(n, device=data.device))
     assert torch.allclose(visits.sum(1), (counts[:, 1] > 0).float())
-    assert not visits[~legal].any()
+    assert not ((visits != 0) & ~legal).any()
     return meta, frames, outcomes, visits, counts
 
 
@@ -65,6 +65,14 @@ def without_proven(data, ids, frames):
 
 
 @torch.no_grad()
+def correct_policy(policies, ids, optimal, critical):
+    ids, optimal = ids[critical], optimal[critical]
+    played = policies[ids] * (optimal > 0)
+    total = played.sum(1, keepdim=True)
+    mixed = .85 * played / total.clamp_min(1e-8) + .15 * optimal
+    policies[ids] = torch.where(total > 0, mixed, optimal)
+
+
 def training_set(data, cfg):
     values, weights = data.training_targets()
     weights = weights.pow(cfg["weight"])
@@ -134,10 +142,7 @@ def training_set(data, cfg):
             proved_rows[ids] = True
             save_draw[ids] = can_hold
             values[ids] = v
-            old = policies[ids] * (p > 0)
-            total = old.sum(1, keepdim=True)
-            mixed = torch.where(total > 0, .85 * old / total.clamp_min(1e-8) + .15 * p, p)
-            policies[ids[critical]] = mixed[critical]
+            correct_policy(policies, ids, p, critical)
     if "saveDrawWeight" in cfg:
         wp[save_draw] *= cfg["saveDrawWeight"]
     if cfg.get("mix"):

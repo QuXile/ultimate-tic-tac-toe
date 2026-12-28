@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from data import Dataset
-from workspace import HERE, ROOT, folder, read, write
+from workspace import HERE, ROOT, folder, read, sync_file, write
 from selfplay_gpu import Inference
 from opening_mix import OpeningMix, opening_schedule
 
@@ -256,7 +256,8 @@ def collect(engine, a, folder, starts):
                 done.add(g["id"])
                 del active[j]
                 start(j)
-                if len(done)%32 == 0:
+                if len(done) % 32 == 0:
+                    sync_file(f)
                     write(folder / "progress.json", dict(games=len(done), total=a.games, seconds=perf_counter()-begin))
                     print(a.name, len(done), "/", a.games, f"{perf_counter()-begin:.1f}s", flush=True)
             return j in active
@@ -286,6 +287,7 @@ def collect(engine, a, folder, starts):
                 finish(j, None)
             for j, move in zip(away, picks, strict=True):
                 finish(j, move)
+        sync_file(f)
     elapsed = perf_counter() - begin
     warm = gpu.prepare_seconds-prepare
     stats = dict(started_from=first, completed=len(done), new_games=len(done)-first, seconds=elapsed,
@@ -294,6 +296,7 @@ def collect(engine, a, folder, starts):
                  calls=gpu.calls, padded=gpu.padded, peak_mib=torch.cuda.max_memory_allocated()/2**20 if gpu.cuda else None)
     with (folder / "timing.jsonl").open("a") as f:
         f.write(json.dumps(stats)+"\n")
+        sync_file(f)
     print(a.name, stats, flush=True)
     if active:
         raise InterruptedError

@@ -1,6 +1,5 @@
 import {
-  ANY_OPENING, DEFAULT_PLAYOUTS, DEFAULT_TIME_LIMIT_MS, createRng, graphEncoder, runSearchWorker, gameRule as rule, presetSettings,
-  symmetricPositions,
+  ANY_OPENING, FAIRNESS_BATCH, createRng, gameRule as rule, graphEncoder, presetSettings, runSearchWorker, symmetricPositions,
 } from '@uttt/core';
 import { models } from '../models/catalog';
 
@@ -70,8 +69,8 @@ export async function measure(load, model, cases) {
   const run = evaluator(load, settings);
   function evaluate(state, mode = 'value', rngSeed) {
     const budget = mode === 'mcts'
-      ? { playouts: DEFAULT_PLAYOUTS, timeLimitMs: DEFAULT_TIME_LIMIT_MS }
-      : { neural: { model, mode, visits: 128, exploration: 1.5 }, timeLimitMs: 350 };
+      ? { playouts: FAIRNESS_BATCH, timeLimitMs: 0 }
+      : { playouts: 0, timeLimitMs: 350, neural: { model, mode, visits: 128, exploration: 1.5 } };
     return run(state, budget, rngSeed);
   }
   const begin = performance.now();

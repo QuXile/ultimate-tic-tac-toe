@@ -7,6 +7,7 @@ from importlib.metadata import PackageNotFoundError, version
 import re
 import subprocess
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,11 +28,27 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def sync_file(f):
+    f.flush()
+    os.fsync(f.fileno())
+
+
+@contextmanager
+def atomic_file(path):
+    temp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
+    try:
+        with temp.open("wb") as f:
+            yield f
+            sync_file(f)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def write(path, value):
     body = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-    temp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    temp.write_text(body, encoding="utf-8", newline="\n")
-    temp.replace(path)
+    with atomic_file(path) as f:
+        f.write(body.encode("utf-8"))
 
 
 def sha(path):
@@ -117,11 +134,9 @@ def provenance(task):
     dest = ROOT / "sources" / (h.hexdigest() + ".zip")
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(f".{os.getpid()}.tmp")
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        with atomic_file(dest) as f, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as z:
             for name, body in code.items():
                 z.writestr(zipfile.ZipInfo(name), body, compress_type=zipfile.ZIP_DEFLATED)
-        tmp.replace(dest)
     return {"commit": rev, "core": h.hexdigest(), "archive": sha(dest), "required": active.hexdigest(), "runtime": environment()}
 
 

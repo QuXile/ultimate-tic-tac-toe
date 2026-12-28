@@ -8,13 +8,7 @@ from torch.nn.functional import cross_entropy
 from data import Dataset, allowed, predict
 from networks import checkpoint, create
 from targets import training_set
-from workspace import folder, sha, write
-
-
-def save_checkpoint(path, state):
-    temp = path.with_suffix(".tmp")
-    torch.save(state, temp)
-    temp.replace(path)
+from workspace import atomic_file, folder, sha, write
 
 
 def batched(compute, labels, batch, capture):
@@ -68,7 +62,8 @@ def record(job, state):
     epoch = state["epoch"]
     rel = f"checkpoints/epoch-{epoch:03d}.pt"
     file = path / rel
-    save_checkpoint(file, state)
+    with atomic_file(file) as f:
+        torch.save(state, f)
     ref = dict(file=rel, sha256=sha(file), epoch=epoch, resumable=True)
     records = job.setdefault("checkpoints", {})
     previous = {r["file"] for r in records.values()}
