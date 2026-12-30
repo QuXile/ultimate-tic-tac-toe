@@ -70,7 +70,7 @@ function reading(c: RatingCandidate | undefined, player: Player, preferProof: bo
   const useProof = proof && (preferProof || !c.rates);
   const rates = useProof ? proof : c.rates;
   const bound = !proof && (c.low === .5 || c.high === .5)
-    ? (c.propagated ? '反推已证' : '已证') + ' · 此着' + (player ? '后手' : '先手') + (c.low === .5 ? '至少和' : '至多和') : '';
+    ? (c.propagated ? '反推已证' : '已证') + (opening ? ' · 开局' : ' · 此着') + (player ? '后手' : '先手') + (c.low === .5 ? '至少和' : '至多和') : '';
   if (!rates) return empty(bound || '未完成一轮估算', false);
   const played = Number(!opening);
   const distance = distanceLabel(c.steps, played);
@@ -105,12 +105,15 @@ export function rateSeries(snap: Snap, moves: readonly (RatingCandidate | undefi
       return { ready: true, source: 'end', ...read(rates), label, title: label };
     }
     if (step) return reading(moves[step - 1], ctx.path[step - 1]!.player, prefer);
-    const pick = recommendation(opening);
-    if (!pick) return empty('尚未分析', false);
-    const { actual: best, exact } = pick;
+    const best = recommendation(opening)?.actual;
+    if (!best || !opening) return empty('尚未分析', false);
+    const low = Math.max(...opening.map(c => c.actual.low));
+    const high = Math.max(...opening.map(c => c.actual.high));
     const cells = snap.grid.cells;
     const move = describeMove({ board: asBoardId(Math.floor(best.id / cells)), cell: asCellId(best.id % cells) });
-    return reading(exact === best.exact ? best : { ...best, exact }, 0, prefer, move);
+    // 开局胜率属于整个局面。最佳着法已证时，胜负和仍可能未知。
+    const root = low === best.low && high === best.high ? best : { ...best, low, high, exact: low === high, steps: undefined };
+    return reading(root, 0, prefer, move);
   });
 }
 

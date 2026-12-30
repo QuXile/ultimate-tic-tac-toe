@@ -3,9 +3,9 @@
   import { stepInputValue } from '../settings/format';
   import Icon from '../Icon.svelte';
 
-  let { value, max, min = 0, label, detail = '', title, previous, next, onselect, track, extra }: {
+  let { value, max, min = 0, label, detail = '', title, previous, next, onselect, onpreview, track, extra }: {
     value: number; max: number; min?: number; label: string; detail?: string; title?: string;
-    previous: string; next: string; onselect: (step: number) => void; track: Snippet; extra?: Snippet;
+    previous: string; next: string; onselect: (step: number) => void; onpreview?: (step: number) => void; track: Snippet; extra?: Snippet;
   } = $props();
 
   const text = $derived('第 ' + value + ' 步，共 ' + max + ' 步' + (detail ? '，' + detail : ''));
@@ -22,7 +22,8 @@
   <div class="track-wrap">
     <div class="track" aria-hidden="true">{@render track()}</div>
     <input type="range" {min} max={Math.max(min + 1, max)} step="1" {value} disabled={max <= min}
-      aria-label={label} aria-valuetext={text} {title} oninput={e => onselect(e.currentTarget.valueAsNumber)}/>
+      aria-label={label} aria-valuetext={text} {title} oninput={e => (onpreview ?? onselect)(e.currentTarget.valueAsNumber)}
+      onchange={e => { if (onpreview) onselect(e.currentTarget.valueAsNumber); }}/>
   </div>
   <button class="minor" type="button" disabled={value >= max} aria-label={next} onclick={() => onselect(value + 1)}>
     <Icon name="chevronRight"/>

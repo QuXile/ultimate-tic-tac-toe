@@ -1,4 +1,6 @@
 namespace review {
+enum Goal { OutcomeOnly, Distances, AllDraws };
+
 // 区间是当前执子方能确保的结果。搜索未完成时只保留已证明的上下界。
 struct Bounds {
   int8_t low, high;
@@ -8,17 +10,60 @@ struct Bounds {
   Bounds flip() const { return {-high, -low, known() && low ? steps.next() : Span{}}; }
 };
 
+// 在预算用完时只保存尚未完成的递归路径。下批重放这条路径，已查完的兄弟无需再走。
+enum Phase : uint8_t { Verdict, Tempo, Draw };
+struct Frame {
+  Phase phase;
+  int boards, cells, preferred = 0;
+  Bounds best{}, prior{};
+  Span longest{};
+  bool seen = false;
+  int16_t cap = 0, distance = 0;
+};
+struct Trail {
+  int size, bound;
+  uint8_t data[MOVES * (sizeof(Frame) + sizeof(u32) * WORDS)];
+  bool waiting(Phase phase) const { return size && data[size - sizeof(Frame)] == phase; }
+  // 只有保和枚举需要带上步数集合，紧跟在对应层的下方。
+  void push(const Frame &frame, const u32 *draws = nullptr, int bytes = 0) {
+    if (bytes) {
+      __builtin_memcpy(data + size, draws, bytes);
+      size += bytes;
+    }
+    __builtin_memcpy(data + size, &frame, sizeof(frame));
+    size += sizeof(frame);
+  }
+  void pop(Frame &frame, u32 *draws, int bytes) {
+    size -= sizeof(frame);
+    __builtin_memcpy(&frame, data + size, sizeof(frame));
+    if (bytes) {
+      size -= bytes;
+      __builtin_memcpy(draws, data + size, bytes);
+    }
+  }
+};
+static Trail trail{};
+static int tableSize;
+
 struct Solver {
   general::State state{};
   int limit;
+  bool extending = false, paused = false;
+
+  bool restore(Frame &frame, Phase phase, u32 *draws = nullptr, int bytes = 0) const {
+    if (!extending || !trail.waiting(phase)) return false;
+    trail.pop(frame, draws, bytes);
+    return true;
+  }
   int killer[81][9]{};
-  bool standard, local, cross;
+  bool standard, local, cross, allDraws;
   int possible[2]{};
 
   // 小盘的置换表逐宫核对双方占位、归属、禁落和指引，哈希只用于定位。
   struct Record {
     u32 flags, cells[9];
     Bounds value;
+    uint8_t excluded[2]; // 分别排除了对手、本方在多少步内强制获胜
     u32 draws[3];
     bool drawn() const { return draws[0] || draws[1] || draws[2]; }
   };
@@ -134,7 +179,10 @@ struct Solver {
   }
 
   Bounds search(int depth, int alpha, int beta, bool *dead = nullptr) {
-    if (out()) return {};
+    if (out()) {
+      paused = extending;
+      return {};
+    }
     const int p = state.side;
     int low = -1, high = 1;
     if (standard) {
@@ -184,8 +232,10 @@ struct Solver {
     }
     Record key{};
     Record *hit = memo && depth > 2 ? lookup(key) : nullptr;
-    if (hit && equal(*hit, key)) {
-      key.value = hit->value;
+    Frame frame;
+    bool saved = restore(frame, Verdict);
+    if (saved || (hit && equal(*hit, key))) {
+      key.value = saved ? frame.prior : hit->value;
       if (key.value.known() || key.value.low >= beta || key.value.high <= alpha) return key.value;
       alpha = max(alpha, int(key.value.low));
       beta = min(beta, int(key.value.high));
@@ -205,16 +255,29 @@ struct Solver {
       for (int bits = legal; bits; bits &= bits - 1)
         if (state.boards[first(bits)].wins(p)) focus |= bits & -bits;
     }
-    for (int bits = legal; bits;) {
+    if (saved) {
+      best = frame.best;
+      longest = frame.longest;
+      seenLoss = frame.seen;
+    }
+    for (int bits = saved ? frame.boards : legal; bits;) {
       const int b = first((focus & bits) ? focus & bits : bits);
       bits ^= 1 << b;
-      int empty = state.boards[b].empty() & ~finish;
-      int preferred = priority(b, empty);
+      int empty = saved ? frame.cells : state.boards[b].empty() & ~finish;
+      int preferred = saved ? frame.preferred : priority(b, empty);
+      saved = false;
       while (empty) {
-        if (out()) return {best.low, high};
         const int c = first((preferred & empty) ? preferred & empty : empty);
+        const bool stop = out();
+        const Bounds v = stop ? Bounds{} : after(b, c, depth, max(alpha, int(best.low)), beta);
+        if (stop || paused) {
+          if (extending) {
+            paused = true;
+            trail.push({Verdict, bits | (1 << b), empty, preferred, best, key.value, longest, seenLoss});
+          }
+          return {max(int(best.low), int(v.low)), high};
+        }
         empty ^= 1 << c;
-        const Bounds v = after(b, c, depth, max(alpha, int(best.low)), beta);
         if (v.high == -1) {
           if (seenLoss) longest.longest(v.steps);
           else longest = v.steps;
@@ -240,47 +303,84 @@ struct Solver {
   }
 
   // 在已确定胜负的前提下，搜索胜方能否在 cap 手内结束。未超时的失败也是下界证明。
-  int distance(int target, int cap, int floor = 0) {
-    if (cap <= 0 || out()) return 0;
+  int distance(int target, int cap, int floor, int *witness = nullptr) {
+    if (cap <= 0) return 0;
+    if (out()) {
+      paused = extending;
+      return 0;
+    }
     if (standard) {
-      if (target > 0 && winsNow()) return 1;
-      if (cap < (target > 0 ? 3 : 2)) return 0;
+      if (winsNow()) return target > 0 ? 1 : 0;
+      if (cap < (target > 0 ? 3 : 2) || !grid.points(possible[state.side ^ (target < 0)])) return 0;
+    }
+    if ((local || cross) && cap == 1) {
+      const auto &board = state.boards[state.next];
+      const int empty = board.empty();
+      if (!(empty & ~state.open[0]) && empty != (1 << state.next)) return 0;
     }
     Record key{};
     Record *hit = memo ? lookup(key) : nullptr;
-    if (hit && equal(*hit, key)) {
-      if (target < hit->value.low || target > hit->value.high) return 0;
-      const auto d = hit->value.steps;
+    Frame frame;
+    bool saved = restore(frame, Tempo);
+    if (!saved && hit && equal(*hit, key)) {
+      if (target < hit->value.low || target > hit->value.high || hit->excluded[target > 0] >= cap) return 0;
+      key = *hit;
+      const auto d = key.value.steps;
       if (d.least > cap) return 0;
       if (d.exact() || (d.most && d.most <= floor)) return d.most;
     }
-    int best = 0;
-    for (int boards = state.legal(); boards; boards &= boards - 1) {
+    auto failed = [&]() {
+      if (hit && !out()) {
+        key.excluded[target > 0] = cap;
+        *hit = key;
+      }
+      return 0;
+    };
+    int best = saved ? frame.distance : 0;
+    if (saved) cap = frame.cap;
+    for (int boards = saved ? frame.boards : state.legal(); boards; boards &= boards - 1) {
       const int b = first(boards);
-      int empty = state.boards[b].empty();
-      const int preferred = priority(b, empty);
+      int empty = saved ? frame.cells : state.boards[b].empty();
+      const int preferred = saved ? frame.preferred : priority(b, empty);
+      saved = false;
       while (empty) {
-        if (out()) return 0;
         const int c = first((preferred & empty) ? preferred & empty : empty);
-        empty ^= 1 << c;
-        const int n = play(b, c, [&](int result, int side) {
+        const bool stop = out();
+        const int n = stop ? 0 : play(b, c, [&](int result, int side) {
           if (result) return outcome(result, side) == target ? 1 : 0;
           const int d = distance(-target, cap - 1, (target < 0 ? max(floor, best) : floor) - 1);
           return d ? d + 1 : 0;
         });
+        if (stop || paused) {
+          if (witness) *witness = best;
+          if (extending) {
+            paused = true;
+            Frame pending{Tempo, boards, empty, preferred};
+            pending.cap = cap;
+            pending.distance = best;
+            trail.push(pending);
+          }
+          return 0;
+        }
+        empty ^= 1 << c;
         if (target > 0) {
           if (!n) continue;
           if (n <= floor || n <= (standard ? 3 : 1)) return n;
           best = n;
           cap = n - 1;
         } else {
-          if (!n) return 0;
+          if (!n) return failed();
           best = max(best, n);
         }
       }
     }
-    if (out()) return 0;
-    if (hit && best > 0 && best > floor) {
+    if (!best) return failed();
+    // 最后一个应手若因时限返回 0，之前找到的路线仍可能被它推翻。
+    if (!extending && out()) {
+      if (witness) *witness = best;
+      return 0;
+    }
+    if (hit && best > floor) {
       key.value = {target, target, best};
       *hit = key;
     }
@@ -296,14 +396,26 @@ struct Solver {
       const int total = limit;
       if (quota) limit = min(total, int(reply.nodes) + quota);
       const int bound = d.most ? min(cap, d.most - 1) : cap;
+      if (extending) {
+        if (bound != trail.bound) trail.size = 0;
+        trail.bound = bound;
+      }
+      int witness = 0;
       const int n = play(c[0] / grid.n, c[0] % grid.n, [&](int, int) {
-        return distance(-c[1], bound - 1);
+        return distance(-c[1], bound - 1, d.least - 1, &witness);
       });
       if (n) d.narrow(n + 1);
-      else if (!out()) {
+      else if (extending ? !paused : !out()) {
         // 大盘连线只能在获胜方自己的回合完成。
         d.least = bound + 1;
         if (standard && (d.least & 1) != (c[1] == 1)) ++d.least;
+      } else if (witness) {
+        // 已查完的应手可证明对方至少能拖多久，或至多几步能赢，不能直接当作最优长度。
+        if (c[1] > 0) d.narrow({witness + 1, 0});
+        else {
+          d.narrow({0, witness + 1});
+          if (extending) trail.bound = witness;
+        }
       }
       limit = total;
     }
@@ -312,10 +424,11 @@ struct Solver {
   // 已知当前局面双方都能保和。只要排除了应手方的必胜，就能安全地收入这条保和路线。
   template<int N>
   bool draws(u32 *result, int depth, bool dead = false) {
-    if (out()) return false;
+    Frame frame;
+    bool saved = restore(frame, Draw, result, N * sizeof(u32));
     Record key{};
     Record *hit = memo ? lookup(key) : nullptr;
-    if constexpr (N == 3) if (hit && equal(*hit, key) && hit->drawn()) {
+    if constexpr (N == 3) if (!saved && hit && equal(*hit, key) && hit->drawn()) {
       __builtin_memcpy(result, hit->draws, N * sizeof(u32));
       return true;
     }
@@ -345,18 +458,21 @@ struct Solver {
         return true;
       }
     }
-    for (int boards = state.legal(); boards; boards &= boards - 1) {
+    for (int boards = saved ? frame.boards : state.legal(); boards; boards &= boards - 1) {
       const int b = first(boards);
-      for (int cells = state.boards[b].empty(); cells; cells &= cells - 1) {
-        if (out()) return false;
-        const bool done = play(b, first(cells), [&](int end, int) {
+      const int empty = saved ? frame.cells : state.boards[b].empty();
+      saved = false;
+      for (int cells = empty; cells; cells &= cells - 1) {
+        const bool stop = out();
+        const bool done = !stop && play(b, first(cells), [&](int end, int) {
           if (end) {
             if (end == 3) result[0] |= 1;
             return true;
           }
           bool forcedDraw = dead;
-          if (!forcedDraw) {
+          if (!forcedDraw && !(extending && trail.waiting(Draw))) {
             const auto v = search(depth - 1, 0, 1, &forcedDraw);
+            if (paused) return false;
             if (v.low > 0) return true;
             if (v.high > 0) return false;
           }
@@ -365,12 +481,19 @@ struct Solver {
           append<N>(result, child);
           return full;
         });
-        if (lengths) {
+        if (lengths || !allDraws) {
           int found = 0;
           for (int k = 0; k < N; ++k) found += pop(result[k]);
-          if (found == lengths) return complete();
+          if (lengths && found == lengths && !paused) return complete();
+          if (!allDraws && found >= 2 && !paused) return false;
         }
-        if (!done) return false;
+        if (!done) {
+          if (extending) {
+            paused = true;
+            trail.push({Draw, boards, cells}, result, N * sizeof(u32));
+          }
+          return false;
+        }
       }
     }
     return complete();
@@ -382,17 +505,24 @@ struct Solver {
     for (int i = 1; i < N; ++i) result[i] |= (child[i] << 1) | (child[i-1] >> 31);
   }
 
+  bool needDraw(int i) const {
+    const auto &c = reply.children[i];
+    const auto &d = proofs[i];
+    if (c[1] || c[2] || d.complete) return false;
+    if (allDraws) return true;
+    int count = 0;
+    for (u32 bits : d.draws) count += pop(bits);
+    return count < 2;
+  }
+
   template<int N>
   void measureDraws(int left, int quota = 0) {
     int pending = 0;
-    for (int i = 0; i < reply.count; ++i) {
-      const auto &c = reply.children[i];
-      if (!c[1] && !c[2] && !proofs[i].complete) ++pending;
-    }
+    for (int i = 0; i < reply.count; ++i) pending += needDraw(i);
     for (int i = 0; pending && i < reply.count; ++i) {
       const auto &c = reply.children[i];
       auto &d = proofs[i];
-      if (c[1] || c[2] || d.complete) continue;
+      if (!needDraw(i)) continue;
       if (out()) return;
       const int total = limit;
       const int share = quota ? quota : max(1, (limit - int(reply.nodes)) / pending);
@@ -407,15 +537,18 @@ struct Solver {
     }
   }
 
-  void solve(bool steps) {
+  void solve(Goal goal, bool reuse = false) {
+    const bool steps = goal != OutcomeOnly;
+    allDraws = goal == AllDraws;
     limit = request.work;
     const int features = request.proofFeatures(limit);
     reply.kernel = features;
     standard = features & MacroProof;
     local = features & PointProof;
     cross = features & CrossOrder;
-    if (steps) memset(proofs, 0, sizeof(StepProof) * reply.count);
-    int left = (request.limit ? request.limit : grid.n * grid.n) - state.ply;
+    if (!extending && steps) memset(proofs, 0, sizeof(StepProof) * reply.count);
+    int left = grid.n * grid.n - state.ply;
+    if (request.limit) left = min(left, request.limit - state.ply);
     if (standard) {
       left = 0;
       // 一手只会使对手失去一宫的成线机会，或直接决定该宫的归属。
@@ -427,15 +560,17 @@ struct Solver {
           if (grid.points(grid.full ^ l.marks[p ^ 1])) possible[p] |= open & -open;
       }
     }
+    if (!reuse) tableSize = 0;
     if (features & Transpositions) {
-      const int size = left <= 8 ? 512 : left <= 12 || limit < 200000 ? 4096 : 32768;
+      const int size = max(tableSize, left <= 8 ? 512 : left <= 12 || limit < 200000 ? 4096 : 32768);
       if (reserve((size * sizeof(Record) + SLOT - 1) / SLOT)) {
         memo = reinterpret_cast<Record *>(storage);
-        memset(memo, 0, size * sizeof(Record));
+        if (size != tableSize) memset(memo, 0, size * sizeof(Record));
+        tableSize = size;
         mask = size - 1;
       } else reply.kernel &= ~Transpositions;
     }
-    for (int i = 0; i < reply.count; ++i) {
+    if (!extending) for (int i = 0; i < reply.count; ++i) {
       reply.children[i][1] = -1;
       reply.children[i][2] = 1;
     }
@@ -445,7 +580,7 @@ struct Solver {
       bool complete = true;
       for (int i = 0; i < reply.count; ++i) {
         auto &c = reply.children[i];
-        if (c[1] == c[2]) continue;
+        if (c[1] == c[2] && d != 1) continue;
         if (out()) return false;
         if (quota) limit = min(total, int(reply.nodes) + quota);
         const Bounds v = after(c[0] / grid.n, c[0] % grid.n, d, -1, 1);
@@ -453,8 +588,12 @@ struct Solver {
         c[1] = max(c[1], int(v.low));
         c[2] = min(c[2], int(v.high));
         if (c[1] != c[2]) complete = false;
-        else if (steps && c[1]) proofs[i].narrow(v.steps);
-        else if (steps && v.steps.exact()) {
+        else if (steps && c[1]) {
+          // 每手至少填一格。连宫只能在胜方自己的回合完成。
+          const int last = left - int(standard && (left & 1) != (c[1] == 1));
+          proofs[i].narrow({1, last});
+          proofs[i].narrow(v.steps);
+        } else if (steps && v.steps.exact()) {
           proofs[i].mark(v.steps.least);
           proofs[i].complete = 1;
         }
@@ -462,31 +601,41 @@ struct Solver {
       reply.visits = d;
       return complete;
     };
-    bool complete = false;
-    for (int d = 1; !complete && d <= min(3, left); ++d) complete = round(d, 0);
-    if (!complete && left > 3 && limit >= 4096) {
-      if (steps) measure(3);
-      // 先均分一小部分预算，让容易证明的结果和步数不受候选顺序影响。
-      const int quota = limit / ((standard ? 8 : 16) * reply.count);
-      if (reply.count > 1 && quota) {
-        complete = round(left, quota);
-        if (steps && !complete) {
-          measure(left, quota);
-          if (grid.n <= 9) measureDraws<3>(left, quota);
-          else measureDraws<WORDS>(left, quota);
+    if (extending) {
+      // 只续算指定候选。先前仅求胜负时可能还没记录直接终局的一手。
+      const auto &c = reply.children[0];
+      const Phase phase = c[1] != c[2] ? Verdict : c[1] ? Tempo : Draw;
+      if (!trail.waiting(phase)) trail.size = 0;
+      if (!trail.size) round(1, 0);
+      if (c[1] != c[2]) round(left, 0);
+    } else {
+      bool complete = false;
+      for (int d = 1; !complete && d <= min(3, left); ++d) complete = round(d, 0);
+      if (!complete && left > 3 && limit >= 4096) {
+        if (steps) measure(3);
+        // 先均分一小部分预算，让容易证明的结果和步数不受候选顺序影响。
+        const int quota = limit / ((standard ? 8 : 16) * reply.count);
+        if (reply.count > 1 && quota) {
+          complete = round(left, quota);
+          if (steps && !complete) {
+            measure(left, quota);
+            if (grid.n <= 9) measureDraws<3>(left, quota);
+            else measureDraws<WORDS>(left, quota);
+          }
         }
       }
+      if (!complete && left > 3) round(left, 0);
     }
-    if (!complete && left > 3) round(left, 0);
-    if (!steps || left < 2) return;
-    for (int d = 4; d < left; d *= 2) measure(d);
+    if (!steps || left < 2 || paused) return;
+    for (int d = 4; d < left && !paused; d *= 2) measure(d);
+    if (paused) return;
     measure(left);
     if (grid.n <= 9) measureDraws<3>(left);
     else measureDraws<WORDS>(left);
   }
 };
 
-static int run(bool steps) {
+static int run(Goal goal, bool reuse, int move, Bounds seed) {
   if (!request.valid()) return -1;
   grid.configure();
   rootMoves.prepare(false);
@@ -495,15 +644,29 @@ static int run(bool steps) {
   interval = 256;
   countdown = 1;
   memset(&reply, 0, __builtin_offsetof(Reply, children));
-  reply.count = rootMoves.count;
-  for (int i = 0; i < reply.count; ++i) {
-    auto &c = reply.children[i];
-    c[0] = rootMoves.items[i];
-    c[1] = c[2] = c[3] = 0;
-  }
   Solver solver;
+  if (move >= 0) {
+    if (move >= grid.n * grid.n) return -1;
+    move = representativeOf(rootMoves.sym, move);
+    int j = 0;
+    while (j < rootMoves.count && rootMoves.items[j] != move) ++j;
+    if (j == rootMoves.count) return -1;
+    solver.extending = true;
+    reply.count = 1;
+    auto &c = reply.children[0];
+    c[0] = move;
+    c[1] = seed.low;
+    c[2] = seed.high;
+    proofs[0] = {};
+    proofs[0].narrow(seed.steps);
+  } else {
+    reply.count = rootMoves.count;
+    for (int i = 0; i < reply.count; ++i) reply.children[i][0] = rootMoves.items[i];
+  }
   solver.state.init();
-  solver.solve(steps);
+  solver.solve(goal, reuse);
+  if (solver.extending && trail.size)
+    reply.reused = __builtin_offsetof(Trail, data) + trail.size;
   return 1;
 }
 }

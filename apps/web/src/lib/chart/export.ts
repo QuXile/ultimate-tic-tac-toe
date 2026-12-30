@@ -198,12 +198,16 @@ function plotOf(block: ChartBlock, steps: number, palette: ExportPalette, top: n
       if (run.length < 2) continue;
       parts.push(`<polyline points="${polylineOf(run)}" ${paint} />`);
     }
-    for (const { x, y, ring } of geometry.dots) {
+    for (const { x, y, ring, upper } of geometry.dots) {
       const cx = boxX(x), cy = boxY(y), r = PAINT.dotR;
       const dot = ring
         ? `fill="${escapeAttr(palette.surface)}" stroke="${escapeAttr(color)}" stroke-width="${PAINT.ringWidth}"`
         : `fill="${escapeAttr(color)}"`;
       if (block.key === 'loss') parts.push(`<line x1="${cx}" x2="${cx}" y1="${boxY(0)}" y2="${cy}" stroke="${escapeAttr(color)}" stroke-width="2" opacity=".55"/>`);
+      if (upper !== undefined) parts.push(
+        `<line x1="${cx}" x2="${cx}" y1="${cy}" y2="${boxY(upper)}" stroke="${escapeAttr(color)}" stroke-width="2" stroke-dasharray="${STROKE.draw.dash}"/>`,
+        `<line x1="${cx-r}" x2="${cx+r}" y1="${boxY(upper)}" y2="${boxY(upper)}" stroke="${escapeAttr(color)}" stroke-width="2"/>`,
+      );
       parts.push(geometry.square
         ? `<rect x="${cx-r}" y="${cy-r}" width="${2*r}" height="${2*r}" ${dot}/>`
         : `<circle cx="${cx}" cy="${cy}" r="${r}" ${dot}/>`);

@@ -19,8 +19,8 @@ const initial = game.create(settings), grid = initial.grid;
 const iterations = Number(process.env.PLAYOUTS ?? 32768);
 const nodes = Number(process.env.SOLVE_NODES ?? 2_000_000);
 const goal = process.env.SOLVE_GOAL ?? 'steps';
-if (!['steps', 'outcome'].includes(goal)) throw Error('SOLVE_GOAL 应为 steps 或 outcome。');
-const distances = goal === 'steps';
+if (!['steps', 'outcome', 'full'].includes(goal)) throw Error('SOLVE_GOAL 应为 steps、full 或 outcome。');
+const distances = goal !== 'outcome';
 if (!Number.isSafeInteger(iterations) || iterations < 256 || iterations > 8_000_000 ||
     !Number.isSafeInteger(nodes) || nodes < 0 || nodes > 256_000_000) throw Error('请检查搜索量。');
 const method = { engine: 'mcts', strategy: 'auto', iterations, weakIterations: Math.min(512, Math.floor(iterations / 4)) };
@@ -36,7 +36,7 @@ async function analyse({ index, moves, start = 0, winner }) {
     const step = { id, owners: child.owners, scores: child.scores, next: child.nextBoard };
     if (i >= start) {
       const t = performance.now();
-      const bounds = nodes ? prove(s, nodes, 0, distances) : immediateProof(s);
+      const bounds = nodes ? prove(s, nodes, 0, goal) : immediateProof(s);
       const estimates = await estimateMoves(s, settings, method, 0, (index ?? 0) * 81 + i + 1);
       const analysis = projectAnalysis(combineRatings(ratingIds(s), bounds, estimates, performance.now() - t), true, distances);
       const { best, grade, brilliant, tempo, loss, exact, reason } = assessMove(analysis, id, policy);

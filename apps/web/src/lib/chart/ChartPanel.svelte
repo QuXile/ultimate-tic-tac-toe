@@ -125,6 +125,10 @@
                       {#each geometry.dots as dot}
                         {#if block.key === 'loss'}
                           <line class="stem" x1={x(dot.x)} x2={x(dot.x)} y1={y(0)} y2={y(dot.y)}/>
+                          {#if dot.upper !== undefined}
+                            <line x1={x(dot.x)} x2={x(dot.x)} y1={y(dot.y)} y2={y(dot.upper)} stroke="currentColor" stroke-width="2" stroke-dasharray={STROKE.draw.dash}/>
+                            <line x1={x(dot.x)-r} x2={x(dot.x)+r} y1={y(dot.upper)} y2={y(dot.upper)} stroke="currentColor" stroke-width="2"/>
+                          {/if}
                         {/if}
                         {#if geometry.square}
                           <rect class={{ ring: dot.ring }} x={x(dot.x)-r} y={y(dot.y)-r} width={2*r} height={2*r}/>
@@ -146,7 +150,7 @@
                     <span class="tip-item">{#if mover != null}<Mark player={mover} inline/>{/if}{hovered ? '第 ' + hovered + ' 步' : '开局'}</span>
                     {#if block.labels?.[hovered]}<span class="tip-label">{block.labels[hovered]}</span>{/if}
                     {#each block.series as line (line.key)}
-                      {#if line.values[hovered] != null}
+                      {#if block.key !== 'loss' && line.values[hovered] != null}
                         <span class="tip-item">
                           {#if line.player === null}
                             <span class="tip-label">{line.label}</span>

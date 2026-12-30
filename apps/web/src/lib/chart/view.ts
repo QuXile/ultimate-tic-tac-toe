@@ -4,6 +4,7 @@ import {
 } from '@uttt/core';
 import type { Snap } from '../decide';
 import type { WinRateView } from '../decide/rate';
+import { assessmentLoss } from '../match/ratingText';
 import { playerName } from '../settings/format';
 
 export const DOT_LIMIT = 24;
@@ -48,6 +49,7 @@ export interface ChartSeries {
 export interface ChartBlock extends ChartScale {
   readonly key: 'rate' | 'loss' | 'time' | 'rule';
   readonly evidence?: readonly boolean[];
+  readonly lossUpper?: readonly (number | undefined)[];
   readonly labels?: readonly string[];
   readonly title: string;
   readonly series: readonly ChartSeries[];
@@ -105,12 +107,17 @@ function rateBlock(points: readonly WinRateView[]): ChartBlock {
 function lossBlock(entries: readonly (RatedStep | undefined)[], movers: readonly (Player | null)[]): ChartBlock {
   const losses = movers.map((_, step) => {
     const loss = entries[step - 1]?.loss;
-    return loss == null ? null : Math.round(loss * 1000) / 10;
+    return loss == null ? null : Math.round((typeof loss === 'number' ? loss : loss.low) * 1000) / 10;
+  });
+  const lossUpper = movers.map((_, step) => {
+    const loss = entries[step - 1]?.loss;
+    return loss && typeof loss === 'object' ? loss.high * 100 : undefined;
   });
   const ready = losses.some(n => n !== null);
+  const peak = Math.max(...losses.map((n, step) => lossUpper[step] ?? n ?? 0));
   return {
-    key: 'loss', title: '着法损失', min: 0, max: Math.max(10, Math.ceil(Math.max(...losses.map(n => n ?? 0)) / 10) * 10),
-    yFormat: 'points', breakAtGaps: true,
+    key: 'loss', title: '着法损失', min: 0, max: Math.max(10, Math.ceil(peak / 10) * 10),
+    yFormat: 'points', breakAtGaps: true, lossUpper,
     series: ready ? players.map(player => ({
       key: 'loss' + player, player, label: playerName(player),
       values: losses.map((loss, step) => movers[step] === player ? loss : null),
@@ -118,9 +125,11 @@ function lossBlock(entries: readonly (RatedStep | undefined)[], movers: readonly
     evidence: movers.map((_, step) => !!entries[step - 1]?.exact),
     labels: movers.map((_, step) => {
       const row = entries[step - 1];
-      return row ? GRADE_NAMES[row.grade] + (row.loss === null ? ' · 不计分' : row.exact ? ' · 已证' : ' · 估计') : '';
+      if (!row) return '';
+      const grade = row.grade === 'unrated' ? '评级未定' : (row.exact ? '已证' : '估计') + GRADE_NAMES[row.grade];
+      return grade + (row.loss === null ? ' · 不计分' : ' · 损失 ' + assessmentLoss(row) + ' 分');
     }),
-    legendNote: '越低越好。空心为估计，实心为已证。',
+    legendNote: '空心为估计，实心为已证。' + (lossUpper.some(n => n !== undefined) ? '竖虚线标出损失上下限。' : ''),
     emptyText: ready ? '' : '暂无可计分的着法。', partialText: '',
   };
 }

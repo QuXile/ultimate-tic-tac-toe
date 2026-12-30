@@ -44,7 +44,7 @@ static bool solve(const Task &task, Solved &out) {
   review::Solver solver;
   static_cast<Turn &>(solver.state) = board;
   std::copy_n(board.boards, 9, solver.state.boards);
-  solver.solve(false);
+  solver.solve(review::OutcomeOnly);
   out.nodes = reply.nodes;
   for (int i = 0; i < reply.count; ++i) {
     const auto &c = reply.children[i];

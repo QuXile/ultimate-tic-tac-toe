@@ -1,6 +1,7 @@
 import { interval, drawLengths } from '../distance';
 import { MAX_MOVES } from '../grid/marks';
 import { compile, moveOf, outcomes, REQUEST_WORDS, writePosition, Field, type Position } from '../engine';
+import type { ProofGoal, ProofSeed } from '../review';
 import type { Rng } from '../types';
 import { randomUint32 } from '../rng';
 import { commonRules } from '../mechanics/moves';
@@ -15,7 +16,8 @@ interface Engine {
   output(): number;
   setup(): void;
   search(exploration: number, batch: number, temperature: number, timed: number, path: number): number;
-  analyze(steps: number): number;
+  analyze(goal: number, reuse: number, id: number, low: number, high: number, least: number, most: number): number;
+  frontier(): number;
   distances(): number;
   neuralSteps(): void;
   evaluate(): number;
@@ -167,20 +169,38 @@ export function readDistance(engine: Engine, index = 0) {
   return drawLengths(lengths, !!view[2]);
 }
 
-export function reviewSearch(s: Position, work: number, limit: number, distances: boolean) {
+// 置换表只在同一实例、同一套生效规则下复用。每个表项还要逐格核对局面。
+let tableRules = '';
+let tableEngine: Engine | undefined;
+
+export function reviewSearch(s: Position, work: number, limit: number, goal: ProofGoal, seed?: ProofSeed, reuse = false) {
   searchControl.check();
   const engine = kernel();
   roots.delete(engine);
   const input = new Int32Array(engine.memory.buffer, engine.input(), REQUEST_WORDS);
   writePosition(input, s);
+  const rules = reuse || seed ? input.subarray(0, Field.Ply).join() + '/' + s.routes.join() : '';
+  const warm = !!rules && tableRules === rules && tableEngine === engine;
+  tableRules = rules;
+  tableEngine = rules ? engine : undefined;
+  if (seed) {
+    if (seed.trail) new Uint8Array(engine.memory.buffer, engine.frontier(), seed.trail.length).set(seed.trail);
+    else new Int32Array(engine.memory.buffer, engine.frontier(), 2).fill(0);
+  }
   input[Field.Work] = work;
   clock = now;
   deadline = limit;
-  const status = engine.analyze(+distances);
+  const d = seed?.steps;
+  const span = typeof d === 'object' && 'lower' in d ? d : undefined;
+  const status = engine.analyze(goal === 'full' ? 2 : goal === 'steps' ? 1 : 0, +warm,
+    seed?.id ?? -1, 2 * (seed?.low ?? 0) - 1, 2 * (seed?.high ?? 1) - 1, span?.lower ?? 0, span?.upper ?? 0);
   searchControl.check();
   if (status < 0) throw Error('当前局面无法分析。');
   if (!status) throw Error('分析内存不足，请调低计算上限。');
-  return { data: new Int32Array(engine.memory.buffer, engine.output(), REPLY_WORDS), engine };
+  const data = new Int32Array(engine.memory.buffer, engine.output(), REPLY_WORDS);
+  const size = data[Reply.Reused]!;
+  const trail = size ? new Uint8Array(engine.memory.buffer, engine.frontier(), size).slice() : undefined;
+  return { data, engine, trail };
 }
 
 export function readChoices(data: Int32Array, n: number) {

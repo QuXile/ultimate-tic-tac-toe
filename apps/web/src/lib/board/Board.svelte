@@ -148,7 +148,7 @@
     return projection.run + game.turnKey;
   }
   const predict = $derived(routeFrom(archive, grid));
-  const tentative = $derived(ratings.pick?.reason === 'unstable' || ratings.pick?.reason === 'shallow');
+  const tentative = $derived(ratings.pick?.grade === 'unrated');
   const recommendation = $derived(ratings.engine + (tentative ? ' 暂选' : ' 建议'));
   const advised = $derived(!preview && ratings.pick ? cells[ratings.pick.actual.id] : null);
   const advice = $derived(advised ? predict(advised) : null);
@@ -157,13 +157,13 @@
     if (preview || !ratings.advice || mode === 'off') return;
     return new Map(ratings.advice.filter(c => mode !== 'key' || isKeyMove(c)).map(c => [c.actual.id, c]));
   });
-  const ties = $derived(ratings.advice?.filter(c => c.grade === 'best').length ?? 0);
+  const ties = $derived(ratings.advice?.filter(c => c.grade === 'best' && c.exact === ratings.pick?.exact).length ?? 0);
   const hover = $derived(!preview && aim !== null ? cells[aim] : null);
   const route = $derived(hover?.legal && hover !== advised ? predict(hover) : advice);
 
   function describe(cell: CellView, result: ReturnType<typeof predict>, suggested: boolean): BoardNote {
     const grade = candidates?.get(cell.index);
-    const label = grade && (grade.grade === 'best' && ties > 1 ? `${ties} 处并列` : '') + gradeText(grade);
+    const label = grade && (grade.grade === 'best' && grade.exact === ratings.pick?.exact && ties > 1 ? `${ties} 处并列 · ` : '') + gradeText(grade);
     const action = !suggested && clickHint ? '点击' + clickHint : '';
     return {
       kind: suggested ? tentative ? 'tentative' : 'suggestion' : 'preview',

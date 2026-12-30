@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { gameRule as rule } from '../rules';
 import { scoring } from '../test/game';
+import { refineAnalysis } from '../review';
 import { WorkerAIHost, WorkerEstimateHost, WorkerRatingHost, type WorkerChannel } from './workerHost';
 import { runSearchWorker, type WorkerScope } from './worker';
 
@@ -10,7 +11,7 @@ const state = rule.create(settings);
 const moves = rule.legal(state, rule.grid(settings));
 const search = { state, player: state.current, settings: { budget: 'time', timeLimitMs: 100, noteInfo: true }, aiId: 'dual' };
 
-function local() {
+function local(load?: Parameters<typeof runSearchWorker>[1]) {
   const channels: WorkerChannel[] = [];
   const createChannel = (): WorkerChannel => {
     let dispatch!: Parameters<WorkerScope['addEventListener']>[1];
@@ -18,7 +19,7 @@ function local() {
     runSearchWorker({
       addEventListener: (_, callback) => { dispatch = callback; },
       postMessage: message => queueMicrotask(() => reply(message)),
-    });
+    }, load);
     const channel: WorkerChannel = {
       send: data => queueMicrotask(() => dispatch({ data })),
       listen: ({ onMessage }) => { reply = onMessage; return () => {}; },
@@ -74,6 +75,10 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
   expect(env.channels).toHaveLength(1);
   expect(proof.nodes).toBeGreaterThan(0);
   expect(proof.units).toBe(0);
+  const seed = proof.choices[0]!;
+  const added = await host.extend(state, seed, 'steps', 5);
+  expect(added?.bounds[seed.id]).toBeDefined();
+  expect(env.channels).toHaveLength(1);
   await host.prepare(options);
   const a = await host.analyze(state, options, 0);
   expect(env.channels).toHaveLength(2);
@@ -102,6 +107,8 @@ it('评级仅在通道冷启动时预热，空闲回收后在下一手计时前�
   } as const;
   try {
     await host.prepare(options);
+    const seed = { id: moves[0]!.board * state.grid.cells + moves[0]!.cell, low: 0, high: 1 };
+    await host.extend(state, seed, 'steps', 10);
     const sends = env.channels.map(channel => vi.spyOn(channel, 'send'));
     await host.prepare(options);
     for (const send of sends) expect(send).not.toHaveBeenCalled();
@@ -111,10 +118,45 @@ it('评级仅在通道冷启动时预热，空闲回收后在下一手计时前�
     expect(env.channels).toHaveLength(1);
     await host.prepare(options);
     expect(env.channels).toHaveLength(2);
+    const next = vi.spyOn(env.channels[1]!, 'send');
+    const mirror = state.grid.cells ** 2 - 1 - seed.id;
+    const resumed = await host.extend(state, { ...seed, id: mirror }, 'steps', 5);
+    expect(resumed?.bounds[mirror]).toBeDefined();
+    expect(next.mock.calls[0]?.[0]).toMatchObject({ request: { candidate: { trail: expect.any(Uint8Array) } } });
   } finally {
     host.dispose();
     vi.useRealTimers();
   }
+});
+
+it('空闲复查只发布同强度的整轮估计，保留初看、求解证据与初评用时，前台可中断', async () => {
+  const host = new WorkerRatingHost(local(async () => async ({ cells }) =>
+    ({ wdl: Float32Array.of(0, .1, .2), policy: new Float32Array(cells.length) })), settings);
+  for (const method of [
+    { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
+    { engine: 'gnn', model: 'test', visits: 4, symmetric: true, exploration: 1 },
+  ] as const) {
+    const options = { method, proofNodes: 0, share: 0, stepMs: 0, totalMs: 0 };
+    const first = await host.analyze(state, options, 0);
+    const bounds: [number, number, number][] = [];
+    bounds[first.choices[0]!.id] = [.5,.5,20];
+    const previous = refineAnalysis(first, { nodes: 1, bounds });
+    const units = previous.units * 2;
+    const cancelled = host.recheck(state, options, previous, units, 5000);
+    cancelled.cancel();
+    expect(await cancelled.result).toBeNull();
+    expect(await host.recheck(state, options, previous, units, 0).result).toBe(previous);
+    const next = await host.recheck(state, options, previous, units, 5000).result;
+    expect(next).toMatchObject({ units, weakUnits: first.weakUnits, elapsedMs: first.elapsedMs });
+    for (const c of next!.choices) {
+      const old = previous.choices.find(v => v.id === c.id)!;
+      expect(c.weak).toBe(old.weak);
+      expect(c.impressions).toEqual(old.impressions);
+      expect(c.second).toBeDefined();
+      expect(c.steps).toEqual(old.steps);
+    }
+  }
+  host.dispose();
 });
 
 it('估算中断或失败后，后续请求按原顺序收到自己的样本', async () => {

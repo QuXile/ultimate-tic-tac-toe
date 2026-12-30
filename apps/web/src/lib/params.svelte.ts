@@ -3,7 +3,7 @@ import type { Player } from '@uttt/core';
 export type EvaluationTarget = 'rating' | 'fairness' | 'heatmap';
 export type AiTarget = Player | EvaluationTarget;
 export type Detail = Player | 'fairness' | 'opening' | 'routing' | 'weights' | 'wins' | 'settling' | 'review' | 'rating' | 'chart'
-  | 'method' | 'budget' | 'automation' | 'odds' | 'suggestions' | 'marks' | 'parameters' | 'search' | 'target'
+  | 'method' | 'budget' | 'solver' | 'propagate' | 'automation' | 'odds' | 'suggestions' | 'marks' | 'parameters' | 'search' | 'target'
   | 'appearance' | 'play' | 'playback' | 'communication' | 'assistance' | 'access';
 
 type BannerKind = 'notice' | 'warning' | 'error';

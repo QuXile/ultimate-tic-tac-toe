@@ -12,9 +12,18 @@ export function symmetryMask(state: Position) {
   return rulesKernel(state).engine.symmetry();
 }
 
-export function symmetryGroups(state: Position, grid: Grid, legal: readonly Move[]) {
+function representatives(state: Position) {
   const { engine, output } = rulesKernel(state);
   engine.symmetry();
+  return output;
+}
+
+export function representativeOf(state: Position, id: number) {
+  return representatives(state)[id]!;
+}
+
+export function symmetryGroups(state: Position, grid: Grid, legal: readonly Move[]) {
+  const output = representatives(state);
   const groups = new Map<number, Move[]>();
   for (const move of legal) {
     const rep = output[move.board * grid.cells + move.cell]!;

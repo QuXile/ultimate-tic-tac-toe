@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { Session, assessMoves, presetSettings, gameRule as rule, type RatingCandidate, type RatingAnalysis, type RatedStep } from '@uttt/core';
 import { chartView } from '../chart/view';
 import { chartSvg } from '../chart/export';
+import { ratingSummary } from '../ai/ratingSummary';
 import { boardCells, fairnessViewOf, historyRows, primaryAction, statusLine, undoPlan, type Snap } from './index';
 import { rateSeries, recommendation } from './rate';
 import { resultText } from '../match/ratingText';
@@ -74,6 +75,16 @@ const analysis: RatingAnalysis = { choices: [move], nodes: 0, proved: 0, weakUni
 const policy = { reversal: .1, tolerance: .06 };
 const opening = assessMoves(analysis, policy);
 
+it('开局评级已证不等于已知胜负，能保证的结果取全体候选的界限', () => {
+  const opening = assessMoves({ ...analysis, choices: [
+    { ...move, low: .5, score: .6, estimate: .6 },
+    { ...move, id: 1, high: .5, score: .4, estimate: .4 },
+  ] }, policy);
+  expect(opening[0]).toMatchObject({ exact: true, grade: 'best', actual: { exact: false } });
+  expect(rateSeries(game().snap(), [], opening, null, { preferProof: true })[0])
+    .toMatchObject({ source: 'estimate', title: expect.stringContaining('开局先手至少和') });
+});
+
 it('首步同分但复查稳定性不同时，开局胜率和灯泡取同一个落点', () => {
   const choices = assessMoves({ ...analysis, choices: [
     { ...move, score: .5, estimate: .5, first: .37, second: .63, rates: [0, 1, 0] },
@@ -102,14 +113,15 @@ it('从开局推演，棋盘、棋谱、图表与当前位置的读数同步', (
   }
 });
 
+const palette = {
+  surface: '#fff', ink: '#222', ink2: '#333', ink3: '#555', line: '#eee',
+  mark0: '#009', mark1: '#900', font: 'sans-serif',
+};
+
 it('棋谱与图表使用相同的胜率、积分、每手和累计用时，导出与光标位置无关', () => {
   const { session, play, snap } = game(presetSettings('scoring-default'));
   play(8);
   const totals = [0, 0];
-  const palette = {
-    surface: '#fff', ink: '#222', ink2: '#333', ink3: '#555', line: '#eee',
-    mark0: '#009', mark1: '#900', font: 'sans-serif',
-  };
   let previous: string | undefined;
   for (let step = 1; step <= 8; step++) {
     session.jumpTo(step);
@@ -174,11 +186,33 @@ it('实着已证与评级已证独立，双方视角、剩余步数、终局和�
   expect(estimated[1]).toMatchObject({ p0: 45.7, source: 'estimate', alternateProof: true });
   expect(estimated[1]?.title).toContain('先手必胜');
   expect(estimated[2]).toMatchObject({ draws: 100, source: 'end' });
-  const a: RatedStep = { actual: win, analysis, grade: 'good', choices: [], brilliant: false, loss: .032, exact: false };
-  const b: RatedStep = { ...a, loss: 0, grade: 'best', exact: true };
+  const a: RatedStep = { actual: move, analysis, grade: 'good', choices: [], brilliant: false, loss: .032, exact: false };
+  const b: RatedStep = { ...a, actual: win, loss: 0, grade: 'best', exact: true };
   const { blocks } = chartView(s, rule, rates, [a, b]);
   expect(blocks[0]?.evidence).toEqual([false, true, true]);
   expect(blocks[1]?.evidence).toEqual([false, false, true]);
   expect(blocks[1]?.series.map(l => l.values)).toEqual([[null, 3.2, null], [null, null, 0]]);
   expect(chartView(s, rule, [], []).blocks.map(b => b.key)).not.toContain('rate');
+});
+
+it('已证评级只知损失上下限时，统计与图表保留范围，最大值重叠时不指定步号', () => {
+  const { play, snap } = game();
+  play(7);
+  const s = snap();
+  const best: RatedStep = { actual: move, analysis, grade: 'best', choices: [], brilliant: false, loss: 0, exact: true };
+  const lost: RatedStep = { ...best, grade: 'blunder', loss: .5 };
+  const range = { ...lost, loss: { low: .5, high: 1 } };
+  const estimate = { ...lost, loss: .25, exact: false };
+  const entries = [best, estimate, lost, undefined, range, undefined, range];
+  const rows = historyRows(s);
+  expect(ratingSummary(entries, rows, 0, 5)).toMatchObject({ average: '33.3～50', count: 3, exact: 3, highest: '≥50', turn: 5 });
+  expect(ratingSummary(entries, rows, 0, 7)).toMatchObject({ average: '37.5～62.5', highest: '≥50', turn: 0 });
+  expect(ratingSummary(entries, rows, 1, 7)).toMatchObject({ average: '≈25.0', highest: '≈25.0', turn: 2 });
+  const block = chartView(s, rule, [], entries).blocks[0]!;
+  expect(block.labels?.[2]).toContain('≈25.0');
+  expect(block.labels?.[5]).toContain('≥50');
+  expect(block.max).toBe(100);
+  expect(block.lossUpper?.[5]).toBe(100);
+  expect(block.lossUpper?.[2]).toBeUndefined();
+  expect(chartSvg([block], { palette, steps: 7 })).toContain('竖虚线标出损失上下限');
 });

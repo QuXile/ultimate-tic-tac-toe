@@ -42,7 +42,7 @@ export function pointAt(series: ChartSeries, block: ChartBlock, step: number): P
 
 export function seriesGeometry(series: ChartSeries, block: ChartBlock, colorBlind = false) {
   const runs: Point[][] = [];
-  const dots: { x: number; y: number; ring: boolean }[] = [];
+  const dots: { x: number; y: number; ring: boolean; upper?: number }[] = [];
   const square = colorBlind && series.player === 0;
   const stride = Math.ceil(series.values.length / DOT_LIMIT);
   let run: Point[] | null = null;
@@ -60,7 +60,9 @@ export function seriesGeometry(series: ChartSeries, block: ChartBlock, colorBlin
     const proven = block.evidence?.[step];
     const isolated = block.breakAtGaps && series.values[step - 1] == null && series.values[step + 1] == null;
     if (stride <= 1 || isolated || proven || colorBlind && step % stride === 0) {
-      dots.push({ x: point[0], y: point[1], ring: proven === false });
+      const upper = block.lossUpper?.[step];
+      dots.push({ x: point[0], y: point[1], ring: proven === false,
+        upper: upper === undefined ? undefined : yOf(upper, block.min, block.max) });
     }
   }
   return { runs, dots, square };
@@ -105,5 +107,6 @@ export function stepAt(frac: number, steps: number): number {
 }
 
 export function tipSide(block: ChartBlock, step: number): 'top' | 'bottom' {
+  if (block.lossUpper?.[step] !== undefined) return 'bottom';
   return block.series.some(series => (pointAt(series, block, step)?.[1] ?? 0) > 0.5) ? 'bottom' : 'top';
 }

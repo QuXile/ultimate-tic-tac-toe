@@ -8,11 +8,15 @@ EXPORT(input) Request *input() { return &request; }
 EXPORT(output) Reply *output() { return &reply; }
 EXPORT(setup) void setup() { initialize(); }
 EXPORT(search) int search(double exploration, int batch, double temperature, int timed, int path) {
+  review::tableSize = 0;
   continuation = path;
   return run(exploration, batch, temperature, timed);
 }
 
-EXPORT(analyze) int analyze(int steps) { return review::run(steps); }
+EXPORT(analyze) int analyze(int goal, int reuse, int move, int low, int high, int least, int most) {
+  return review::run(review::Goal(goal), reuse, move, {low, high, {least, most}});
+}
+EXPORT(frontier) review::Trail *frontier() { return &review::trail; }
 EXPORT(distances) StepProof *distances() { return proofs; }
 
 EXPORT(candidates) int candidates(int neuralSearch, int prior) {
@@ -39,6 +43,7 @@ EXPORT(evaluate) int evaluate() {
 }
 
 EXPORT(neuralStart) int neuralStart(u32 seed, int path, double c, int limit) {
+  review::tableSize = 0;
   return neural::start(seed, path, c, limit);
 }
 EXPORT(neuralRemap) int *neuralRemap() { return neural::remap; }

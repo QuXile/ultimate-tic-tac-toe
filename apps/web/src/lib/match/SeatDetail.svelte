@@ -3,7 +3,6 @@
   import { choiceSummary } from '../ai/library';
   import { game } from '../game.svelte';
   import { ratings } from '../ai/ratings.svelte';
-  import { lossText, points } from './ratingText';
   import RatingMark from './RatingMark.svelte';
   import Icon from '../Icon.svelte';
   import SeatBadge from './SeatBadge.svelte';
@@ -91,7 +90,7 @@
     {:else if !stats.analyzed}
       <p class="note">{ratings.pending ? '分析中，等待本方结果。' : '暂无评级，可在棋谱的「着法分析」中分析。'}</p>
     {:else}
-      <div class="line"><span>已分析 {stats.analyzed} / {moves.length} 步</span><span>已证 {stats.exact} 步 · 妙手 {stats.brilliant} · 皇冠 {stats.tempo}</span></div>
+      <div class="line"><span>已分析 {stats.analyzed} / {moves.length} 步</span><span>评级已证 {stats.exact} 步 · 妙手 {stats.brilliant} · 皇冠 {stats.tempo}</span></div>
       <div class="grades">
         {#each stats.grades as { grade, count, exact }}
           <div title={'共 ' + count + ' 步，已证 ' + exact + ' 步'}>
@@ -100,11 +99,17 @@
         {/each}
       </div>
       <dl>
-        <dt>平均损失</dt><dd>{stats.count ? points(stats.average) + ' 分 · 计入 ' + stats.count + ' 步' : '暂无可计分的步骤'}</dd>
-        {#if stats.turn}
-          <dt>最大损失</dt><dd><button class="minor" onclick={() => ratings.inspect(stats.turn)}>
-            第 {stats.turn} 步 · {lossText(stats.highest)} 分<Icon name="arrow" size={14}/>
-          </button></dd>
+        <dt>平均损失</dt><dd>{stats.count ? stats.average + ' 分 · 计入 ' + stats.count + ' 步' : '暂无可计分的步骤'}</dd>
+        {#if stats.count}
+          <dt>最大损失</dt><dd>
+            {#if stats.turn}
+              <button class="minor" onclick={() => ratings.inspect(stats.turn)}>
+                第 {stats.turn} 步 · {stats.highest} 分<Icon name="arrow" size={14}/>
+              </button>
+            {:else}
+              {stats.highest} 分
+            {/if}
+          </dd>
         {/if}
       </dl>
     {/if}

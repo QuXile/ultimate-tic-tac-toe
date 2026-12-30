@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AnalysisSignal from '../ai/AnalysisSignal.svelte';
   import { ratings } from '../ai/ratings.svelte';
   import RatingMark from './RatingMark.svelte';
   import { gradeText } from './ratingText';
@@ -227,8 +228,11 @@
       </SideDetail>
       <SideDetail bind:this={ratingPanel} name="rating" title="着法分析" icon="rating" width={696} alignTop scroll={false}>
         {#snippet trigger(props)}
-          <button class={['tool', 'rating-trigger', { busy: ratings.pending && !ratings.paused, ready: ratings.count }]}
-            title="着法分析" aria-label="着法分析" {...props}><Icon name="rating" size={16}/>分析</button>
+          <button class={['tool', 'rating-trigger', { ready: ratings.count }]}
+            title={ratings.activity.text ? '着法分析 · ' + ratings.activity.text : '着法分析'}
+            aria-label="着法分析" aria-busy={ratings.activity.state === 'busy'} {...props}>
+            <Icon name="rating" size={16}/>分析<span class="signal"><AnalysisSignal state={ratings.activity.state}/></span>
+          </button>
         {/snippet}
         {#await import('./RatingPanel.svelte') then { default: RatingPanel }}
           <RatingPanel/>
@@ -424,11 +428,7 @@
   .switch { color: var(--accent-strong); }
   .rating-trigger { position: relative; }
   .rating-trigger.ready { color: var(--accent); }
-  .rating-trigger.busy::after {
-    content: ''; position: absolute; top: 4px; right: 2px; width: 6px; height: 6px;
-    background: var(--accent); border-radius: 50%; animation: pulse 1.4s ease-in-out infinite;
-  }
-  @keyframes pulse { 50% { opacity: .35; } }
+  .signal { position: absolute; top: 3px; right: 1px; pointer-events: none; }
   .grade-label { white-space: nowrap; text-align: center; }
   .badge {
     position: relative; grid-area: 1 / 4; place-self: center; height: 28px; width: 100%; padding: 0;

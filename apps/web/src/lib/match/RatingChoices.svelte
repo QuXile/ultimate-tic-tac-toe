@@ -1,13 +1,14 @@
 <script lang="ts">
   import { cellIndex, decodeMove, GRADE_NAMES } from '@uttt/core';
+  import { hasSteps } from '../ai/ratingSettings';
   import type { RatedStep } from '../ai/ratings.svelte';
-  import { distanceNote } from '../decide/distance';
   import { recommendation } from '../decide/rate';
   import { game } from '../game.svelte';
+  import { prefs } from '../prefs.svelte';
   import Mark from '../Mark.svelte';
   import RatingMap from './RatingMap.svelte';
   import RatingMark from './RatingMark.svelte';
-  import { certainty, explanation, firstChoice, gradeText, lossText, points, resultText, tempoLabel } from './ratingText';
+  import { assessmentLoss, certainty, explanation, firstChoice, gradeText, lossText, points, resultText, stepEvidence, tempoLabel } from './ratingText';
 
   let { step, entry, overview = $bindable() }: {
     step: number; entry?: RatedStep; overview: boolean;
@@ -28,7 +29,7 @@
   const first = $derived(entry && firstChoice(entry));
   const pick = $derived(recommendation(ranked));
   const best = $derived(pick?.grade === 'best' ? pick.actual : pick?.best);
-  const ties = $derived(ranked.filter(c => c.grade === 'best').length);
+  const ties = $derived(ranked.filter(c => c.grade === 'best' && c.exact === pick?.exact).length);
   const preferred = $derived(ranked.filter(c => c.tempo).length);
   const column = $derived(ranked.some(c => c.actual.low > 0 || c.actual.high < 1) ? '估分 / 已证' : '估分');
   const solved = $derived(entry?.analysis.proved === ranked.length);
@@ -112,20 +113,20 @@
       {#each ranked as rate (rate.actual.id)}
         {const c = $derived(rate.actual)}
         {const actual = $derived(played === c.id)}
-        {const note = $derived(distanceNote(c.steps))}
+        {const text = $derived(gradeText(rate))}
         <button class={['line option', { active: focus === c.id, played: actual }]}
-          title={gradeText(rate) + (note ? ' · ' + note : '') + ((c.exact || c.low === .5 || c.high === .5) && c.estimate !== undefined ? ' · 估分 ' + points(c.estimate) : '')}
+          title={text + ((c.low > 0 || c.high < 1) && c.estimate !== undefined ? '\nAI 估分 ' + points(c.estimate) : '')}
           aria-pressed={selected?.actual === c}
           onpointerenter={e => { if (e.pointerType === 'mouse') hover = c.id; }}
           onpointerleave={() => hover = undefined} onblur={() => hover = undefined} onfocus={e => { if (e.currentTarget.matches(':focus-visible')) hover = c.id; }}
           onclick={() => hover = c.id}>
           <span class="name">
             <RatingMark grade={rate.grade} exact={rate.exact} brilliant={rate.brilliant} tempo={rate.tempo} size={20}/>
-            <span class="sr-only">{gradeText(rate)}，</span>
+            <span class="sr-only">{text}，</span>
             <span class="spot">
               <span>{label(c.id)}</span>
               {#if actual}<small>实着</small>
-              {:else if ties > 1 && rate.grade === 'best'}<small>并列</small>
+              {:else if ties > 1 && rate.grade === 'best' && rate.exact === pick?.exact}<small>并列</small>
               {:else if c === best}<small>首选</small>
               {:else if c === first}<small>初选</small>{/if}
             </span>
@@ -136,7 +137,7 @@
           {:else}
             <span>{c.low === .5 || c.high === .5 ? resultText(c) : points(c.estimate)}</span>
           {/if}
-          <span>{rate.loss === null ? '—' : lossText(rate.loss)}</span>
+          <span>{assessmentLoss(rate)}</span>
         </button>
       {:else}
         <p class="waiting">本步暂无分析结果</p>
@@ -147,15 +148,19 @@
     {#if entry && selected}
       <div class="headline">
         <RatingMark grade={selected.grade} exact={selected.exact} brilliant={selected.brilliant} tempo={selected.tempo} size={23}/>
-        <strong>{selected.actual === entry.actual ? '实着' : label(selected.actual.id)} · {GRADE_NAMES[selected.grade]}{selected.brilliant ? ' · 妙手' : ''}{selected.tempo ? ' · ' + tempoLabel(selected) : ''}</strong>
+        <strong>{selected.actual === entry.actual ? '实着' : label(selected.actual.id)} · {selected.grade === 'unrated' ? '评级未定' : GRADE_NAMES[selected.grade]}{selected.brilliant ? ' · 妙手' : ''}{selected.tempo ? ' · ' + tempoLabel(selected) : ''}</strong>
         <span>{certainty(selected)}</span>
-        {#if selected.loss !== null}<b>损失 {lossText(selected.loss)} 分</b>{/if}
+        {#if selected.loss !== null}<b>损失 {assessmentLoss(selected)} 分</b>{/if}
       </div>
-      <p>
-        {explanation(selected, entry.analysis)}
-        {#if distanceNote(selected.actual.steps)}<small>{distanceNote(selected.actual.steps)}</small>
-        {:else if selected.checks}<small>两次复核损失分别为 {lossText(selected.checks[0])}、{lossText(selected.checks[1])} 分。</small>{/if}
-      </p>
+      {#key selected.actual.id}
+        <p class="scroll-y">
+          {explanation(selected, entry.analysis)}
+          <small>
+            {stepEvidence(selected.actual, hasSteps(prefs.rating), !!(prefs.rating['prove'] || prefs.rating['idleProof']))}
+            {#if selected.checks}两次复核损失为 {lossText(selected.checks[0])}、{lossText(selected.checks[1])} 分。{/if}
+          </small>
+        </p>
+      {/key}
     {:else}
       <strong>实着 · {row.text}</strong>
       <p>分析本步，比较落子前的所有合法落点。切换步骤不会移动主棋盘。</p>
@@ -179,7 +184,7 @@
   .heading small, .return { margin-left: auto; }
   select { padding: 2px 6px; height: 28px; font-weight: 600; font-size: var(--fs-sm); }
   .options, .list { display: flex; flex-direction: column; }
-  .options { --columns: minmax(0, 1fr) 13% 27% 13%; }
+  .options { --columns: minmax(0, 1fr) 13% 27% max(46px, 15%); }
   .list { position: relative; contain: size; min-height: 148px; flex: 1; }
   .line {
     display: grid; align-items: center; grid-template-columns: var(--columns); gap: 4px; text-align: right;
@@ -204,7 +209,7 @@
   .known.lost { color: var(--danger); }
   .verdict {
     grid-column: 1 / -1; display: grid; align-content: start; align-items: center; gap: 5px;
-    grid-template-rows: minmax(24px, auto) minmax(3lh, auto);
+    grid-template-rows: minmax(24px, auto) 3lh;
     background: var(--surface-2); border-radius: var(--r-sm); padding: 11px 12px;
   }
   .waiting { margin: auto; color: var(--fg-3); }
@@ -213,7 +218,7 @@
   .headline strong, .headline b { font-size: var(--fs-md); }
   .headline b { font-weight: 550; margin-left: auto; white-space: nowrap; }
   .verdict small { color: var(--fg-3); display: block; }
-  .verdict p { margin: 0; color: var(--fg-2); align-self: start; }
+  .verdict p { margin: 0; color: var(--fg-2); align-self: stretch; }
   @container (max-width: 644px) {
     .comparison { column-gap: 12px; }
     .line { padding-inline: 5px; gap: 3px; }
@@ -225,14 +230,14 @@
     .list { flex: 0 0 232px; }
     .option { flex: 0 0 34px; }
     .headline > span { order: 1; flex-basis: 100%; }
-    .verdict { grid-template-rows: minmax(48px, auto) minmax(3lh, auto); }
+    .verdict { grid-template-rows: minmax(48px, auto) 4lh; }
   }
   @container (max-width: 400px) {
-    .verdict { padding-inline: 9px; }
+    .verdict { padding-inline: 9px; grid-template-rows: minmax(48px, auto) 5lh; }
     .line { padding-inline: 5px; font-size: var(--fs-xs); }
   }
   @container (max-width: 350px) {
-    .options { --columns: minmax(0, 1fr) 33px 75px 36px; }
+    .options { --columns: minmax(0, 1fr) 33px 75px 43px; }
     .name { gap: 3px; }
     .headline { column-gap: 5px; }
     .headline strong, .headline b { font-size: var(--fs-xs); }

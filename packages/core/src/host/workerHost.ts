@@ -1,6 +1,7 @@
-import type { Position } from '../engine';
-import { immediateProof, ratingIds, type RatingRequest } from '../ai/review';
-import { combineRatings, type RatingOptions, type Proof, type Estimates } from '../review';
+import { MARKS, REQUEST_WORDS, writePosition, type Position } from '../engine';
+import { representativeOf } from '../mechanics/symmetry';
+import { immediateProof, ratingIds, type RatingRequest, type SolverReply } from '../ai/review';
+import { combineRatings, refineAnalysis, retainProofs, type RatingAnalysis, type RatingOptions, type Proof, type Estimates, type ProofGoal, type ProofSeed } from '../review';
 import type { Move, Settings, WinRateEstimate } from '../types';
 import type { AIHost, SearchHandle, SearchRequest } from '../aiHost';
 import type { AnyRule } from '../rule';
@@ -246,7 +247,9 @@ export class WorkerEstimateHost extends Lane<EstimateRequest, WinRateEstimate> i
 
 // 两路分别拥有搜索内存。用同一个绝对截止时间，排队、跨线程传递都算在内。
 export class WorkerRatingHost {
-  readonly #solver: Lane<RatingRequest, Proof | true>;
+  readonly #solver: Lane<RatingRequest, SolverReply | true>;
+  readonly #trails = new Map<string, Uint8Array>();
+  #trailBytes = 0;
   readonly #estimator: Lane<RatingRequest, Estimates | true>;
   #model?: string;
 
@@ -268,13 +271,65 @@ export class WorkerRatingHost {
     if (estimate) this.#model = model;
   }
 
-  async analyze(state: Position, { method, proofNodes, share, distances }: RatingOptions, ms: number, proofOnly = false) {
+  // 线程长时间空闲会释放。只在本机保留约 8 MiB 的未完成路径，按完整规则、局面和落点恢复。
+  async extend(state: Position, { id, low, high, steps }: ProofSeed, goal: ProofGoal, ms: number): Promise<Proof | null> {
+    const input = new Int32Array(REQUEST_WORDS);
+    writePosition(input, state);
+    // 与原生根搜索一致，前三手旋转或镜像等价的候选共用进度。
+    const root = state.ply < 3 ? representativeOf(state, id) : id;
+    const key = root + '/' + input.subarray(0, MARKS + state.cells.length).join();
+    const candidate = { id, low, high, steps, trail: this.#trails.get(key) };
+    const result = await this.#solver.send({ rating: 'extend', state, candidate, goal, ms }).result;
+    if (!result || result === true) return null;
+    const { trail, ...proof } = result;
+    this.#forget(key);
+    if (trail) {
+      this.#trails.set(key, trail);
+      this.#trailBytes += trail.length + 2 * key.length;
+      while (this.#trailBytes > 8 * 1024 * 1024) this.#forget(this.#trails.keys().next().value!);
+    }
+    return proof;
+  }
+
+  #forget(key: string) {
+    const old = this.#trails.get(key);
+    if (!old) return;
+    this.#trails.delete(key);
+    this.#trailBytes -= old.length + 2 * key.length;
+  }
+
+  recheck(state: Position, { method, goal }: RatingOptions, previous: RatingAnalysis, units: number, ms: number) {
+    const distances = goal !== 'outcome';
+    const task = this.#estimator.send({
+      rating: 'estimate', state, method, distances, settings: this.settings, recheck: units,
+      until: performance.timeOrigin + performance.now() + ms,
+    });
+    const result = task.result.then(next => {
+      if (!next || next === true) return null;
+      // 只接受整轮同强度的复查。超时仍能留下引导搜索新发现的直接证明。
+      if (next.units !== units || previous.choices.some(c => next.values[c.id]?.second === undefined)) {
+        return refineAnalysis(previous, {
+          nodes: 0, bounds: next.proven?.map(([v, d]) => [v, v, distances ? d : undefined]) ?? [],
+        });
+      }
+      const ids = previous.choices.map(({ id, weak, impressions }) => {
+        if (weak !== undefined) Object.assign(next.values[id]!, { weak, impressions });
+        return id;
+      });
+      const update = combineRatings(ids, undefined, next, 0, distances);
+      return retainProofs({ ...previous, equivalent: update.equivalent, choices: update.choices, units }, previous);
+    });
+    return { result, cancel: task.cancel };
+  }
+
+  async analyze(state: Position, { method, proofNodes, share, goal }: RatingOptions, ms: number, proofOnly = false) {
+    const distances = goal !== 'outcome';
     const start = performance.now(), origin = performance.timeOrigin + start;
     const ids = ratingIds(state);
     const solve = async () => {
       if (!proofNodes) return immediateProof(state);
       const result = await this.#solver.send({
-        rating: 'prove', state, nodes: proofNodes, distances, until: ms ? origin + ms * (share || 1) : 0,
+        rating: 'prove', state, nodes: proofNodes, goal, until: ms ? origin + ms * (share || 1) : 0,
       }).result;
       if (!result || result === true) throw Error('分析已取消。');
       return result;
@@ -299,5 +354,7 @@ export class WorkerRatingHost {
   dispose() {
     this.#solver.dispose();
     this.#estimator.dispose();
+    this.#trails.clear();
+    this.#trailBytes = 0;
   }
 }
