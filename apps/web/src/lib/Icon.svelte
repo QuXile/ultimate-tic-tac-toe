@@ -23,7 +23,7 @@
     down: 'M6 9l6 6 6-6',
     rating: 'm12 2.8 2.8 5.7 6.3.9-4.55 4.45 1.07 6.25L12 17.15 6.38 20.1l1.07-6.25L2.9 9.4l6.3-.9Z',
     history: 'M5 4h14a2 2 0 0 1 2 2v13H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8m-8 5h5',
-    hint: 'M9 17c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8ZM10 21h4',
+    hint: 'M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
     help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14m0 3h.01',
     arrow: 'M4 12h16m-6-6 6 6-6 6',
     swap: 'M3 7h17l-4-4M21 17H4l4 4',
@@ -47,6 +47,7 @@
     trial: 'M4 18h5c5 0 4-12 9-12h2M16 2l4 4-4 4M4 6h4M16 14l4 4-4 4M14 18h6',
     download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
     upload: 'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
+    file: 'M5 2h9l5 5v15H5z M14 2v6h5 M9 13h6 M9 17h4',
     plus: 'M4 12h16M12 4v16',
     delete: 'M3 6h18M9 3h6M6 6l1 15h10l1-15M10 10v7m4-7v7',
     edit: 'M14 6l4 4M4 20l5-1L21 7l-4-4L5 15Z',
@@ -59,7 +60,8 @@
   };
   let { name, size = 17 }: { name: keyof typeof paths; size?: number } = $props();
 </script>
-<svg class={{ chevron: name === 'down', 'chevron-left': name === 'chevronLeft' }} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+<svg class={{ chevron: name === 'down', 'chevron-left': name === 'chevronLeft', 'action-arrow': name === 'arrow' }}
+  width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
   stroke-width={name === 'pause' ? 3.5 : 1.8} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d={paths[name]} fill={name === 'play' ? 'currentColor' : 'none'} />
 </svg>

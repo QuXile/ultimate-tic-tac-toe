@@ -1,9 +1,12 @@
 import type { Grid } from '@uttt/core';
 import type { AnalysisSnapshot, Sample } from '../ai/fairness';
 
+// 逐手验证达到此样本量后，摘要与热力图统一从模型预测切到实战读数。
+export const MIN_OPENING_SAMPLES = 30;
+
 export function openingResult(point?: Sample) {
   if (!point) return;
-  if (point.prediction && point.tally.playouts < 30) return point.prediction;
+  if (point.prediction && point.tally.playouts < MIN_OPENING_SAMPLES) return point.prediction;
   return point.tally.playouts ? point.tally : undefined;
 }
 

@@ -1,8 +1,12 @@
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
 import numpy as np
 import torch
 
 from data import predict
-from networks import calibrated
+from networks import calibrated, load
 from workspace import folder, read
 
 
@@ -26,7 +30,7 @@ def solved(path, data, split="train"):
         raise ValueError("穷举未覆盖所有合法着")
     policy = best[:, None] == q
     policy = policy / policy.sum(1, keepdim=True)
-    return ids, frames, values, policy, q.amax(1) > best
+    return ids, frames, values, policy, q.amax(1) > best, q
 
 
 def selfplay_targets(data, folder):
@@ -71,6 +75,95 @@ def correct_policy(policies, ids, optimal, critical):
     total = played.sum(1, keepdim=True)
     mixed = .85 * played / total.clamp_min(1e-8) + .15 * optimal
     policies[ids] = torch.where(total > 0, mixed, optimal)
+
+
+def policy_loss(logits, target, optimal_weight=None):
+    imitation = torch.nn.functional.cross_entropy(logits, target, reduction="none")
+    if optimal_weight is None:
+        return imitation
+    # 只有逐着全证且存在优劣的行才有权重。correct_policy 给每个最优着保留正概率，
+    # 因此 target > 0 就是完整最优集合。将集合视为一个事件，不惩罚并列好棋之间的分配。
+    eligible = (target > 0) | (optimal_weight == 0)[:, None]
+    best = torch.logsumexp(logits.masked_fill(~eligible, -torch.inf), dim=1)
+    return imitation + optimal_weight * (torch.logsumexp(logits, dim=1) - best)
+
+
+def reference_scores(key, data, frames):
+    # 只读取给定训练实验的原始网络，不用校准结果。预测仅选样，不进入标签。
+    net, _ = load(key, "best", data.device)
+    scores = []
+    for chunk in frames.split(4096):
+        logits, _ = predict(net, data, chunk, batch=512)
+        prob = logits.softmax(1)
+        scores.append(prob[:, 0] + .5 * prob[:, 1])
+    return torch.cat(scores).cpu().numpy()
+
+
+class SiblingPairs:
+    """每个父局面在一轮中至多出现一次，取保留着法中最好和次好两档。"""
+
+    def __init__(self, parents, values, start, count, reference=None):
+        if parents.ndim != 1 or parents.shape != values.shape or not len(values) or (values > 2).any():
+            raise ValueError("子局面来源与结果不匹配")
+        if count <= 0 or count % 2:
+            raise ValueError("成对训练的子局面数必须为正偶数")
+        # 子局面轮到对方。对方负、和、胜依次是原落子方的优、中、劣。
+        order = np.lexsort((2 - values, parents))
+        p, v = parents[order], values[order]
+        cuts = np.flatnonzero(np.r_[True, (p[1:] != p[:-1]) | (v[1:] != v[:-1])])
+        first = np.r_[True, p[cuts[1:]] != p[cuts[:-1]]]
+        better = np.flatnonzero(first[:-1] & ~first[1:])
+        if count // 2 > len(better):
+            raise ValueError(f"可配对的父局面只有 {len(better)} 个，请降低 successorSamples")
+        groups = np.stack((better, better + 1), axis=1)
+        self.count = count // 2
+        self.indices = order + start
+        self.begins = cuts[groups]
+        self.ends = np.r_[cuts[1:], len(order)][groups]
+        self.hard = None
+        if reference is not None:
+            if reference.shape != values.shape or not np.isfinite(reference).all():
+                raise ValueError("参考网络的子局面估分无效")
+            # 每一档中按对方预计得分升序。取优档里被低估的着法和劣档里被高估的着法。
+            ranked = np.lexsort((reference, 2 - values, parents))
+            hard = np.stack((self.ends[:, 0] - 1, self.begins[:, 1]), axis=1)
+            self.hard = ranked[hard] + start
+
+    def shuffle(self, rng, regular):
+        selected = rng.choice(len(self.begins), self.count, replace=False)
+        pairs = self.indices[rng.integers(self.begins[selected], self.ends[selected])]
+        if self.hard is not None:
+            # 先随机选父局面，再替换其中一半的配对。保留另一半及所有普通样本的随机顺序。
+            half = (self.count + 1) // 2
+            pairs[:half] = self.hard[selected[:half]]
+        # 整对洗牌，批大小为偶数；普通样本多出的一个放到末尾。
+        regular = rng.permutation(regular)
+        split = len(regular) // 2 * 2
+        blocks = np.concatenate((regular[:split].reshape(-1, 2), pairs))
+        return np.r_[rng.permutation(blocks).ravel(), regular[split:]]
+
+
+def sibling_loss(logits, ids, start):
+    """相邻两行仅在同一已证父局面下比较。返回每对的损失之和。"""
+    stop = len(logits) // 2 * 2
+    wins, draws, losses = logits[:stop].unbind(1)
+    half = draws - math.log(2)
+    # 对方预计得分 W + D / 2 的对数几率。原落子方希望第一着交给对方的得分更低。
+    odds = torch.logaddexp(wins, half) - torch.logaddexp(losses, half)
+    error = torch.nn.functional.softplus(odds[::2] - odds[1::2])
+    return (error * (ids[:stop:2] >= start)).sum()
+
+
+@dataclass
+class TrainingSet:
+    values: torch.Tensor
+    policies: torch.Tensor | None
+    value_weight: torch.Tensor
+    policy_weight: torch.Tensor
+    optimal_weight: torch.Tensor | None
+    order: Callable[[int], np.ndarray]
+    size: int
+    sibling_start: int | None
 
 
 def training_set(data, cfg):
@@ -122,9 +215,10 @@ def training_set(data, cfg):
     pool = np.arange(n)
     size = n
     save_draw = torch.zeros_like(proved_rows)
+    optimal = torch.zeros_like(proved_rows) if cfg.get("optimalWeight") else None
     for key in cfg.get("solved", []):
         path = folder(key)
-        ids, frames, v, p, critical = solved(path, data)
+        ids, frames, v, p, critical, _ = solved(path, data)
         can_hold = critical & (v[:, 1] > 0)
         if read(path / "config.json").get("extra", 0):
             if cfg.get("mix") or len(values) > n:
@@ -134,6 +228,8 @@ def training_set(data, cfg):
             values = torch.cat((values, v))
             policies = torch.cat((policies, p))
             save_draw = torch.cat((save_draw, can_hold))
+            if optimal is not None:
+                optimal = torch.cat((optimal, critical))
             wp = torch.cat((wp, critical.float()))
             wv = torch.cat((wv, torch.full_like(critical, cfg["valueWeight"], dtype=torch.float)))
         else:
@@ -141,6 +237,8 @@ def training_set(data, cfg):
                 raise ValueError("求解局面错位")
             proved_rows[ids] = True
             save_draw[ids] = can_hold
+            if optimal is not None:
+                optimal[ids] = critical
             values[ids] = v
             correct_policy(policies, ids, p, critical)
     if "saveDrawWeight" in cfg:
@@ -161,14 +259,52 @@ def training_set(data, cfg):
         w = counts.float().sqrt().clamp(max=4)
         if len(w):
             w /= w.mean(0).clamp_min(1e-8)
+        if optimal is not None:
+            optimal = torch.cat((optimal, torch.zeros(len(frames), dtype=torch.bool, device=data.device)))
         wp = torch.cat((wp, w[:, 1] * cfg.get("mixPolicy", 1)))
         wv = torch.cat((wv, w[:, 0] * cfg.get("mixValue", .55)))
 
+    # 派生子局面只有胜和负真值，不能将父局面的策略、实着或最优集合当成它的走法。
+    base, available, count = len(values), 0, 0
+    siblings = None
+    if cfg.get("successors"):
+        with np.load(folder(cfg["successors"]) / "values.npz") as source:
+            if str(source["digest"]) != data.digest or str(source["split"]) != "train":
+                raise ValueError("子局面标签不属于当前训练分区")
+            labels = source["values"]
+            y = torch.as_tensor(labels, device=data.device)
+            frames = torch.as_tensor(source["frames"], device=data.device)
+            available = len(y)
+            if not available or frames.shape != (available, 200):
+                raise ValueError("子局面数量与标签不匹配")
+            if "siblingWeight" in cfg:
+                ref = cfg.get("siblingReference")
+                scores = reference_scores(ref, data, frames) if ref else None
+                siblings = SiblingPairs(source["parents"], labels, base, cfg["successorSamples"], scores)
+        count = min(available, cfg.get("successorSamples", available))
+        data.frames["train"] = torch.cat((data.packed("train"), frames))
+        values = torch.cat((values, torch.nn.functional.one_hot(y.long(), 3).float()))
+        weight = cfg["valueWeight"] * cfg.get("successorWeight", 1.)
+        wv = torch.cat((wv, wv.new_full((available,), weight)))
+        if policies is not None:
+            policies = torch.cat((policies, policies.new_zeros((available, 81))))
+            wp = torch.cat((wp, wp.new_zeros(available)))
+        if optimal is not None:
+            optimal = torch.cat((optimal, optimal.new_zeros(available)))
+
     def order(epoch):
         rng = np.random.default_rng([cfg["seed"], epoch])
-        if size == n and len(pool) == n:
+        if size == n and len(pool) == n and not count:
             return rng.permutation(n)
-        extra = rng.choice(len(values)-n, size-len(pool), replace=False)
-        return rng.permutation(np.r_[pool, extra+n])
+        extra = rng.choice(base-n, size-len(pool), replace=False)
+        selected = np.r_[pool, extra+n]
+        if siblings:
+            return siblings.shuffle(rng, selected)
+        if count:
+            children = rng.choice(available, count, replace=False)
+            selected = np.r_[selected, children+base]
+        return rng.permutation(selected)
 
-    return values, policies, wv, wp, order, size
+    optimal_weight = None if optimal is None else optimal.float() * cfg["optimalWeight"]
+    return TrainingSet(values, policies, wv, wp, optimal_weight, order, size + count,
+                       base if siblings else None)

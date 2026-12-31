@@ -63,6 +63,7 @@ export function boardMetrics(boxW: number, boxH: number, cols: number, rows: num
 type Metrics = ReturnType<typeof boardMetrics>;
 
 interface Stroke {
+  key: string;
   points: string;
   player: Player;
 }
@@ -77,7 +78,7 @@ export function winningPaths(view: ViewModel, grid: Grid, metrics: Metrics): Str
       const { x, y } = metrics.origin(board);
       return point(x + metrics.boardW / 2, y + metrics.boardH / 2);
     });
-    out.push({ player, points: points.join(' ') });
+    out.push({ key: line.join('-'), player, points: points.join(' ') });
   }
   return out;
 }
@@ -97,7 +98,7 @@ export function scorePaths(view: ViewModel, grid: Grid, metrics: Metrics, k = gr
 
   const out: Stroke[] = [];
   for (const { board, from, to, player } of view.lines ?? []) {
-    out.push({ player, points: center(board, from) + ' ' + center(board, to) });
+    out.push({ key: `${board}-${from}-${to}`, player, points: center(board, from) + ' ' + center(board, to) });
   }
   for (const { from, to, player } of view.flatLines ?? []) {
     const delta = (to - from) / (k - 1);
@@ -109,7 +110,7 @@ export function scorePaths(view: ViewModel, grid: Grid, metrics: Metrics, k = gr
       const board = Math.floor(row / rows) * cols + Math.floor(col / cols);
       points.push(center(board, (row % rows) * cols + col % cols));
     }
-    out.push({ player, points: points.join(' ') });
+    out.push({ key: `${from}-${to}`, player, points: points.join(' ') });
   }
   return out;
 }
@@ -123,12 +124,16 @@ const arrows: Readonly<Record<string, readonly [number, number]>> = {
   ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
 };
 
-export function nextFocus(cell: CellView, grid: Grid, key: string, across: boolean): number | undefined {
+export function gridFocus(index: number, grid: Grid, key: string): number | undefined {
   const delta = arrows[key];
   if (!delta) return undefined;
-  const index = across ? cell.board : cell.cell;
   const row = Math.min(grid.rows - 1, Math.max(0, Math.floor(index / grid.cols) + delta[0]));
   const col = Math.min(grid.cols - 1, Math.max(0, index % grid.cols + delta[1]));
-  const next = row * grid.cols + col;
+  return row * grid.cols + col;
+}
+
+export function nextFocus(cell: CellView, grid: Grid, key: string, across: boolean): number | undefined {
+  const next = gridFocus(across ? cell.board : cell.cell, grid, key);
+  if (next === undefined) return;
   return cellIndex(grid, asBoardId(across ? next : cell.board), asCellId(across ? cell.cell : next));
 }

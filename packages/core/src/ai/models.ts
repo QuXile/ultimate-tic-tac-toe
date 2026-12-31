@@ -1,4 +1,4 @@
-import { presetSettings, type NamedPreset } from '../presets';
+import { aiRuleId, presetSettings, type NamedPreset } from '../presets';
 import { gameRule } from '../rules';
 import type { Seat, Seats, Settings, WinRateBudget } from '../types';
 import { supportsGraph } from './neural/graph';
@@ -35,9 +35,10 @@ export function availableModels(settings: Settings, catalog: readonly ModelSuppo
   const graph = supportsGraph(start);
   const compatible = profile.preset;
   for (const model of catalog) {
-    const supported = !!compatible && model.verified.includes(compatible);
+    const supported = !!compatible && model.verified.some(id => aiRuleId(id) === compatible);
     const entry = { id: model.id, name: model.name, heads: model.heads ?? 'dual' };
-    const experimental = model.experimental.includes(gameRule.meta.id) || compatible && model.experimental.includes(compatible);
+    const experimental = model.experimental.includes(gameRule.meta.id) ||
+      compatible && model.experimental.some(id => aiRuleId(id) === compatible);
     if (graph && (supported || experimental)) {
       result.available.push({ ...entry, verified: supported && !model.unverified });
     } else result.unsupported.push(entry);

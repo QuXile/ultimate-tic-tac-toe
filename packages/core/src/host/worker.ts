@@ -15,6 +15,7 @@ export type Reply<T> = { id: number } & ({ result: T; note?: string } | { error:
 
 interface Task {
   id: number;
+  owner?: number;
   ruleId: string;
   request: SearchRequest | EstimateRequest | RatingRequest;
   stop?: Int32Array;
@@ -25,7 +26,7 @@ export function runSearchWorker(scope: WorkerScope, load?: ModelLoader): void {
   let identity = '';
   let cache = {};
   scope.addEventListener('message', async ({ data }) => {
-    const { id, ruleId, request, stop } = data as Task;
+    const { id, owner, ruleId, request, stop } = data as Task;
     searchControl.stop = stop;
     let reply: Reply<Move | WinRateEstimate | Awaited<ReturnType<typeof ratingTask>>>;
     try {
@@ -33,7 +34,7 @@ export function runSearchWorker(scope: WorkerScope, load?: ModelLoader): void {
       const rule = ruleById(ruleId);
       if ('aiId' in request) {
         let note: string | undefined;
-        const key = JSON.stringify([ruleId, request.aiId, request.player, request.settings, request.ruleSettings]);
+        const key = JSON.stringify([owner, ruleId, request.aiId, request.player, request.settings, request.ruleSettings]);
         if (key !== identity) cache = {};
         identity = key;
         const result = await chooseMove(rule, request, { cache, note: text => { note = text; } }, load);

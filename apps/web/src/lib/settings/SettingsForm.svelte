@@ -1,11 +1,15 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import type { ComponentProps, Snippet } from 'svelte';
   import SettingBar from './SettingBar.svelte';
+  import InlineSetting from './InlineSetting.svelte';
+  import { appliedFields, currentDraft, type FieldDraft } from './form';
   import { checkSettings, describeSetting, withDefaults, type SettingDef, type SettingValue, type Settings } from '@uttt/core';
-  import { unfold } from '../motion';
 
   let {
     defs,
+    group,
+    icons,
+    controls,
     compact = false,
     values: source,
     errors: externalErrors = {},
@@ -21,6 +25,9 @@
     extraFor,
   }: {
     defs: readonly SettingDef[];
+    group?: string;
+    icons?: Readonly<Record<string, ComponentProps<typeof InlineSetting>['icon']>>;
+    controls?: Readonly<Record<string, ComponentProps<typeof InlineSetting>['locate']>>;
     compact?: boolean;
     values: Settings;
     errors?: Readonly<Record<string, string>>;
@@ -36,23 +43,35 @@
     extraFor?: (def: SettingDef, values: Settings) => string;
   } = $props();
 
-  // 即时保存的表单只在本组保留未通过校验的输入。规则页独立管理整份草稿。
-  let values = $derived(source);
+  let draft = $state.raw<FieldDraft>();
+  const saved = $derived(withDefaults(defs, source));
+  const editing = $derived(currentDraft(draft, saved, reading));
+  const values = $derived(editing ? { ...source, ...editing.next } : source);
+  $effect.pre(() => {
+    if (draft && !editing) draft = undefined;
+  });
   const checked = $derived(onapply ? (validate?.(values) ?? checkSettings(defs, values)) : null);
   const errors = $derived(checked?.errors ?? externalErrors);
   const complete = $derived({ ...values, ...withDefaults(defs, values) });
 
   const initial = $derived(withDefaults(defs, defaults));
-  const unchanged = $derived(defs.every(({ key }) => complete[key] === initial[key] && source[key] === initial[key]));
+  const unchanged = $derived(defs.every(({ key }) => complete[key] === initial[key] && saved[key] === initial[key]));
 
   function apply(next: Settings) {
-    if (!onapply || defs.every(({ key }) => source[key] === next[key])) return;
-    const pending = onapply(withDefaults(defs, next));
-    pending?.then(ok => { if (!ok) values = source; });
+    if (!onapply || disabled || reading) return;
+    const request = draft;
+    if (defs.every(({ key }) => saved[key] === next[key])) {
+      draft = undefined;
+      return;
+    }
+    const pending = onapply(next);
+    // 同步修改直接读取生效值。等待房间响应时只清理本次提交，保留之后的输入。
+    if (!pending) draft = undefined;
+    else pending.then(() => { if (draft === request) draft = undefined; });
   }
 
   function reset() {
-    values = { ...source, ...initial };
+    draft = { base: saved, next: initial };
     apply(initial);
   }
 
@@ -69,8 +88,8 @@
       if (values[def.key] !== value) onchange!(def.key, value);
       return;
     }
-    values = { ...values, [def.key]: value };
-    if (settled && checked?.ok) apply(checked.values);
+    draft = { base: saved, next: { ...editing?.next, [def.key]: value } };
+    if (settled && checked?.ok) apply(appliedFields(defs, saved, checked.values));
   }
 
   function input(def: SettingDef, field: HTMLInputElement, settled: boolean) {
@@ -85,29 +104,32 @@
 </script>
 
 {#if onapply}
-  <SettingBar {scope} {reading} {help} disabled={disabled || unchanged} onreset={reset}/>
-  <div class="field-list">{@render fields()}</div>
+  <div class="in-place">
+    <SettingBar {group} {scope} {reading} {help} disabled={disabled || unchanged} onreset={reset}/>
+    {#each defs as field (field.key)}
+      {#if !field.visibleWhen || field.visibleWhen(complete)}
+        {#if headings?.[field.key]}<h4>{headings[field.key]}</h4>{/if}
+        <InlineSetting {field} values={complete} icon={icons?.[field.key]} locate={controls?.[field.key]} {reading} {disabled}
+          error={errors[field.key]} extra={extraFor?.(field, values)}
+          onchange={(value, settled) => update(field, value, settled)}/>
+      {/if}
+    {/each}
+  </div>
 {:else}
-  {@render fields()}
-{/if}
-
-{#snippet fields()}
   {#each defs as def (def.key)}
     {#if !def.visibleWhen || def.visibleWhen(complete)}
       {const value = $derived(complete[def.key])}
       {const error = $derived(errors[def.key])}
       {const note = $derived(compact ? '' : describeSetting(def, values))}
-      {const extra = $derived(extraFor?.(def, values))}
       {const id = $derived(prefix + '-' + def.key)}
-      {const attrs = $derived({ id, disabled, 'aria-invalid': !!error, 'aria-describedby': error || note || extra ? id + '-note' : undefined })}
+      {const attrs = $derived({ id, disabled, 'aria-invalid': !!error, 'aria-describedby': error || note ? id + '-note' : undefined })}
       {#snippet caption()}
         {def.label}
         {#if (def.type === 'int' || def.type === 'float') && def.min !== undefined && def.max !== undefined}
           <small class="num" aria-hidden="true">{def.min} – {def.max.toLocaleString('zh-CN')}</small>
         {/if}
       {/snippet}
-      {#if headings?.[def.key]}<h4>{headings[def.key]}</h4>{/if}
-      <div class={['field', { switch: def.type === 'bool', compact, reading, invalid: !!error }]} transition:unfold>
+      <div class={['field', { switch: def.type === 'bool', compact, reading, invalid: !!error }]}>
         {#if reading}
           <span class="caption">{@render caption()}</span>
           <strong class={['num', { off: value === false }]}>
@@ -136,22 +158,23 @@
             />
           {/if}
         {/if}
-        {#if note || extra || error}
+        {#if note || error}
           {const reserve = $derived(longestNote(def))}
           <span class="tone-note" id="{id}-note">
             {#if reserve}<span class="reserve" aria-hidden="true">{reserve}</span>{/if}
-            <span class={{ reserve: !!error }} aria-hidden={!!error}>{note}{#if extra}<span class="extra">{extra}</span>{/if}</span>
-            {#if error}<span class="issue" role="alert">{error}{onapply ? ' 本组更改尚未生效。' : ''}</span>{/if}
+            <span class={{ reserve: !!error }} aria-hidden={!!error}>{note}</span>
+            {#if error}<span class="issue" role="alert">{error}</span>{/if}
           </span>
         {/if}
       </div>
     {/if}
   {/each}
-{/snippet}
+{/if}
 
 <style>
+  .in-place { display: grid; min-width: 0; gap: 3px; }
   h4 {
-    display: flex; align-items: center; gap: 10px; margin: 3px 0 -3px;
+    display: flex; align-items: center; gap: 10px; margin: 10px 0 2px;
     color: var(--accent-strong); font-size: 13px; font-weight: 600;
   }
   h4::after { content: ''; height: 1px; background: var(--line); flex: 1; }
@@ -159,13 +182,13 @@
     display: grid; grid-template-columns: minmax(0, 1fr) var(--value-w); align-items: center;
     gap: 3px var(--sp-3); min-width: 0; align-content: start;
   }
-  label, .caption { color: var(--fg); font-weight: 500; }
+  label, .caption { color: var(--fg); font-weight: 500; transition: color var(--dur); }
   label:has(+ :enabled) { cursor: pointer; }
   small { display: block; font-size: 12px; font-weight: 400; color: var(--fg-3); line-height: 1.4; }
   .tone-note { display: grid; grid-column: 1 / -1; }
   .tone-note > span { grid-area: 1 / 1; }
   .reserve { visibility: hidden; }
-  .issue { color: var(--danger); }
+  .issue { color: var(--danger); animation: appear var(--quick) var(--ease); }
   .reading { grid-template-columns: minmax(0, 1fr) auto; }
   .reading .caption { font-weight: 450; color: var(--fg-2); }
   .reading strong { font-weight: 650; color: var(--fg); text-align: right; overflow-wrap: anywhere; }
@@ -181,7 +204,6 @@
   .compact label { color: var(--fg-2); }
   .compact:not(.switch) { grid-template-columns: minmax(0, 1fr); }
   .field.compact select { width: 100%; padding-inline: 8px; }
-  .extra { display: block; color: var(--accent-strong); }
   .switch { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; }
   .switch > input, .field:not(.compact) > :is(select, strong) { grid-column: 2; grid-row: 1 / span 2; }
   .field.switch > span:not(.caption) { grid-column: 1; }

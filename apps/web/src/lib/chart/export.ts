@@ -1,5 +1,5 @@
 import { PAINT, STROKE, strokeOf, type ChartBlock, type ChartSeries } from './view';
-import { BOX, PAD, PLOT, boxX, boxY, polylineOf, seriesGeometry, xTicks, yTicks } from './geometry';
+import { BOX, PAD, PLOT, boxX, boxY, endingLabels, polylineOf, seriesGeometry, xTicks, yTicks } from './geometry';
 import { MARK_O_R, MARK_STROKE, MARK_X } from '../markGeometry';
 
 const EXPORT = {
@@ -114,10 +114,12 @@ function legendOf(block: ChartBlock, top: number, palette: ExportPalette): strin
   const y = top + EXPORT.legendH / 2 + 2;
   const parts: string[] = [];
   let x = EXPORT.pad;
-  for (const series of block.series.filter((one) => one.showInLegend !== false)) {
+  const lines = block.series.filter(one => one.showInLegend !== false);
+  if (block.split && lines.length) lines.push({ ...lines[0]!, player: 1 });
+  for (const series of lines) {
     parts.push(stoneOf(series, x, y - EXPORT.stone / 2, palette));
     const labelX = x + EXPORT.stone + 4;
-    const label = series.player === null ? series.label : '方';
+    const label = block.split ? (series.player ? '下' : '上') : series.player === null ? series.label : '方';
     parts.push(
       `<text x="${String(labelX)}" y="${String(y + 2)}" font-size="${String(EXPORT.legendSize)}" ` +
         `fill="${escapeAttr(palette.ink2)}">${escapeText(label)}</text>`,
@@ -127,7 +129,7 @@ function legendOf(block: ChartBlock, top: number, palette: ExportPalette): strin
   return parts.join('');
 }
 
-function stoneOf(series: ChartSeries, x: number, y: number, palette: ExportPalette): string {
+function stoneOf(series: Pick<ChartSeries, 'player'>, x: number, y: number, palette: ExportPalette): string {
   const color = colorOf(series, palette);
   if (series.player === null) {
     return (
@@ -145,7 +147,7 @@ function stoneOf(series: ChartSeries, x: number, y: number, palette: ExportPalet
   return `<g transform="translate(${String(x)},${String(y)}) scale(${String(k)})">${inner}</g>`;
 }
 
-function colorOf(series: ChartSeries, palette: ExportPalette): string {
+function colorOf(series: Pick<ChartSeries, 'player'>, palette: ExportPalette): string {
   if (series.player === 0) return palette.mark0;
   if (series.player === 1) return palette.mark1;
   return palette.ink3;
@@ -156,9 +158,10 @@ function plotOf(block: ChartBlock, steps: number, palette: ExportPalette, top: n
 
   for (const tick of yTicks(block.min, block.max, block.yFormat)) {
     const y = boxY(tick.at);
+    const mid = block.split && tick.at === .5;
     parts.push(
       `<line x1="${String(PAD.left)}" x2="${String(PAD.left + PLOT.w)}" y1="${String(y)}" y2="${String(y)}" ` +
-        `stroke="${escapeAttr(palette.line)}" stroke-width="${String(PAINT.gridWidth)}" />`,
+        `stroke="${escapeAttr(mid ? palette.ink3 : palette.line)}" stroke-width="${mid ? 1.25 : PAINT.gridWidth}" />`,
     );
     if (tick.text !== '') {
       parts.push(
@@ -190,28 +193,39 @@ function plotOf(block: ChartBlock, steps: number, palette: ExportPalette, top: n
 
   for (const series of block.series) {
     const geometry = seriesGeometry(series, block, palette.colorBlind);
-    const color = colorOf(series, palette);
+    const color = block.split ? palette.ink2 : colorOf(series, palette);
     const stroke = strokeOf(series);
     const paint = `fill="none" stroke="${escapeAttr(color)}" stroke-width="${String(stroke.width)}" stroke-linecap="round" stroke-linejoin="round"` +
       (stroke.dash === null ? '' : ` stroke-dasharray="${stroke.dash}"`);
+    for (const area of geometry.areas) {
+      parts.push(`<polygon points="${polylineOf(area.points)}" fill="${escapeAttr(colorOf(area, palette))}" opacity=".24"/>`);
+    }
     for (const run of geometry.runs) {
       if (run.length < 2) continue;
       parts.push(`<polyline points="${polylineOf(run)}" ${paint} />`);
     }
-    for (const { x, y, ring, upper } of geometry.dots) {
+    for (const { x, y, ring, upper, adjusted } of geometry.dots) {
       const cx = boxX(x), cy = boxY(y), r = PAINT.dotR;
       const dot = ring
         ? `fill="${escapeAttr(palette.surface)}" stroke="${escapeAttr(color)}" stroke-width="${PAINT.ringWidth}"`
         : `fill="${escapeAttr(color)}"`;
-      if (block.key === 'loss') parts.push(`<line x1="${cx}" x2="${cx}" y1="${boxY(0)}" y2="${cy}" stroke="${escapeAttr(color)}" stroke-width="2" opacity=".55"/>`);
+      if (block.key === 'loss' || block.key === 'aiLoss') parts.push(`<line x1="${cx}" x2="${cx}" y1="${boxY(0)}" y2="${cy}" stroke="${escapeAttr(color)}" stroke-width="2" opacity=".55"/>`);
       if (upper !== undefined) parts.push(
         `<line x1="${cx}" x2="${cx}" y1="${cy}" y2="${boxY(upper)}" stroke="${escapeAttr(color)}" stroke-width="2" stroke-dasharray="${STROKE.draw.dash}"/>`,
         `<line x1="${cx-r}" x2="${cx+r}" y1="${boxY(upper)}" y2="${boxY(upper)}" stroke="${escapeAttr(color)}" stroke-width="2"/>`,
       );
-      parts.push(geometry.square
+      parts.push(adjusted
+        ? `<rect transform="translate(${cx} ${cy}) rotate(45)" x="${-r}" y="${-r}" width="${2*r}" height="${2*r}" ${dot}/>` : geometry.square
         ? `<rect x="${cx-r}" y="${cy-r}" width="${2*r}" height="${2*r}" ${dot}/>`
         : `<circle cx="${cx}" cy="${cy}" r="${r}" ${dot}/>`);
     }
+  }
+
+  for (const label of endingLabels(block, steps)) {
+    if (label.player !== null) parts.push(stoneOf(label, label.x, label.y - EXPORT.stone / 2, palette));
+    const color = label.player === null ? palette.ink2 : colorOf(label, palette);
+    parts.push(`<text x="${label.x + label.textX}" y="${label.y + 4}" font-size="11" font-weight="600" fill="${escapeAttr(color)}" ` +
+      `paint-order="stroke" stroke="${escapeAttr(palette.surface)}" stroke-width="3">${escapeText(label.text)}</text>`);
   }
 
   if (block.series.length === 0 && block.emptyText !== '') {

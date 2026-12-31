@@ -4,6 +4,7 @@
   import { prefs } from '../prefs.svelte';
   import { params } from '../params.svelte';
   import { newId } from '../storage';
+  import { settingsEqual } from '../settings/format';
   import Icon from '../Icon.svelte';
   import Library from '../Library.svelte';
   import RulePreview from './RulePreview.svelte';
@@ -36,7 +37,11 @@
   let description = $state('');
   let labels = $state('');
   let error = $state('');
-  let confirm = $state<'update' | 'remove'>();
+  // 左栏打开后右侧仍能修改草稿。保存和覆盖都只提交用户已经确认的参数。
+  let source = $state.raw(untrack(() => changes));
+  const changed = $derived(!settingsEqual(source, changes));
+  let confirm = $state.raw<{ preset: NamedPreset; action: 'update' | 'remove' }>();
+  const canSubmit = $derived(!reading && (original ? saved.includes(original) : canSave && !changed));
   const assigned = $derived([...new Set(labels.trim().split(/[\s,，、;；]+/).filter(Boolean))]);
 
   function matches(p: NamedPreset) {
@@ -71,7 +76,7 @@
   }
 
   function save() {
-    if (reading || (!original && !canSave)) return;
+    if (!canSubmit) return;
     error = presetNameError(name, library, original?.id) ?? '';
     if (!error && assigned.some(t => t === '全部' || t === '我的')) error = '「全部」和「我的」用于筛选来源，请换个标签。';
     if (!error && assigned.length > 6) error = '最多可添加 6 个标签。';
@@ -79,24 +84,34 @@
     if (error) return;
     const next = {
       id: original?.id ?? newId(), name: name.trim(), description: description.trim(), tags: assigned,
-      settings: original?.settings ?? changes,
+      settings: original?.settings ?? source,
     };
     if (!store(original ? saved.map(p => p.id === next.id ? next : p) : [...saved, next], '已保存预设「' + next.name + '」。')) return;
     if (!original) return close();
-    query = '';
-    filter = null;
+    if (!matches(next)) {
+      query = '';
+      filter = null;
+    }
     picked = next.id;
     editing = false;
   }
 
-  function commit() {
+  function ask(action: 'update' | 'remove') {
     if (!custom || !item) return;
+    picked = item.id;
+    source = changes;
+    confirm = { preset: item, action };
+  }
+
+  function commit() {
+    if (!custom || !item || confirm?.preset !== item) return;
     const id = item.id;
-    if (confirm === 'remove') {
+    if (confirm.action === 'remove') {
       if (!store(saved.filter(p => p.id !== id), '已删除预设「' + item.name + '」。')) return;
       if (filter && !tags.includes(filter)) filter = '';
-    } else if (confirm === 'update' && canSave) {
-      if (!store(saved.map(p => p.id === id ? { ...p, settings: changes } : p), '已更新预设「' + item.name + '」。')) return;
+    } else {
+      if (!canSave || changed) return;
+      if (!store(saved.map(p => p.id === id ? { ...p, settings: source } : p), '已更新预设「' + item.name + '」。')) return;
     }
     confirm = undefined;
   }
@@ -114,7 +129,7 @@
 <Library title={editing ? original ? '编辑预设资料' : '保存当前规则' : '规则预设库'} compact={editing}
   subtitle={editing ? original ? '只修改名称、标签和说明，保留原来的规则。' : '保存在当前浏览器。仅包含规则，不包含棋手和对局进度。'
     : '内置 ' + BUILTIN_PRESETS.length + ' 个 · 我的 ' + saved.length + ' 个'}
-  selected={item?.id} close={dismiss}>
+  selected={item?.id} close={dismiss} confirming={!!confirm} backLabel={editing && !creating ? '规则预设库' : undefined}>
   {#snippet tools()}
     <label class="search">
       <Icon name="search" size={15}/>
@@ -130,14 +145,14 @@
       {/each}
     </div>
   {/snippet}
-  {#snippet list()}
+  {#snippet list(inspect)}
     {#each groups as group (group.title)}
       {#if group.items.length}
         <section aria-label={group.title}>
           <h3>{group.title}<span>{group.items.length}</span></h3>
           {#each group.items as p (p.id)}
             <button class="entry" aria-pressed={item?.id === p.id}
-              disabled={!!confirm} onclick={() => picked = p.id}>
+              disabled={!!confirm} onclick={() => { picked = p.id; inspect(); }}>
               <strong>{p.name}</strong>
               <span>
                 <small class="truncate">{p.tags?.slice(0, 2).join(' · ') || '未分类'}</small>
@@ -148,7 +163,12 @@
         </section>
       {/if}
     {/each}
-    {#if !visible.length}<div class="empty">没有匹配的预设</div>{/if}
+    {#if !visible.length}
+      <div class="empty">
+        {filter === null && !saved.length ? '暂无自定义预设' : '没有匹配的预设'}
+        <button onclick={() => { query = ''; filter = ''; }}>查看全部</button>
+      </div>
+    {/if}
   {/snippet}
 
   {#if editing}
@@ -164,6 +184,12 @@
         {/each}
       </div>
       <label>玩法说明<textarea maxlength="160" placeholder="可选，写下这套规则的亮点" rows="3" bind:value={description}></textarea></label>
+      {#if !original && changed}
+        <div class="changed" role="status">
+          <span>{canSave ? '右侧规则已修改，请确认要保存的新草稿。' : '当前规则已保存或仍需修正。'}</span>
+          {#if canSave}<button type="button" class="minor" onclick={() => source = changes}>使用新草稿</button>{/if}
+        </div>
+      {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </form>
   {:else if item}
@@ -173,7 +199,7 @@
           <h3>{item.name}</h3>
           {#if custom}
             <button class="minor" disabled={!!confirm} aria-label="编辑预设资料" onclick={() => edit(item!)}><Icon name="edit" size={15}/>编辑</button>
-            <button class="minor remove" disabled={!!confirm} aria-label="删除预设" onclick={() => confirm = 'remove'}><Icon name="delete" size={15}/>删除</button>
+            <button class="minor remove" disabled={!!confirm} aria-label="删除预设" onclick={() => ask('remove')}><Icon name="delete" size={15}/>删除</button>
           {/if}
         </div>
         {#if item.tags?.length}
@@ -191,7 +217,6 @@
     <div class="empty">
       <h3>{filter === null && !saved.length ? '还没有保存的预设' : '没有符合条件的预设'}</h3>
       <p>{filter === null && !saved.length ? '在规则页调整参数后，点「保存预设」即可添加。' : '换个关键词或标签试试。'}</p>
-      <button onclick={() => { query = ''; filter = ''; }}>查看全部</button>
     </div>
   {/if}
 
@@ -199,14 +224,17 @@
     {#if editing}
       <span class="fine">{assigned.length} / 6 个标签</span>
       <button onclick={dismiss}>取消</button>
-      <button class="primary" type="submit" form={formId} disabled={!name.trim() || reading || !original && !canSave}>保存</button>
-    {:else if confirm && custom && item}
-      <span class={{ error }}>{error || (confirm === 'remove' ? '删除「' + item.name + '」？当前规则将保留。' : '用当前规则覆盖「' + item.name + '」？原参数无法恢复。')}</span>
+      <button class="primary" type="submit" form={formId} disabled={!name.trim() || !canSubmit}>保存</button>
+    {:else if confirm}
+      {const remove = $derived(confirm.action === 'remove')}
+      {const stale = $derived(!custom || item !== confirm.preset || !remove && (changed || !canSave))}
+      <span class={{ error: !!error || stale }}>{stale ? '规则或预设已变动，请取消后重新确认。' : error ||
+        (remove ? '删除「' + confirm.preset.name + '」？当前规则将保留。' : '用当前规则覆盖「' + confirm.preset.name + '」？原参数无法恢复。')}</span>
       <button onclick={dismiss}>取消</button>
-      <button class={confirm === 'remove' ? 'danger' : 'primary'} onclick={commit}>{confirm === 'remove' ? '确认删除' : '确认更新'}</button>
+      <button disabled={stale} class={remove ? 'danger' : 'primary'} onclick={commit}>{remove ? '确认删除' : '确认更新'}</button>
     {:else}
       {#if custom && canSave}
-        <button class="minor" onclick={() => confirm = 'update'}><Icon name="save" size={15}/>用当前规则更新</button>
+        <button class="minor" onclick={() => ask('update')}><Icon name="save" size={15}/>用当前规则更新</button>
       {/if}
       <span class="fine">{reading ? '本局规则只读' : active ? '当前规则已选用此预设' : !item || custom && canSave ? '' : live ? '选用后更新新局草稿' : '选用后同步更新未开局的棋盘'}</span>
       {#if reading || active || !item}
@@ -219,7 +247,7 @@
 </Library>
 
 <style>
-  .search { margin-left: auto; position: relative; width: min(250px, 42vw); min-width: 0; }
+  .search { display: block; position: relative; width: min(250px, 46cqi); }
   .search input { width: 100%; padding-left: 32px; font-size: 13px; min-height: 34px; }
   .search :global(svg) { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--fg-3); }
   .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
@@ -228,14 +256,15 @@
     border: 1px solid transparent; overflow-wrap: anywhere;
   }
   .tags button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
-  .filter { border-bottom: 1px solid var(--line); padding: 10px 22px; max-height: 116px; overflow-y: auto; }
+  .filter { border-bottom: 1px solid var(--line); padding: 0 16px 10px; max-height: 104px; overflow-y: auto; }
   .filter button { font-size: 13px; }
   .filter button:nth-child(2) { margin-right: 8px; }
   .detail-tags { margin-top: 6px; }
   .detail-tags span { padding: 1px 7px; background: var(--surface-3); }
   .suggestions { margin-top: 8px; max-height: 132px; overflow-y: auto; }
-  .name { display: flex; align-items: center; gap: 5px; }
-  .name h3 { margin-right: auto; }
+  .name, .changed { display: flex; align-items: center; gap: 5px; }
+  .name h3 { margin-right: auto; min-width: 0; }
+  .changed { margin-top: 12px; justify-content: space-between; font-size: 13px; color: var(--warn); }
   .minor { flex: none; font-size: 13px; color: var(--accent-strong); }
   .empty { color: var(--fg-2); text-align: center; padding: 26px 8px; font-size: 13px; }
   .empty button { margin: 18px auto; }
@@ -246,12 +275,16 @@
   form label:first-child { margin-top: 0; }
   label input, textarea { min-width: 0; font-size: 14px; font-weight: 400; }
   textarea { resize: vertical; font-family: inherit; }
-  .error, .remove { color: var(--danger); }
-  @media (max-width: 650px) {
-    .filter { max-height: 80px; gap: 5px; padding: 8px 12px; }
+  .error, .remove { color: var(--danger); overflow-wrap: anywhere; }
+  @container (max-width: 619px) {
+    .filter { max-height: 80px; gap: 5px; padding: 0 12px 8px; }
     .filter button { padding: 3px 8px; font-size: 12px; }
     .search input { min-height: 31px; font-size: 12px; }
     .minor { padding: 4px; font-size: 12px; }
+  }
+  @container (max-width: 315px) {
+    .name { flex-wrap: wrap; }
+    .name h3 { flex-basis: 100%; }
   }
   @media (max-height: 490px) {
     .filter { padding-block: 4px; max-height: 42px; }

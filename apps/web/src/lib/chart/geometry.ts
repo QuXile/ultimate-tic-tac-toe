@@ -1,3 +1,4 @@
+import type { Player } from '@uttt/core';
 import { DOT_LIMIT, formatValue, type ChartBlock, type ChartSeries, type YFormat } from './view';
 
 export const BOX = { w: 720, h: 240 } as const;
@@ -33,6 +34,55 @@ export function polylineOf(run: readonly (readonly [number, number])[], width = 
 
 type Point = readonly [number, number];
 
+// 只在有连续读数的区间填色。跨过 50% 时两种颜色共用同一个交点。
+function splitAreas(runs: Point[][]) {
+  const areas: { player: Player; points: Point[] }[] = [];
+  for (const run of runs) {
+    if (run.length < 2) continue;
+    let start = run[0]!;
+    let line: Point[] = [start];
+    function finish() {
+      const end = line.at(-1)!;
+      const side = line.find(([, y]) => y !== .5);
+      if (line.length > 1 && side) areas.push({
+        player: side[1] > .5 ? 0 : 1, points: [[line[0]![0], .5], ...line, [end[0], .5]],
+      });
+    }
+    for (let i = 1; i < run.length; i++) {
+      const end = run[i]!;
+      if ((start[1] - .5) * (end[1] - .5) < 0) {
+        const cross: Point = [start[0] + (end[0] - start[0]) * (.5 - start[1]) / (end[1] - start[1]), .5];
+        line.push(cross);
+        finish();
+        line = [cross];
+      }
+      line.push(end);
+      if (end[1] === .5) {
+        finish();
+        line = [end];
+      }
+      start = end;
+    }
+    finish();
+  }
+  return areas;
+}
+
+// 折算图的先胜、和、后胜分三行。和棋单列时，三种结果均在各自胜率或和率的 100% 处。
+export function endingLabels(block: ChartBlock, steps: number, width = PLOT.w, height = PLOT.h) {
+  const last = [-Infinity, -Infinity, -Infinity];
+  return (block.endings ?? []).flatMap(({ player, text, step }) => {
+    const textX = player === null ? 0 : 16;
+    const w = textX + 4 + text.length * 7;
+    const x = Math.min(PAD.left + width - w, Math.max(PAD.left, boxX(xOf(step, steps), width) - w / 2));
+    const row = block.split ? player ?? 2 : 0;
+    if (x < last[row]!) return [];
+    last[row] = x + w + 4;
+    const y = row === 0 ? boxY(1, height) + 16 : row === 1 ? boxY(0, height) - 16 : boxY(.5, height) - 5;
+    return [{ x, y, player, text, textX }];
+  });
+}
+
 export function pointAt(series: ChartSeries, block: ChartBlock, step: number): Point | null {
   const value = series.values[step];
   if (value == null) return null;
@@ -42,9 +92,12 @@ export function pointAt(series: ChartSeries, block: ChartBlock, step: number): P
 
 export function seriesGeometry(series: ChartSeries, block: ChartBlock, colorBlind = false) {
   const runs: Point[][] = [];
-  const dots: { x: number; y: number; ring: boolean; upper?: number }[] = [];
+  const dots: { x: number; y: number; ring: boolean; adjusted?: boolean; upper?: number }[] = [];
   const square = colorBlind && series.player === 0;
-  const stride = Math.ceil(series.values.length / DOT_LIMIT);
+  // 双方轮流落子，按全谱步号抽样会完全漏掉其中一方。每条曲线只数自己的有效点。
+  const count = series.values.reduce<number>((n, value) => value === null ? n : n + 1, 0);
+  const stride = Math.max(1, Math.ceil(count / DOT_LIMIT));
+  let index = 0;
   let run: Point[] | null = null;
   for (let step = 0; step < series.values.length; step++) {
     const point = pointAt(series, block, step);
@@ -59,13 +112,15 @@ export function seriesGeometry(series: ChartSeries, block: ChartBlock, colorBlin
     run.push(point);
     const proven = block.evidence?.[step];
     const isolated = block.breakAtGaps && series.values[step - 1] == null && series.values[step + 1] == null;
-    if (stride <= 1 || isolated || proven || colorBlind && step % stride === 0) {
+    const sample = index++ % stride === 0;
+    const adjusted = block.adjusted?.[step];
+    if (stride === 1 || isolated || proven || adjusted || (colorBlind || proven === false) && sample) {
       const upper = block.lossUpper?.[step];
-      dots.push({ x: point[0], y: point[1], ring: proven === false,
+      dots.push({ x: point[0], y: point[1], ring: proven === false, adjusted,
         upper: upper === undefined ? undefined : yOf(upper, block.min, block.max) });
     }
   }
-  return { runs, dots, square };
+  return { runs, dots, square, areas: block.split ? splitAreas(runs) : [] };
 }
 
 export function xTicks(steps: number): readonly ChartTick[] {

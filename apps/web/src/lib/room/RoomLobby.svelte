@@ -167,7 +167,11 @@
     display: grid; grid-template-columns: minmax(0, 1fr) auto;
     border: 1px solid var(--line); border-radius: var(--r-md); overflow: clip;
   }
-  .place { display: grid; align-items: center; gap: 10px; grid-template-columns: subgrid; grid-column: 1 / -1; padding: 9px 10px; }
+  .place {
+    display: grid; align-items: center; gap: 10px; grid-template-columns: subgrid; grid-column: 1 / -1; padding: 9px 10px;
+    transition: background-color var(--reveal);
+  }
+  .profile form, .confirm, .empty, .actions { animation: appear var(--dur) var(--ease); }
   .place + .place, .person + .person { border-top: 1px solid var(--line); }
   .mine { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
   .identity { gap: 5px; }

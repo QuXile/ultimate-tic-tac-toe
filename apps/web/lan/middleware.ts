@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { availableParallelism } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,12 +9,13 @@ import { promisify } from 'node:util';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
-import { WorkerAIHost, runSearchWorker, type WorkerChannel } from '@uttt/core';
+import { AIWorkerPool, runSearchWorker, type WorkerChannel } from '@uttt/core';
 import { RoomError } from './handoff';
 import { adapters } from './adapters';
 import { address, DesktopLan, desktopOwner, gameOrigin, sameOrigin, type Upgrade } from './network';
 import { HOST, ROOM_PATH, packRoom, type Command, type RoomView, type Setup } from './protocol';
 import { Room } from './room';
+import { RoomSearchQueue } from './searchQueue';
 import { modelLoader } from '../models/loader';
 
 declare const __MODEL_PATH__: string;
@@ -102,6 +104,8 @@ async function bodyOf(req: IncomingMessage): Promise<Request> {
 export function createRooms(server?: Pick<Server, 'address' | 'on' | 'off'> | null, network?: { hostname?: string }) {
   const desktop = network instanceof DesktopLan ? network : undefined;
   const rooms = new Map<string, Room>();
+  const searches = new RoomSearchQueue(availableParallelism());
+  const pool = new AIWorkerPool(Math.max(4, searches.capacity), createChannel);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const upgrade: Upgrade = (req, stream, head) => {
     if (req.url !== '/talk') {
@@ -160,7 +164,7 @@ export function createRooms(server?: Pick<Server, 'address' | 'on' | 'off'> | nu
       if (rooms.size >= MAX_ROOMS) throw new RoomError('房间已满，请稍后重试。');
       let id: string;
       do id = String(randomInt(100000, 1000000)); while (rooms.has(id));
-      const room = new Room(id, request.setup, ruleId => new WorkerAIHost({ ruleId, createChannel }), request.name);
+      const room = new Room(id, request.setup, ruleId => searches.attach(pool.host(ruleId)), request.name);
       rooms.set(id, room);
       return room.owner();
     }

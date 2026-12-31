@@ -46,6 +46,10 @@ async function player(api, rule, config, id, level, model, strategy) {
     if (kind === 'gnn') continue;
     const value = (key === 'minimaxStrategy' ? strategy?.split('/')[1] : strategy?.split('/')[0]) ?? 'auto';
     const issue = core.strategyIssue(profile, kind, value);
+    if (issue && !PRESET && value === 'auto') {
+      console.log(core.ruleName(config), '跳过', id, issue);
+      return;
+    }
     if (issue) throw Error(issue);
     settings[key] = core.resolveStrategy(profile, kind, value).id;
   }
@@ -69,7 +73,7 @@ const rule = current.gameRule, rival = opponent.gameRule;
 for (const preset of current.BUILTIN_PRESETS) {
   if (PRESET && PRESET !== preset.id) continue;
   const config = current.presetSettings(preset);
-  if (SIZE) config.cols = config.rows = +SIZE;
+  if (SIZE && +SIZE !== config.cols) Object.assign(config, current.ANY_OPENING, { cols: +SIZE, rows: +SIZE });
   const grid = rule.grid(config);
   const rivalGrid = rival.grid(config);
   const results = [0, 0, 0];

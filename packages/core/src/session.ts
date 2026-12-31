@@ -170,6 +170,7 @@ export class Session<S> {
   #moveDelayMs: number;
   #alternate: boolean;
   #lastPlacedAt: number | null = null;
+  #pausedBeforeTrial = false;
   #anchor: number | null = null;
 
   #outcomeMemo: { readonly archive: Archive; readonly outcome: Outcome | null } | null = null;
@@ -298,12 +299,15 @@ export class Session<S> {
     return this.#manual(move, fork ? createBranch(archive, archive.cursor, false) : { ok: true, archive });
   }
 
-  forkMove(move: Move, branch: string, at: number): ActionResult {
+  forkMove(move: Move, branch: string, at: number, trial = false): ActionResult {
     const { archive, run } = this.#state;
     const length = branchLength(archive, branch);
     if (run === 'idle' || !Number.isInteger(at) || at < 0 || at > length || (branch === archive.branch && at === length))
       return { ok: false, error: '请先回看到可新建分支的位置。' };
-    return this.#manual(move, createBranch(archive, at, false, branch));
+    const next = createBranch(archive, at, trial, branch);
+    if (!trial || !next.ok) return this.#manual(move, next);
+    // 推演保留双方座位，不记用时、搜索备注。先在临时棋谱验证落点，再一次提交。
+    return this.#applyEdit(play(this.#rule, next.archive, this.grid, move), 'playing');
   }
 
   // 分支和落子一起提交。仅本手记为人类，不带入原回合的用时与搜索备注。
@@ -469,6 +473,7 @@ export class Session<S> {
 
     this.#invalidateSearch();
     this.#lastPlacedAt = null;
+    this.#pausedBeforeTrial = false;
     this.#anchor =
       run === 'playing' && seat.kind === 'human' && !isTrial(next) && outcome === null
         ? this.#now()
@@ -506,6 +511,8 @@ export class Session<S> {
     } else {
       const now = this.#now();
       const returning = before.trialOrigin?.branch === result.archive.branch ? before.trialOrigin : null;
+      if (isTrial(result.archive) && !isTrial(before)) this.#pausedBeforeTrial = this.#state.run === 'paused';
+      if (returning && this.#pausedBeforeTrial) run = 'paused';
       const trialOrigin = !isTrial(result.archive) ? undefined : isTrial(before) ? before.trialOrigin
         : { branch: before.branch, turnElapsedMs: this.clockMs(now), swappedAtEnd: before.swappedAtEnd };
       this.#invalidateSearch();

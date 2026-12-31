@@ -21,7 +21,7 @@ it('易主时转移归属分，已成的宫内线仍各自计分', () => {
   expect(s.scores).toEqual([1, 4]);
 });
 
-it('大盘和宫内可以按不同长度连线，达标的最后一手优先于手数上限和用子更少', () => {
+it('全盘连宫和宫内连线可使用不同长度，达标的最后一手优先于手数上限和用子更少', () => {
   const s = play({
     cols: 3, rows: 3, routing: '3x3:1,1,1,1,1,1,1,1,1', banX: 'line', banO: 'line',
     winMacro: true, macroK: 2, localWeight: 2, macroWeight: 5, limit: 11, ranking: 'fewer',
@@ -32,7 +32,7 @@ it('大盘和宫内可以按不同长度连线，达标的最后一手优先于�
   expect(rule.legal(s, s.grid)).toEqual([]);
 });
 
-it('不同长度的跨宫线只算跨界部分，交换终局顺序会交换赢家', () => {
+it('不同长度的宫间线只算跨界部分，交换终局顺序会交换赢家', () => {
   const moves = [0, 2, 1, 3, 4];
   const settings = { limit: 5, crossK: 3, crossWeight: 2 };
   const s = play({ ...settings, ranking: 'local,score,territory' }, moves);
@@ -47,7 +47,7 @@ it('不同长度的跨宫线只算跨界部分，交换终局顺序会交换赢�
 });
 
 it('拒绝相互矛盾的胜负条件', () => {
-  expect(() => rule.create({ crossK: 1 })).toThrow(/跨宫连子/);
+  expect(() => rule.create({ crossK: 1 })).toThrow(/宫间连子/);
   expect(() => rule.create({ ownership: 'none' })).toThrow(/归属/);
   expect(() => rule.create({ ranking: 'score' })).toThrow(/分值/);
   expect(() => rule.create({ winMacro: false })).toThrow(/至少/);

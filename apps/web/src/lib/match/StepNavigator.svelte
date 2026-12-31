@@ -3,37 +3,96 @@
   import { stepInputValue } from '../settings/format';
   import Icon from '../Icon.svelte';
 
-  let { value, max, min = 0, label, detail = '', title, previous, next, onselect, onpreview, track, extra }: {
-    value: number; max: number; min?: number; label: string; detail?: string; title?: string;
-    previous: string; next: string; onselect: (step: number) => void; onpreview?: (step: number) => void; track: Snippet; extra?: Snippet;
+  let { value, max, drag = $bindable(null), label, detail = '', previous, next, onselect, track, marks, extra }: {
+    value: number; max: number; drag?: number | null; label: string; detail?: string;
+    marks?: readonly number[];
+    previous: string; next: string; onselect: (step: number) => void; track: Snippet; extra?: Snippet;
   } = $props();
 
-  const text = $derived('第 ' + value + ' 步，共 ' + max + ' 步' + (detail ? '，' + detail : ''));
-  function type(raw: string) {
-    const step = stepInputValue(raw);
-    if (step !== null) onselect(Math.min(max, Math.max(min, step)));
+  const shown = $derived(drag ?? value);
+  const text = $derived('第 ' + shown + ' 步，共 ' + max + ' 步' + (detail ? '，' + detail : '') +
+    (marks?.includes(shown) ? '，符合筛选' : ''));
+  let pointer: number | undefined;
+  let draft = $state<string>();
+
+  // 拖动期间只换棋盘。原生滑块的方向键和辅助技术没有按下的指针，逐步确认。
+  function begin(event: PointerEvent) {
+    if (!event.isPrimary || event.button !== 0 || !max) return;
+    pointer = event.pointerId;
+    drag = value;
+  }
+
+  function slide(input: HTMLInputElement) {
+    if (pointer === undefined) onselect(input.valueAsNumber);
+    else if (drag !== null) drag = input.valueAsNumber;
+    else input.value = String(value); // 已按 Esc，忽略这次手势的后续移动
+  }
+
+  function finish(event: PointerEvent) {
+    if (pointer !== event.pointerId) return;
+    pointer = undefined;
+    const step = drag;
+    drag = null;
+    if (event.type === 'pointerup' && step !== null && step !== value && step <= max) onselect(step);
+  }
+
+  function cancelDrag() {
+    pointer = undefined;
+    drag = null;
+  }
+
+  function commit(input: HTMLInputElement) {
+    const step = stepInputValue(draft ?? '');
+    draft = undefined;
+    if (step !== null) onselect(Math.min(max, Math.max(0, step)));
+    input.value = String(value);
   }
 </script>
 
+<svelte:window onpointerup={finish} onpointercancel={finish} onblur={cancelDrag}/>
+
 <div class="navigator num">
-  <button class="minor" type="button" disabled={value <= min} aria-label={previous} onclick={() => onselect(value - 1)}>
+  <button class="minor" type="button" disabled={value <= 0} aria-label={previous} onclick={() => onselect(value - 1)}>
     <Icon name="chevronLeft"/>
   </button>
   <div class="track-wrap">
-    <div class="track" aria-hidden="true">{@render track()}</div>
-    <input type="range" {min} max={Math.max(min + 1, max)} step="1" {value} disabled={max <= min}
-      aria-label={label} aria-valuetext={text} {title} oninput={e => (onpreview ?? onselect)(e.currentTarget.valueAsNumber)}
-      onchange={e => { if (onpreview) onselect(e.currentTarget.valueAsNumber); }}/>
+    <div class="track" aria-hidden="true">
+      {@render track()}
+      {#if max && marks?.length}
+        <svg viewBox="0 0 {max} 1" preserveAspectRatio="none">
+          <path d={marks.map(n => 'M' + n + ' 0v1').join('')} vector-effect="non-scaling-stroke"/>
+        </svg>
+      {/if}
+    </div>
+    <input type="range" min="0" max={Math.max(1, max)} step="1" value={shown} disabled={max <= 0}
+      aria-label={label} aria-valuetext={text} onpointerdown={begin} oninput={e => slide(e.currentTarget)}
+      onkeydown={e => {
+        if (e.key === 'Escape' && drag !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          drag = null;
+        }
+      }}/>
   </div>
   <button class="minor" type="button" disabled={value >= max} aria-label={next} onclick={() => onselect(value + 1)}>
     <Icon name="chevronRight"/>
   </button>
   {@render extra?.()}
   <div class="stepper">
-    <input class="num" type="number" {min} {max} step="1" disabled={max <= min}
-      {value} aria-label={label} oninput={e => type(e.currentTarget.value)}
-      onkeydown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-      onblur={e => e.currentTarget.value = String(value)}/>
+    <input class="num" type="number" min="0" {max} step="1" disabled={max <= 0}
+      value={draft ?? shown} aria-label={label} oninput={e => draft = e.currentTarget.value}
+      onchange={e => commit(e.currentTarget)}
+      onkeydown={e => {
+        if (e.isComposing) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          draft = undefined;
+          e.currentTarget.value = String(value);
+          e.currentTarget.blur();
+        } else if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+      onblur={e => commit(e.currentTarget)}/>
     <span aria-hidden="true">/ {max}</span>
     <span class="sr-only" role="status">{text}。</span>
   </div>
@@ -44,10 +103,16 @@
   .navigator { flex: 1; }
   .minor { padding: 0; width: 30px; height: 32px; justify-content: center; color: var(--fg-2); }
   .minor:hover:not(:disabled) { color: var(--accent-strong); }
+  .minor :global(svg) { transition: scale var(--quick) var(--settle); }
+  .minor:enabled:active :global(svg) { scale: .84; }
   .track-wrap { position: relative; display: grid; align-items: center; min-width: 0; flex: 1; }
   .track {
     position: absolute; inset-inline: 6px; height: 4px; display: flex; border-radius: 2px;
     background: var(--track-bg); overflow: hidden; pointer-events: none;
+  }
+  .track svg {
+    position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--accent-strong); stroke-width: 3;
+    animation: appear var(--dur) var(--ease);
   }
   .track-wrap input {
     position: relative; width: 100%; min-width: 0; height: 30px; margin: 0;

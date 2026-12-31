@@ -144,6 +144,7 @@ export async function measure(load, model, cases) {
     if (result.truncated) truncated++;
   }
   return {
+    backend: predict.kernel ?? 'onnxruntime-web',
     loadMs, firstMs, warm20Ms, modelMs: stats(raw), evaluationMs: stats(full),
     matched: { valueMs: stats(full.slice(0, graphs.length)), ...(dual && { policyMs: stats(direct) }), mctsMs: stats(mcts), truncated },
     openings: openings.length, heatmapMs: stats(heat), emptyPuct: { visits, elapsedMs },

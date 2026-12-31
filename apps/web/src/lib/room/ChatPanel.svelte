@@ -232,6 +232,12 @@
     margin: 6px 0 14px var(--panel-x); width: calc(100cqi - var(--panel-x) * 2);
   }
   .mine { align-items: flex-end; }
+  /* 只动最新的气泡，不移动消息列表和滚动锚点。 */
+  article:last-child p { animation: bubble-in var(--reveal) var(--settle); transform-origin: top left; }
+  .mine:last-child p { transform-origin: top right; }
+  @keyframes bubble-in { from { opacity: .4; scale: .96; } }
+  .unread, .call, .status { animation: menu-in var(--dur) var(--settle); }
+  .unread { --enter-from: 4px; }
   .stone { width: 14px; }
   bdi { color: var(--fg-2); font-weight: 600; }
   article p { max-width: 88%; overflow-wrap: anywhere; padding: 7px 11px; margin: 0; font-size: 14px; background: var(--surface-2); border-radius: 2px var(--r-md) var(--r-md); }

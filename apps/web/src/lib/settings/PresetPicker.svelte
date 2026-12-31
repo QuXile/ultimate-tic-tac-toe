@@ -3,6 +3,7 @@
   import { PRESET_NAME_MAX, presetNameError, type NamedPreset, type Settings } from '@uttt/core';
   import Icon from '../Icon.svelte';
   import { Menu } from '../menu.svelte';
+  import { reveal } from '../motion';
   import { currentPreset } from './presets';
   import { params } from '../params.svelte';
   import { prefs } from '../prefs.svelte';
@@ -82,7 +83,8 @@
   <div class={['tools', { writing: !!editing }]}>
     <button class="trigger" aria-haspopup="menu" aria-expanded={menu.open} title="切换{label} · {current?.name ?? '自定义'}" {disabled}
       bind:this={menu.trigger} onclick={() => menu.toggle()} onkeydown={menu.onKeydown}>
-      <span class="muted">{label}</span><strong class="truncate">{current?.name ?? '自定义'}</strong>
+      <span class="muted">{label}</span>
+      {#key current?.id}<strong class="truncate" in:reveal>{current?.name ?? '自定义'}</strong>{/key}
       <Icon name="down" size={14}/>
     </button>
     <button disabled={!canSave} title={current ? '当前设置已保存' : '保存为新预设'} onclick={() => void edit()}>

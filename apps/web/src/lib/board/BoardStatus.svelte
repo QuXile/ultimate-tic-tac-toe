@@ -1,10 +1,15 @@
 <script lang="ts">
-  import { ordinalOf, routingName } from '@uttt/core';
+  import { routingName } from '@uttt/core';
   import { MediaQuery } from 'svelte/reactivity';
+  import { params } from '../params.svelte';
+  import { analysis } from '../match/analysisView.svelte';
+  import { solved } from '../match/marks';
+  import { aiReading, consequence, gradeText, points, resultText } from '../match/ratingText';
   import { game } from '../game.svelte';
   import { ratings } from '../ai/ratings.svelte';
+  import { pickLabel } from '../decide/rate';
   import { prefs } from '../prefs.svelte';
-  import { playerName } from '../settings/format';
+  import { playerName, targetText } from '../settings/format';
   import Icon from '../Icon.svelte';
   import Mark from '../Mark.svelte';
   import type { BoardNote } from './Board.svelte';
@@ -15,9 +20,23 @@
   const room = game.room;
   const snap = $derived(game.projection);
   const review = $derived(game.reviewing);
-  const preview = $derived(game.previewBoard);
-  const at = $derived(preview?.step ?? snap.archive.cursor);
+  const analyzing = $derived(params.analyzing);
+  const preview = $derived(analyzing ? null : game.previewBoard);
+  const at = $derived(game.previewStep ?? snap.archive.cursor);
+  const previewHint = $derived(game.dragStep === null ? '移开棋谱后恢复' : '松开跳转');
+  const comparing = $derived(analyzing && game.previewStep === null && analysis.comparing);
+  const previewing = $derived(game.previewStep !== null || comparing && analysis.chosen !== analysis.focus);
   const last = $derived(game.rows[at - 1]);
+  const reading = $derived.by(() => {
+    if (!analyzing || !at || game.previewStep !== null || !analysis.selected) return;
+    const { actual } = analysis.selected;
+    const estimate = actual.estimate !== undefined ? points(actual.estimate) : '';
+    const result = solved(actual) && resultText(actual, true, analysis.distances);
+    const verdict = analysis.entry && consequence(analysis.selected, analysis.entry.analysis);
+    if (verdict || result) return [verdict, result].filter(Boolean).join(' · ');
+    const grade = aiReading(analysis.selected);
+    return [estimate || grade ? ['AI', estimate, grade].filter(Boolean).join(' ') : '', result].filter(Boolean).join(' · ');
+  });
   const view = $derived(preview?.view ?? snap.view);
   const destinations = $derived(view.selectable);
   const single = $derived(destinations.length === 1 ? destinations[0] : undefined);
@@ -47,7 +66,7 @@
     return '';
   });
   const detail = $derived.by(() => {
-    if (preview) return '移开棋谱后恢复';
+    if (preview) return previewHint;
     if (snap.displayOutcome) return view.endReason || (game.liveTrial ? '推演结束' : '本局结束');
     if (review) return game.otherBranch ? '分支 ' + game.branchName : '';
     if (game.liveTrial && !room.mayPropose) return '共同推演';
@@ -57,21 +76,47 @@
     if (touch.current && room.controls(snap.current)) return '长按预览去向';
     return single === undefined ? '' : '可选 ' + snap.legal.length + ' 格';
   });
-  const label = $derived(preview ? '预览 ' + at : review ? '回看 ' + at : game.speculating ? '推演 ' + at : at ? '第 ' + at + ' 步' : '开局');
-  const target = $derived(single !== undefined ? ordinalOf(single) + '宫' :
-    destinations.length === snap.grid.boards ? '任意宫' : '可选 ' + destinations.length + ' 宫');
+  const label = $derived(preview ? at ? '预览 ' + at : '预览开局' : review ? '回看 ' + at : game.speculating ? '推演 ' + at : at ? '第 ' + at + ' 步' : '开局');
+  const target = $derived(targetText(destinations, snap.grid.boards).short);
 </script>
 
 <div class="board-status">
   <div class="readout" role="status" aria-atomic="true">
-    {#if message}
+    {#if analyzing}
+      {#if last}
+        <span class={['label', { highlight: comparing }]}>{previewing ? '预览' : comparing ? '对照' : '实着'}</span>
+        <div class="reading">
+          <span class="path">
+            <Mark player={last.player} hollow={last.hollow} inline/>
+            <strong>{comparing ? analysis.label(analysis.focus) : last.text}</strong>
+            {#if game.previewStep === null && analysis.route}
+              <span class="destination">
+                <Icon name="arrow" size={15}/>
+                {#if analysis.route.targets.size}<Mark player={last.player ? 0 : 1} inline/>{/if}
+                <strong>{analysis.route.destination}</strong>
+              </span>
+            {/if}
+          </span>
+          {#if reading && analysis.selected}
+            {const detail = $derived([analysis.route?.effects, reading].filter(Boolean).join(' · '))}
+            <span class="extra truncate" title={detail + ' · ' + gradeText(analysis.selected, prefs.rating)}>{detail}</span>
+          {:else if game.previewStep !== null}
+            <span class="extra truncate">{previewHint}</span>
+          {/if}
+        </div>
+      {:else if game.previewStep === 0}
+        <span class="label">预览开局</span><span>{previewHint}</span>
+      {:else}
+        <span class="truncate">{game.track.max ? '从棋谱选择要分析的落子' : '在「对局」落子后可回看分析'}</span>
+      {/if}
+    {:else if message}
       <Icon name={ratings.asking ? 'hint' : 'info'} size={16}/>
       <span class="truncate" title={message}>{message}</span>
     {:else if note && !preview}
       <span class={['label', { highlight: note.kind !== 'ban' }]}>
         {#if note.kind === 'ban'}<Icon name="ban" size={15}/>禁落
         {:else if note.kind === 'preview'}<Icon name="route" size={15}/>试落
-        {:else}<Icon name="hint" size={15}/>{note.kind === 'tentative' ? '暂选' : '建议'}{/if}
+        {:else}<Icon name="hint" size={15}/>{ratings.pick && room.ratesAllowed ? pickLabel(ratings.pick, prefs.rating) : '建议'}{/if}
       </span>
       <div class="reading">
         <span class="path">
@@ -101,15 +146,22 @@
       </div>
     {/if}
   </div>
-  {#if review}
+  {#if analyzing}
+    {#if analysis.chosen !== analysis.played && game.previewStep === null}
+      <button class="restore" aria-label="棋盘返回实着" onclick={() => analysis.pin()}><Icon name="undo" size={15}/>返回实着</button>
+    {/if}
+  {/if}
+  {#if game.track.cursor < game.track.max}
     <button aria-label="回看时显示未来的落子" aria-pressed={prefs.options.showAhead}
       title={prefs.options.showAhead ? '隐藏这一步之后的落子' : '用浅色显示这一步之后的落子'}
       onclick={() => game.applyOptions({ showAhead: !prefs.options.showAhead })}>
       <Icon name={prefs.options.showAhead ? 'eye' : 'eyeOff'} size={16}/><span>后续落子</span>
     </button>
-    <button class="latest" aria-label="返回当前对局" title={game.otherBranch ? game.liveTrial ? '回到推演' : '回到实战' : '回到最新一步'}
+  {/if}
+  {#if !analyzing && review}
+    <button class="latest" aria-label="棋盘{game.liveLabel}" title={game.liveLabel}
       onclick={() => game.goLive()}><Icon name="latest" size={16}/></button>
-  {:else if !snap.displayOutcome}
+  {:else if !analyzing && !snap.displayOutcome}
     <button aria-label="显示目标宫号" aria-pressed={showTargets}
       title={mapping + ' · 在可选格中显示对方下一手的目标宫号'} onclick={() => showTargets = !showTargets}>
       <Icon name="board" size={15}/><span>目标宫号</span>
@@ -118,7 +170,8 @@
 </div>
 
 <style>
-  .board-status, .readout, .reading, .path, .label, button { display: flex; align-items: center; }
+  .board-status, .readout, .reading, .path, .label, button, .destination { display: flex; align-items: center; }
+  .destination { gap: 5px; }
   .board-status {
     width: var(--bar-width); margin-inline: auto; height: 32px; flex: none; gap: 5px;
     color: var(--fg-2); font-size: var(--fs-sm); line-height: 1.3; white-space: nowrap;
@@ -134,6 +187,12 @@
   .highlight, .readout .highlight :global(svg) { color: var(--accent-strong); background: var(--accent-soft); }
   .extra { color: var(--fg-3); margin-left: 5px; padding-left: 12px; border-left: 1px solid var(--line-strong); }
   button { flex: none; justify-content: center; height: 28px; padding: 0 8px; gap: 6px; border-color: transparent; background: transparent; }
+  .label, button {
+    transition: color var(--quick), background-color var(--dur), border-color var(--dur), opacity var(--dur);
+  }
+  @starting-style {
+    .label, button { opacity: .5; }
+  }
   button[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); }
   button:hover:not(:disabled) { color: var(--accent-strong); background: var(--surface); border-color: var(--line); }
   .latest { width: 30px; padding: 0; }
@@ -146,7 +205,10 @@
   }
   @container (max-width: 410px) {
     button span, .label :global(svg) { display: none; }
-    button { width: 30px; }
+    button:not(.restore) { width: 30px; }
+    .restore { padding-inline: 5px; }
+    .restore :global(svg), .destination :global(.mark) { display: none; }
+    .destination { gap: 2px; }
   }
   @container (max-width: 325px) {
     .label { min-width: 46px; padding-inline: 3px; font-size: 11px; }

@@ -7,7 +7,7 @@ import { infer, neuralSearch } from './search';
 import { evaluateNeural } from './evaluate';
 import { GRAPH_WIDTH, graphEncoder, type Predictor } from './graph';
 
-it('长方形棋盘区分所属宫与指向宫，跨宫计分不会重复宫内连线', () => {
+it('长方形棋盘区分所属宫与指向宫，宫间计分不会重复宫内连线', () => {
   const state = rule.create({
     ...scoring, cols: 2, rows: 3, k: 2, crossWeight: 1,
     firstBoards: '*', firstCells: '2x3:3,0,0,0,0,0', routing: '2x3:6,6,1,1,1,1',

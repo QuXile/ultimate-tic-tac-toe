@@ -17,7 +17,6 @@ import { now, Reply, readDistance, reviewSearch, searchMemory } from './wasm';
 export type SolverReply = Proof & { trail?: Uint8Array };
 
 interface EstimateOptions {
-  weakOnly?: boolean;
   distances?: boolean;
   recheck?: number;
 }
@@ -73,12 +72,20 @@ function average(values: Probabilities[]): Probabilities {
 
 export async function estimateMoves(s: Position, settings: Settings, method: RatingMethod, deadline = 0,
     seed = randomUint32(), load?: ModelLoader, options: EstimateOptions = {}): Promise<Estimates> {
+  const started = now();
   const job = prepare(s, method.engine === 'mcts' || method.symmetric, seed, deadline, options);
   if (method.engine === 'gnn') {
     if (!load) throw Error('当前环境无法加载模型。');
-    return neuralMoves(job, method, await load(method.model, gameRule, settings));
+    await neuralMoves(job, method, await load(method.model, gameRule, settings));
+  } else simulateMoves(job, method, settings);
+  for (const { ids } of job.candidates) if (ids.length > 1) {
+    for (const id of ids) {
+      const value = job.result.values[id];
+      if (value) value.representative = ids[0]!;
+    }
   }
-  return simulateMoves(job, method, settings);
+  job.result.elapsedMs = now() - started;
+  return job.result;
 }
 
 function prepare(s: Position, symmetric: boolean, seed: number, deadline: number, options: EstimateOptions) {
@@ -87,32 +94,40 @@ function prepare(s: Position, symmetric: boolean, seed: number, deadline: number
   const source = s.ply ? s : { ...s, nextBoard: null, opening: null };
   const orbits = groups(s, source);
   const moves = symmetric ? orbits : orbits.flat().map(m => [m]);
-  const candidates = moves.map(group => ({
-    ids: group.map(m => cellIndex(grid, m.board, m.cell)), state: commonRules.apply(s, grid, group[0]!),
-  }));
-  const rng = createRng(seed);
   const result: Estimates = { values: [], units: 0, weakUnits: 0 };
+  // 生成后继时就收齐一步终局。即使时限不足以完成第一轮也可提交这些证明。
+  const candidates = moves.map(group => {
+    const ids = group.map(m => cellIndex(grid, m.board, m.cell));
+    const state = commonRules.apply(s, grid, group[0]!);
+    const end = state.settled;
+    if (end && end.kind !== 'aborted') {
+      const value = end.kind === 'draw' ? .5 : Number(end.winner === p);
+      for (const id of ids) (result.proven ??= [])[id] = [value, 1];
+    }
+    return { ids, state };
+  });
+  const rng = createRng(seed);
+  const timeout = () => { result.stop = 'time'; return result; };
   if (orbits.length === 1 && orbits[0]!.length > 1) result.equivalent = true;
   const score = (r: Probabilities) => r[2 * p]! + r[1] / 2;
 
-  return { s, grid, candidates, rng, result, score, deadline, options };
+  return { s, grid, candidates, rng, result, score, deadline, options, timeout };
 }
 
 async function neuralMoves(job: ReturnType<typeof prepare>, method: RatingMethod & { engine: 'gnn' }, net: Predictor) {
-  const { s, grid, candidates, rng, result, score, deadline, options: { weakOnly, distances, recheck } } = job;
+  const { s, grid, candidates, rng, result, score, deadline, options: { distances, recheck } } = job;
   const encode = graphEncoder(s);
   const started = now();
-  const search = method.visits > 0 && !weakOnly;
+  const search = method.visits > 0;
   const roots = [];
   let buffer: Float32Array | undefined;
   const initial: Estimates['values'] = [];
   for (const { state, ids } of candidates) {
-    if (deadline && now() >= deadline) return result;
+    if (deadline && now() >= deadline) return job.timeout();
     let rates: Probabilities;
     const end = state.settled;
     if (end) {
       rates = end.kind !== 'win' ? [0, 1, 0] : end.winner ? [0, 0, 1] : [1, 0, 0];
-      for (const id of ids) (result.proven ??= [])[id] = [score(rates), 1];
     } else {
       const graph = encode(state, gameRule.legal(state, grid), buffer);
       buffer = graph.nodes;
@@ -132,19 +147,22 @@ async function neuralMoves(job: ReturnType<typeof prepare>, method: RatingMethod
 
   // 同一棵树在半程读数，完整保留初看。各候选只发布共同完成的最深一轮。
   const available = deadline ? 1 + Math.floor((deadline - now()) * .8 / Math.max(.1, now() - started)) : method.visits;
-  const limit = recheck ?? Math.min(method.visits, available);
-  if (limit < 4) return result;
+  // 首轮可能包含编码器和模型预热。至少尝试一轮应手，能否发布仍由实际时限和整轮完成情况决定。
+  const limit = recheck ?? Math.min(method.visits, Math.max(2, available));
+  if (limit < method.visits) result.stop = 'short';
+  // 限时下至少走到第一层应手。第一访复用根预测，不能单独当成引导搜索的结果。
+  if (limit < 2) return result;
   const probe = Math.floor(limit / 2);
   const complete = initial.slice(), partial = initial.slice();
   let finished = true;
   for (const { state, ids, prediction } of roots) {
     const left = deadline ? deadline - now() : 0;
-    if (deadline && left <= 0) return result;
+    if (deadline && left <= 0) return job.timeout();
     const r = await neuralSearch(gameRule, state, net, {
       mode: 'evaluate', limit, probe, distances, initialPrediction: prediction,
       timeLimitMs: left, exploration: method.exploration, temperature: 0, rng,
     }, encode);
-    if (!r.probe) return result;
+    if (!r.probe) return job.timeout();
     if (!r.proven && r.visits < limit) finished = false;
     const first = score(r.probe), second = score(r.probabilities);
     for (const id of ids) {
@@ -153,50 +171,61 @@ async function neuralMoves(job: ReturnType<typeof prepare>, method: RatingMethod
       complete[id] = { ...initial[id], rates: r.probabilities, estimate: second, first, second };
     }
   }
+  if (!finished && probe === 1) return job.timeout();
   result.units = finished ? limit : probe;
+  if (!finished) result.stop = 'time';
   result.values = finished ? complete : partial;
   return result;
 }
 
 function simulateMoves(job: ReturnType<typeof prepare>, method: RatingMethod & { engine: 'mcts' }, settings: Settings) {
-  const { grid, candidates, rng, result, score, deadline, options: { weakOnly, recheck } } = job;
+  const { grid, candidates, rng, result, score, deadline, options: { recheck } } = job;
   const calibration = calibrationFor({ settings }, method.strategy);
   const pass = (n: number) => {
     const rates: Probabilities[] = [], corrected: Probabilities[] = [], costs: number[] = [];
     for (const { state, ids } of candidates) {
       searchControl.check();
       const left = deadline ? deadline - now() : 0;
-      if (deadline && left <= 0) return;
+      if (deadline && left <= 0) { job.timeout(); return; }
       const r = estimateWinRateMcts(gameRule, grid, state, {
         budget: { strategy: method.strategy, playouts: n, timeLimitMs: left }, rng: createRng(rng.int(2 ** 32)),
       });
-      if (r.truncated) return;
+      if (r.truncated) { job.timeout(); return; }
       const raw: Probabilities = [winRateOf(r, 0), drawRateOf(r), winRateOf(r, 1)];
       const adjusted = calibrateMcts(r, state.ply, calibration);
       for (const id of ids) {
         rates[id] = raw;
         if (adjusted) corrected[id] = adjusted;
         if (!r.decided && r.elapsedMs >= 4) costs[id] = r.elapsedMs / r.playouts;
-        if (r.decided) (result.proven ??= [])[id] = [score(raw), 1];
       }
     }
     return { rates, corrected, costs };
   };
 
   if (recheck) return verify(recheck / 2);
+  const minimum = 128, allowance = .75;
   let weak = method.weakIterations;
   let budget = method.iterations;
   // 限时下先用完整的一轮估计吞吐量。预留大部分时间给两轮复查，测量本身也计入上限。
-  if (deadline && !weakOnly) {
-    const t = now(), sample = 16;
+  if (deadline) {
+    // 大量候选时，先用短探测估计全表成本，避免基准占满本步预算。
+    const t = now(), sample = candidates.length > 64 ? 4 : 16;
     const trial = pass(sample);
     if (!trial) return result;
+    const remaining = (deadline - now()) * sample / Math.max(.1, now() - t);
+    budget -= sample;
+    // 短预算直接做两组等量的独立比较，不另设妙手基准。若重新分两组反而更短，
+    // 已经覆盖全表的探测就是第一组，第二组换随机流、用同样的次数。
+    if (remaining * allowance < minimum + 16) {
+      result.stop = 'short';
+      const n = Math.floor(Math.min(budget, remaining * allowance) / 2);
+      if (n <= sample) return verify(sample, trial);
+      return verify(n);
+    }
     result.weakUnits = sample;
     result.values = trial.rates.map(rates => ({ rates, weak: score(rates), impressions: [score(rates)] }));
-    const remaining = (deadline - now()) * sample / Math.max(.1, now() - t);
-    if (remaining < sample) return result;
-    weak = Math.min(weak, Math.max(sample, Math.floor(remaining / 4)));
-    budget -= sample;
+    const opening = Math.min(remaining / 4, remaining - minimum / allowance);
+    weak = Math.min(weak, Math.max(16, Math.floor(opening)));
   }
   const start = now();
   const rounds: Probabilities[][] = [];
@@ -211,16 +240,16 @@ function simulateMoves(job: ReturnType<typeof prepare>, method: RatingMethod & {
     const mean = average(samples);
     return { rates: mean, weak: score(mean), impressions: samples.map(score) };
   });
-  if (weakOnly) return result;
 
   const left = budget - weak;
   // 两次复查使用独立随机流。
-  const available = deadline ? Math.floor((deadline - now()) * weak / Math.max(.1, now() - start) * .75) : left;
-  if (available < 128) return result;
+  const capacity = deadline ? (deadline - now()) * weak / Math.max(.1, now() - start) : left;
+  const available = deadline ? Math.floor(Math.max(capacity * allowance, capacity >= minimum ? minimum : 0)) : left;
+  if (available < left) result.stop = 'short';
+  if (available < 16) return result;
   return verify(Math.floor(Math.min(left, available) / 2));
 
-  function verify(n: number) {
-    const first = pass(n);
+  function verify(n: number, first = pass(n)) {
     if (!first) return result;
     const second = pass(n);
     result.units = second ? n * 2 : n;

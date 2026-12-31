@@ -21,8 +21,12 @@
     "check:web": "pnpm --filter @uttt/web check",
     "verify": "node packages/core/native/build.mjs --check && pnpm typecheck && pnpm check:web && pnpm test && node --test packages/core/training/native.test.mjs && pnpm --filter @uttt/web exec vite build --mode lan",
     "report": "node apps/web/bench/report.mjs",
+    "bench:openings": "node apps/web/bench/openings.mjs",
     "tune": "node apps/web/bench/duel.mjs",
     "bench:model": "node apps/web/bench/models.mjs",
+    "bench:review": "node apps/web/bench/review-timing.mjs",
+    "bench:quality": "node apps/web/bench/review-timing.mjs --quality",
+    "bench:rooms": "node apps/web/bench/room-search.mjs",
     "ai": "node packages/core/training/cli.mjs",
     "games": "node packages/core/training/cli.mjs games",
     "dataset": "node packages/core/training/cli.mjs prepare"

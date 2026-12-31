@@ -1,10 +1,28 @@
-import { GRADE_NAMES, LOSS_LIMITS, type Assessment, type RatingCandidate } from '@uttt/core';
-import { distanceLabel, drawSummary, separateLength } from '../decide/distance';
+import {
+  CALIBRATION_MAX, CALIBRATION_MIN, formatCount, LOSS_LIMITS,
+  type Assessment, type Settings, type RatingAnalysis, type RatingCandidate, type calibrationFor,
+} from '@uttt/core';
+import { hasSteps } from '../ai/ratingSettings';
+import { distanceCode, distanceLabel, drawSummary, separateLength } from '../decide/distance';
 import type { RatedStep } from '../ai/ratings.svelte';
+import { aiLabel, aiMark, aiSymbol, tempoMark, solved, resultNames } from './marks';
+import type { GradeChange } from '../ai/gradeHistory';
 
 export function points(score?: number) {
   if (score === undefined) return '—';
   return score > 0 && score < .0005 ? '<0.1' : (score * 100).toFixed(1);
+}
+
+export function calibrationText(analysis: RatingAnalysis, step: number, method: ReturnType<typeof calibrationFor>) {
+  const count = analysis.choices.filter(c => c.rawRates).length;
+  if (count) return count + ' / ' + analysis.choices.length + ' 个落点已校准';
+  if (!method) return '当前规则或策略不适用';
+  if (method === 'scoring' && step < 7) return '宫内连线从第 7 步开始';
+  if (!analysis.units) return '未完成复查';
+  const attempts = analysis.choices.some(c => c.first !== undefined && c.second === undefined) ? analysis.units : analysis.units / 2;
+  if (attempts < CALIBRATION_MIN) return '每轮不足 ' + formatCount(CALIBRATION_MIN) + ' 次';
+  if (attempts > CALIBRATION_MAX) return '每轮超过 ' + formatCount(CALIBRATION_MAX) + ' 次';
+  return '本轮无适用的模拟结果';
 }
 
 export function lossText(loss: number) {
@@ -12,11 +30,53 @@ export function lossText(loss: number) {
   return end ? '<' + end : points(loss);
 }
 
-export function assessmentLoss(entry: Assessment) {
+export function assessmentLoss(entry: Pick<Assessment, 'loss'>) {
   if (entry.loss === null) return '—';
-  if (typeof entry.loss === 'object') return '≥' + entry.loss.low * 100;
-  const text = lossText(entry.loss);
-  return entry.exact || text.startsWith('<') ? text : '≈' + text;
+  return typeof entry.loss === 'object' ? '≥' + entry.loss.low * 100 : lossText(entry.loss);
+}
+
+const changedAfter = {
+  check: 'AI 复查', initial: '更新初评', refresh: '重新估算',
+};
+
+export function changeText(change: GradeChange) {
+  return changedAfter[change.source] + '后，实着从「' + aiLabel(change.from) + '」改为「' + aiLabel(change.to) + '」。';
+}
+
+// 只有下界严格超过其他所有上界，才能排除尚未查明的并列。
+export function uniqueSave({ actual }: Pick<Assessment, 'actual'>, { choices }: RatingAnalysis) {
+  return choices.length > 1 && actual.low >= .5 && choices.every(c => c.id === actual.id || c.high < actual.low);
+}
+
+// 逐一核对并列首选，AI 分数相同的候选可能有不同的证明。未分档时没有 AI 首选。
+export function conflictChoice({ ai, analysis: { choices } }: Pick<RatedStep, 'ai' | 'analysis'>) {
+  if (!ai) return;
+  const top = choices.find(c => c.id === ai.leader)?.estimate;
+  if (top === undefined) return;
+  const guaranteed = choices.reduce((best, c) => Math.max(best, c.low), 0);
+  return choices.find(c => c.estimate === top && c.high < guaranteed);
+}
+
+export function conflict({ ai }: Assessment, analysis: RatingAnalysis) {
+  return !!conflictChoice({ ai, analysis });
+}
+
+function lostOutcome({ actual, loss }: Assessment) {
+  if (!loss) return '';
+  if (typeof loss === 'object') return '至少损失 ' + loss.low * 100 + ' 分';
+  if (loss === 1) return '胜转负';
+  return actual.low === .5 ? '错失胜局' : '错失和棋';
+}
+
+export function consequence(entry: Assessment, analysis: RatingAnalysis): string {
+  const { actual, grade, loss } = entry;
+  if (grade === 'forced') return '唯一合法着';
+  if (entry.aiReason === 'symmetric') return '对称等价';
+  if (entry.reason === 'equal') return actual.low === 1 ? '全部必胜' : actual.low === 0 ? '全部必负' : '全部必和';
+  if (loss !== 0) return lostOutcome(entry);
+  if (uniqueSave(entry, analysis)) return actual.low === 1 ? '唯一胜着' : actual.exact ? '唯一保和' : '唯一不败';
+  if (!actual.exact) return '已证最优';
+  return actual.low === 1 ? '保持胜势' : '守住和棋';
 }
 
 export function outcome(c: RatingCandidate) {
@@ -24,12 +84,15 @@ export function outcome(c: RatingCandidate) {
   return c.low === 1 ? '胜' : c.low === 0 ? '负' : '和';
 }
 
-export function resultText(c: RatingCandidate, compact = false) {
+export function resultText(c: RatingCandidate, compact = false, distances = true) {
   const label = outcome(c);
   if (!c.exact) return label;
+  if (!distances) return '必' + label;
+  const code = compact && distanceCode(c.low, c.steps);
+  if (code) return code;
   const length = distanceLabel(c.steps, 0, compact);
   if (!length) return '必' + label;
-  if (separateLength(c.steps)) return compact ? '和 · ' + length : '必和 · ' + length;
+  if (separateLength(c.steps)) return compact ? length : '必和 · ' + length;
   return length + label;
 }
 
@@ -37,23 +100,34 @@ export function tempoLabel(entry: Assessment) {
   return entry.tempo === 'fastest' ? '最快胜' : entry.tempo === 'longest' ? '最长抵抗' : '';
 }
 
-export function isKeyMove(entry: Assessment) {
-  return !!entry.tempo || entry.brilliant || entry.grade === 'mistake' || entry.grade === 'blunder';
+export function checkText(entry: Assessment) {
+  if (!entry.ai?.checks) return '';
+  const [a, b] = entry.ai.checks;
+  const low = Math.min(a, b) * 100 + 1e-9, high = Math.max(a, b) * 100 + 1e-9;
+  const crossed = LOSS_LIMITS.filter(limit => low < limit && limit <= high);
+  return crossed.length ? '本轮复核跨过 ' + crossed.join('、') + ' 分的分档线。' : '';
 }
 
-export function certainty(entry: Assessment) {
-  const { actual, exact, grade } = entry;
-  const rating = exact ? '评级已证' : grade === 'unrated' ? '' : 'AI 估计';
-  const result = actual.low > 0 || actual.high < 1 ? (exact ? '' : '已证') + (actual.exact ? '必' : '') + outcome(actual) : '结果未定';
-  return [rating, result, actual.propagated && '含反推'].filter(Boolean).join(' · ');
-}
-
-export function gradeText(entry: Assessment) {
-  const detail = entry.loss === null ? '' : '损失 ' + assessmentLoss(entry) + ' 分';
-  const steps = entry.actual.steps;
-  const length = typeof steps === 'object' && 'draws' in steps ? drawSummary(steps) : distanceLabel(steps);
-  const label = entry.grade === 'unrated' ? '评级未定' : GRADE_NAMES[entry.grade];
-  return [label, entry.brilliant && '妙手', tempoLabel(entry), certainty(entry), detail, length].filter(Boolean).join(' · ');
+export function gradeText(entry: Assessment, settings?: Settings) {
+  const { actual, ai } = entry;
+  const symbol = aiSymbol(entry);
+  const result = solved(actual);
+  const distances = !settings || hasSteps(settings);
+  const steps = distances && actual.steps;
+  const code = steps && actual.exact && distanceCode(actual.low, steps);
+  const length = steps && (typeof steps === 'object' && 'draws' in steps ? drawSummary(steps) : distanceLabel(steps));
+  const label = symbol === 'missing' ? 'AI 估分未完成' :
+    symbol === 'forced' || symbol === 'symmetric' ? aiLabel(symbol) : symbol && 'AI ' + aiLabel(symbol);
+  return [
+    label, entry.reason === 'equal' && '所有落点同结果',
+    actual.estimate !== undefined && '估分 ' + points(actual.estimate),
+    ai && 'AI 损失 ' + lossText(ai.loss) + ' 分', ai?.unstable && '估分有波动',
+    result && '求解' + resultNames[result] + (code ? ' ' + code + '（含本手）' : ''),
+    result && actual.propagated && '含反推', !code && length,
+    tempoMark(entry, settings) && tempoLabel(entry),
+    typeof entry.loss === 'number' && (entry.loss ? lostOutcome(entry) : '已证最优'),
+    entry.loss !== null && '求解损失 ' + assessmentLoss(entry) + ' 分',
+  ].filter(Boolean).join(' · ');
 }
 
 export function stepEvidence(c: RatingCandidate, distances: boolean, solving: boolean) {
@@ -65,38 +139,77 @@ export function stepEvidence(c: RatingCandidate, distances: boolean, solving: bo
     return c.low === .5 ? '尚未确定保和需要多少步，也未判明步数是否唯一。' : '胜负已定，尚未确定需要多少步。';
   }
   if (typeof d === 'object' && 'draws' in d) return drawSummary(d);
-  if (c.low === .5) return '所有保和路线均为 ' + d + ' 步，含本手。';
+  if (c.low === .5) return '从此着保和共需 ' + d + ' 步，含本手。';
   const length = typeof d === 'number' ? '恰好 ' + d : !d.upper ? '至少 ' + d.lower
     : d.lower <= 1 ? '至多 ' + d.upper : d.lower + '～' + d.upper;
   return '胜方尽快取胜、负方尽量拖延时，' + length + ' 步结束，含本手。';
 }
 
-export function firstChoice({ actual, analysis }: Pick<RatedStep, 'actual' | 'analysis'>) {
-  if (actual.weak === undefined) return;
-  const rival = analysis.choices.reduce((a, b) => (a.weak ?? -1) >= (b.weak ?? -1) ? a : b);
-  return rival.weak! > actual.weak ? rival : undefined;
+export function aiReading(entry: Assessment) {
+  const symbol = aiSymbol(entry);
+  return symbol === 'missing' ? '未完成' : aiLabel(symbol);
 }
 
-export function explanation(entry: Assessment, analysis: RatedStep['analysis']) {
-  const { grade, exact, reason, actual, best, loss } = entry;
-  if (entry.tempo === 'fastest') return '能以最少步数确保获胜。其他必胜着也不扣分。';
-  if (entry.tempo === 'longest') return '所有走法都必负。此着能让对方最晚取胜，不计入平均损失。';
-  if (grade === 'forced') return '只有一个合法落点，不计入平均损失。';
-  if (reason === 'equal') return '所有合法落点都' + (actual.score === .5 ? '能保和' : actual.score ? '能获胜' : '会落败') + '，不计入平均损失。';
+// 先报能从界限确定的改走方向。其它情况只引用同轮 AI 的比较。
+export function takeaway(entry: Assessment, analysis: RatingAnalysis, label: (id: number) => string, settings?: Settings) {
+  const { actual, ai, best, loss } = entry;
+  if (entry.grade === 'forced') return '只有这一处可以落子';
+  if (entry.aiReason === 'symmetric') return '所有合法落点对称等价';
+  if (tempoMark(entry, settings)) {
+    const win = entry.tempo === 'fastest';
+    const prefix = entry.reason !== 'equal' ? '' : win ? '所有落点都能赢，' : '所有落点都必负，';
+    const times = analysis.choices.filter(c => c.score === actual.score).map(c => c.steps);
+    const tied = times.filter(d => d === actual.steps).length;
+    if (tied > 1) return prefix + (win ? tied + ' 个落点并列最快' : '有 ' + tied + ' 种走法能抵抗最久');
+    // 区间足以证明快慢，也未必知道差几步。只有同结果的步数都已确定才比较差值。
+    if (times.length > 1 && times.every(d => typeof d === 'number')) {
+      const gap = Math.abs(times[0]! - times[1]!);
+      return (prefix || '与其他胜着相比，') + (win ? '这步至少快 ' : '这步至少多撑 ') + gap + ' 步';
+    }
+    return prefix + (win ? '这步能最快取胜' : '这步能抵抗最久');
+  }
+  if (entry.reason === 'equal') return '所有落点的胜负和结果相同';
+  if (loss && best) {
+    // 综合建议可能优先尝试尚未证实的高估分落点，说明中的保和或必胜只能引用已证下界。
+    const safe = analysis.choices.reduce((a, b) => b.low > a.low ? b : a, best);
+    const only = uniqueSave({ actual: safe }, analysis);
+    const action = safe.low === 1 ? '取胜' : '保和';
+    const favorite = ai?.loss === 0 && analysis.choices.every(c => c === actual || c.estimate !== actual.estimate);
+    const conflict = !favorite ? '' : actual.high === 0 ? 'AI 首选必负，' : actual.exact ? 'AI 首选只能和棋，' : 'AI 首选无法取胜，';
+    return conflict + (only ? '只有' : '') + label(safe.id) + '能' + action;
+  }
+  if (entry.exact) {
+    if (uniqueSave(entry, analysis)) {
+      const unique = actual.low === 1 ? '只有这步能取胜' : '只有这步能保和';
+      return ai?.loss ? unique + '，AI 另有首选' : unique;
+    }
+    return '已证实没有更好的走法';
+  }
+  if (actual.high === 0) return '此着必负，其他落点尚未判明';
+  if (actual.low === .5) return actual.exact ? '能保和，其他落点仍可能赢' : '至少能保和，仍有可能赢';
+  if (actual.high === .5) return '此着无法取胜，保和仍有可能';
+  const mark = aiMark(entry);
+  if (mark === 'brilliant') return 'AI 复查后，这步从落后反超为唯一首选';
+  if (mark === 'critical') return '两次复核中，这步都领先其他落点至少 10 分';
+  if (ai) return ai.loss ? 'AI 首选' + label(ai.leader) : '本轮 AI 给此着的估分最高';
+  return entry.aiReason === 'flat' ? '所有候选的 AI 估分相同' : '尚未完成一轮估算';
+}
+
+export function explanation(entry: Assessment, analysis: RatedStep['analysis'], settings?: Settings) {
+  const { grade, ai, exact, reason, actual, loss } = entry;
+  const tempo = tempoMark(entry, settings);
+  if (tempo === 'fastest') return '能以最少步数确保获胜。其他必胜着也不扣分。';
+  if (tempo === 'longest') return '所有走法都必负。此着能让对方最晚取胜，不计入求解平均损失。';
+  if (grade === 'forced') return '只有一个合法落点，不计入求解平均损失。';
+  if (reason === 'equal') return '所有合法落点都' + (actual.score === .5 ? '能保和' : actual.score ? '能获胜' : '会落败') + '，不计入求解平均损失。';
   if (grade === 'unrated' && actual.high === 0)
     return '此着必负，尚未证明其他走法能保和。若所有走法都必负，则属于同结果。';
   if (grade === 'unrated' && actual.exact && actual.low === .5)
     return '此着能保和。若另有必胜着，损失 50 分。若无人能强制取胜，此着也是最佳选择。';
   if (reason === 'shallow') return '复查未全部完成，暂不计分。可增加用时再分析。';
-  if (reason === 'symmetric') return '所有合法落点经旋转或镜像后局面相同。胜和负尚未证实，不计入平均损失。';
+  if (reason === 'symmetric') return '所有合法落点经旋转或镜像后局面相同。胜和负尚未证实，不计入求解平均损失。';
   if (reason === 'flat') return '可比较落点的估分相同，暂时无法区分优劣。';
-  if (reason === 'unstable') return '两次复查的损失分歧较大。可以增加计算量再试。';
-  if (reason === 'conflict') return '现有估分和证明不足以可靠比较此着与首选，暂不计分。';
-  if (reason === 'incomplete') return '尚未完成可比较的分析。可增加用时或调整计算上限。';
-  if (entry.brilliant) {
-    const rival = firstChoice({ actual, analysis })!;
-    return '初看落后首选 ' + points(rival.weak! - actual.weak!) + ' 分，' + (exact ? '求解' : '复查') + '后反超，成为唯一最佳。';
-  }
+  if (reason === 'incomplete') return '还没有算完所有落点。可增加用时再分析。';
   if (exact && loss) {
     if (typeof loss === 'object') return actual.exact
       ? '别处至少能保和，此着必负。若存在必胜着，损失 100 分，否则损失 50 分。'
@@ -114,9 +227,12 @@ export function explanation(entry: Assessment, analysis: RatedStep['analysis']) 
     if (open) return '此着已确定最优，其他落点仍可能与它并列。';
     return actual.low === 1 ? '只有这一步能确保获胜。' : '只有这一步能保和。';
   }
-  if (!loss) {
-    if (actual.exact && actual.low === .5) return '此着可以保和，暂列首选。若其他落点能确保获胜，此着将损失 50 分。';
-    return '本次估算中，此着得分最高。进一步搜索可能改变排序。';
-  }
-  return 'AI 估计首选 ' + points(best?.estimate) + ' 分，此着 ' + points(actual.estimate) + ' 分。';
+  if (actual.low === .5) return '此着至少能保和，仍有可能取胜。';
+  if (actual.high === .5) return '此着无法取胜，能否保和还需继续求解。';
+  const mark = aiMark(entry);
+  if (mark === 'brilliant') return 'AI 复查后，此着由明显落后反超为唯一首选。';
+  if (mark === 'critical') return 'AI 估分及两次复核均领先所有其他落点至少 10 分。';
+  if (ai?.unstable) return '两次复查的分差波动较大，可以继续深入。';
+  if (ai?.loss === 0) return '本轮 AI 给此着的估分最高。';
+  return ai ? '此着比 AI 首选低 ' + lossText(ai.loss) + ' 分。' : '还没有算完所有落点。';
 }

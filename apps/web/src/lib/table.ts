@@ -1,10 +1,10 @@
 import {
   atBranchEnd, branchLength, outcomeAt, ruleById, snapshotOf, STORAGE_PREFIX,
-  type Archive, type SessionProgress, type RuleInfo, type Position, type Snapshot,
+  type SessionProgress, type RuleInfo, type Position, type Snapshot,
 } from '@uttt/core';
 
 export interface TableFrame {
-  readonly live: Archive;
+  readonly live: SessionProgress;
   readonly base: Snapshot<Position>;
   readonly displayOutcome: Snapshot<Position>['outcome'];
   readonly info: RuleInfo | null;
@@ -19,7 +19,7 @@ export function tableFrame(game: SessionProgress, cursor: number | null = null, 
   const base = other ? { ...snap, reviewing: true, clockMs: snap.stepThinkingMs ?? 0 } : snap;
   const displayOutcome = !other && atBranchEnd(base.archive) ? game.outcome
     : outcomeAt(rule, base.archive, base.grid, base.display, base.archive.cursor);
-  return { live, base, displayOutcome, info: rule.info?.(base.display, base.grid, displayOutcome) ?? null };
+  return { live: game, base, displayOutcome, info: rule.info?.(base.display, base.grid, displayOutcome) ?? null };
 }
 
 export function sameRound(code: string, round: number, activeId: string | null): boolean {

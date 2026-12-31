@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatCount, type WinRateBudget } from '@uttt/core';
   import { fairnessViewOf, percentages, predictionLabel } from '../decide/rate';
+  import { MIN_OPENING_SAMPLES, openingResult } from '../decide/opening';
   import { prefs } from '../prefs.svelte';
   import type { AnalysisSnapshot } from '../ai/fairness';
   import AnalysisPanel from './AnalysisPanel.svelte';
@@ -25,11 +26,14 @@
               {:else}
                 {const point = $derived(report.points[0])}
                 {const n = $derived(point?.tally.playouts ?? 0)}
-                {const result = $derived(n >= 30 ? point!.tally : point?.prediction)}
-                {#if result}
-                  <span class="compact"><RateBar rate={percentages(result)}/></span>
-                {:else}
-                  <span>{report.state === 'paused' ? '已暂停' : n ? `已对弈 ${n} 局` : fairnessViewOf(report, prefs.options.fairnessBudget).statusText}</span>
+            {const result = $derived(openingResult(point))}
+            {#if result && ('probabilities' in result || n >= MIN_OPENING_SAMPLES || report.state === 'complete')}
+              {#if report.state === 'paused'}<Icon name="pause" size={13}/><span class="sr-only">已暂停</span>{/if}
+              <span class="compact" title={'probabilities' in result ? '模型预测' : budget.movePlayouts || budget.neural ? '逐手对弈' : '快速模拟'}>
+                <RateBar smooth rate={percentages(result)}/>
+              </span>
+            {:else}
+              <span>{report.state === 'paused' ? '已暂停' : n ? (budget.movePlayouts || budget.neural ? `已对弈 ${n} 局` : `已模拟 ${n} 次`) : fairnessViewOf(report, budget).statusText}</span>
                 {/if}
               {/if}
             </span>
@@ -58,7 +62,7 @@
         {#if prediction?.opening}
           {prediction.visits > 1 ? `比较了 ${prediction.visits} 种首步，按先手预计得分最高的落点显示。` : '可选首步只有一种或彼此等价。'}
         {/if}
-        {verify ? '预测未计入对弈统计。' : '可用逐手对弈验证。'}
+        {verify ? '未满 ' + MIN_OPENING_SAMPLES + ' 局时，摘要显示预测。预测未计入对弈统计。' : '可用逐手对弈验证。'}
       </p>
     {/if}
     {#if !neural || verify}
@@ -67,7 +71,7 @@
         {#if view.comparison?.leader !== undefined}<Mark inline player={view.comparison.leader}/>{/if}
         {view.comparison?.text ?? (report.state === 'paused' ? '已暂停评估' : view.statusText)}
       </p>
-      <RateBar {empty} rate={view.reading}/>
+      <RateBar smooth {empty} rate={view.reading}/>
       <div class="counts tone-note">
         {#each view.rows as row}
           <span title={row.pillTip}>{row.count} {duel ? '局' : '次'}</span>

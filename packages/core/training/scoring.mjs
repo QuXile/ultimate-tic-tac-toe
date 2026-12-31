@@ -204,7 +204,7 @@ export function summary(db, rule) {
   const s = db.prepare(`SELECT count(*) n, sum(data->>'winner' = 0) x, sum(data->>'winner' = 1) o,
     count(DISTINCT data->>'openingState') starts, count(DISTINCT data->>'$.moves[0]') cells FROM games`).get();
   const spanning = rule === 'cross-lines';
-  console.log(spanning ? '跨宫连线，先胜 / 和 / 后胜' : '宫内连线，先胜 / 和 / 后胜', s.x, '/', s.n - s.x - s.o, '/', s.o,
+  console.log(spanning ? '宫间连线，先胜 / 和 / 后胜' : '宫内连线，先胜 / 和 / 后胜', s.x, '/', s.n - s.x - s.o, '/', s.o,
     '· 首手覆盖', s.cells + '/81 · 六手对称局面', s.starts);
   if (spanning) {
     const { paths, uniqueD4 } = db.prepare(`SELECT count(DISTINCT data->>'moves') paths,

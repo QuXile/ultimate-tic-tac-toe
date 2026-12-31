@@ -90,7 +90,10 @@ function evaluation(prefix: 'fairness' | 'heatmap') {
       ? { ...policy, playouts: 2, timeLimitMs: 0, movePlayouts: Number(s[strength]) }
       : { ...policy, playouts: Number(s[batch.key]), timeLimitMs: 0 };
   }
-  return { engine, enabled, method, search, model, strategy, all, fields, tolerance, budget };
+  return {
+    engine, enabled, method, search, model, strategy, all, fields, tolerance, budget,
+    movePlayouts: strength, visits: verification, exploration: explore,
+  };
 }
 
 export const EVALUATIONS = { fairness: evaluation('fairness'), heatmap: evaluation('heatmap') };

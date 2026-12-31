@@ -61,9 +61,11 @@ export class PrivateRoom {
       case 'pause': return game.pause();
       case 'move':
       case 'forkMove':
+      case 'trialMove':
       case 'substitute': {
         const move = { board: asBoardId(command.board), cell: asCellId(command.cell) };
-        if (command.action === 'forkMove') return game.forkMove(move, command.branch, command.at);
+        if (command.action === 'forkMove' || command.action === 'trialMove')
+          return game.forkMove(move, command.branch, command.at, command.action === 'trialMove');
         return command.action === 'move' ? game.play(move, command.from) : game.substitute(move, command.fork);
       }
       case 'note': return game.setNote(command.step - 1, command.text, command.branch);

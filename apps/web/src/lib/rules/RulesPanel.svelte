@@ -7,6 +7,7 @@
   import { settingsEqual } from '../settings/format';
   import { prefs } from '../prefs.svelte';
   import { params } from '../params.svelte';
+  import { reveal } from '../motion';
   import FairnessMeter from './FairnessMeter.svelte';
   import Icon from '../Icon.svelte';
   import OpeningField from './OpeningField.svelte';
@@ -53,6 +54,7 @@
   const lengths = $derived((owns ? ['crossK', 'macroK'] : ['crossK']).map(size));
   const ownership = rule.settings().filter(d => d.key === 'ownership');
   let ownershipGroup: HTMLElement;
+  let conditions: WinConditions;
   let separate = $state(false);
   const split = $derived(draft['banX'] !== draft['banO'] || !reading && separate);
   const limits = $derived(rule.settings().filter(d => d.key === 'banX' || split && d.key === 'banO' || d.key === 'unavailable')
@@ -63,6 +65,7 @@
     })));
 
   function change(values: Settings) {
+    if (reading) return;
     if ('cols' in values || 'rows' in values) params.ruleTools.cursor = undefined;
     const edit = editRules(draft, values);
     adjustment = edit.adjusted.length ? edit : null;
@@ -95,9 +98,14 @@
     ownershipGroup.querySelector('select')?.focus({ preventScroll: true });
   }
 
-  function showSettlement() {
-    if (body) body.scrollTop = body.scrollHeight;
-    params.showDetail('settling');
+  function showIssue() {
+    if (conditions.showIssue()) return;
+    if (fieldErrors['firstBoards'] || fieldErrors['firstCells']) return params.showDetail('opening');
+    params.detail = null;
+    const field = body?.querySelector<HTMLElement>(':is(input, select)[aria-invalid=true], .objectives > .tone-error');
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center' });
   }
 
   async function toggleInspect() {
@@ -129,7 +137,6 @@
     <FairnessMeter />
     <RulePresets {reading} {draft} {invalid} {live} onapply={values => {
       separate = false;
-      params.detail = null;
       params.ruleTools.cursor = undefined;
       prefs.useConfig(values);
       game.syncIdleDraft();
@@ -142,7 +149,7 @@
       <SettingHelp title="棋盘与连线" items={[
         ['棋盘和宫的行列数相同', `当前有 ${cols} 列、${rows} 行，共 ${cols * rows} 宫。每宫 ${cols * rows} 格，整盘共 ${(cols * rows) ** 2} 格。`],
         ['连子长度', `横向、纵向或斜向连成一线所需的棋子数。选「自动」时取行列数中较小的一个，当前为 ${Math.min(cols, rows)}。`],
-        ['三种连线', '宫内连子决定归属和落子限制。跨宫连子必须跨过宫界。大盘连宫只看宫的归属。后两项可以独立设置长度。'],
+        ['三种连线', '宫内连线决定归属和落子限制。宫间连线必须跨过宫界。全盘连宫只看宫的归属。后两项可以独立设置长度。'],
         ['调整尺寸后', '自定义的首步限制和落子映射可能不再适用。请按新尺寸重新选格和指定目标宫，或恢复原尺寸。'],
       ]}/>
       <span class="tone-note num">每宫 {cols} × {rows} · 连 {draft['k'] || Math.min(cols, rows)} 子</span>
@@ -177,7 +184,7 @@
         ['不判归属', '停用依赖归属的禁落条件、分值和胜负条件。恢复归属时可重新选择，刚刚的联动调整也可以撤回。'],
         ['谁不能下', '条件按双方各自的视角判断。选「本方已连线」时，先连线的人不能再下，对方仍有机会。自由选宫也受相同限制。'],
         ['如何看棋盘', '实线框与底色标出当前落子宫。斜纹与右下角减号表示哪方不得落子。轮到另一方在此落子时只保留角标。灰色禁止符号表示双方都不能下。'],
-        ['宫内与跨宫', '只有宫内连线能改变落子限制和归属。跨宫线不影响落子权限。'],
+        ['宫内与宫间', '只有宫内连线能改变落子限制和归属。宫间线不影响落子权限。'],
         ['归属与落子', '宫中央的大棋子表示归属。按归属限制时，每次易主或解除归属，双方能否落子都会随之更新。'],
         ['分别设置', '开启后可为先后手指定不同条件。关闭时，双方都采用先手的条件。'],
         ['无处可下', '下一方在全盘都不能落子时，立即结算，不跳过回合。'],
@@ -196,21 +203,20 @@
     <div class="section-head">
       <h3 class="block-title"><Icon name="trophy" size={18}/>计分与胜负</h3>
       <SettingHelp title="计分与胜负" items={[
-        ['跨宫与大盘', '跨宫线是跨过宫界的连续棋子。大盘线是归属同一方的连续宫。长度只在对应的计分或胜负条件启用后生效。'],
+        ['宫间连线与全盘连宫', '宫间连线由跨过宫界的连续棋子组成。全盘连宫由归属同一方的宫连成。长度只在对应的计分或胜负条件启用后生效。'],
         ['计分方式', '总分按当前棋盘上的数量和各项分值相乘后相加。单独比较某类线数时，只看条数。'],
         ['即时获胜', '每次落子后先检查。满足任意一项即胜，即使这手也触发了终局判定。'],
-        ['终局判定', '如果无人即时获胜，达到结算条件时再按顺序比较。例如先争大盘连线，未连线时比总分，同分再比宫数。'],
+        ['终局判定', '如果无人即时获胜，达到结算条件时再按顺序比较。例如全盘连宫即胜，无人连成时比总分，同分再比宫数。'],
       ]}/>
-      <span class="tone-note">{reading ? '查看详情' : '点选下方项目编辑'}</span>
     </div>
     <div class="sizes lines">
       <SettingsForm compact {reading} defs={lengths} values={draft} errors={fieldErrors} onchange={setField}/>
       {#if !owns}
-        <div class="inactive">大盘连宫<span class="tone-note">不判归属时停用</span></div>
+        <div class="inactive">全盘连宫<span class="tone-note">不判归属时停用</span></div>
       {/if}
     </div>
-    <WinConditions settings={draft} {reading} onchange={change} {showOwnership}/>
-    {#if ruleError && !missingGoal}<p class="tone-error" role="alert">{ruleError}</p>{/if}
+    <WinConditions bind:this={conditions} settings={draft} {reading} {missingGoal} errors={fieldErrors} onchange={change} {showOwnership}/>
+    {#if ruleError && !missingGoal}<p class="tone-error" tabindex="-1" role="alert">{ruleError}</p>{/if}
   </section>
 
   {#snippet actions()}
@@ -220,12 +226,12 @@
           <Icon name={reading ? 'lock' : 'info'} size={15}/>
           <span role="status" title={undo?.adjusted.join('、') ?? validation.error ?? undefined}>{message}</span>
           {#if undo}
-            <button class="minor" title={'撤回本次修改及自动调整的' + undo.adjusted.join('、')} onclick={undoAdjustment}>
+            <button class="minor" in:reveal title={'撤回本次修改及自动调整的' + undo.adjusted.join('、')} onclick={undoAdjustment}>
               <Icon name="undo" size={14}/>撤回
             </button>
           {/if}
-          {#if missingGoal}
-            <button class="minor" onclick={showSettlement}>去设置</button>
+          {#if invalid}
+            <button class="minor" onclick={showIssue}>{missingGoal ? '去设置' : '定位'}</button>
           {/if}
           {#if pending && (live || !undo)}
             <button class="minor" onclick={toggleInspect}>
@@ -239,7 +245,7 @@
           {/if}
         </div>
         {#if live && reading}
-          <div class="draft num">
+          <div class="draft num" in:reveal>
             <span>待应用的新局</span>
             <strong>{validation.config ? ruleName(validation.config.settings, prefs.presets['rules']) : '待修正'} · {prefs.settings['cols']} × {prefs.settings['rows']}</strong>
           </div>
@@ -264,13 +270,13 @@
   footer.page-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding-top: 8px; }
   footer.idle { padding-bottom: 8px; }
   .scope {
-    display: flex; align-items: center; grid-column: 1 / -1; min-height: 26px; gap: 6px;
+    display: flex; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; min-height: 26px; gap: 2px 6px;
     color: var(--fg-2); font-size: var(--fs-xs); transition: color var(--dur);
   }
   .scope.changed { color: var(--warn); }
   .scope.invalid { color: var(--danger); }
   .scope .minor { flex: none; min-height: 26px; padding: 4px; font-size: var(--fs-xs); }
-  .scope span { margin-right: auto; }
+  .scope span { flex: 1 1 8em; margin-right: auto; }
   .draft {
     grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
     min-height: var(--control-h); background: var(--surface-2); padding-inline: 10px;

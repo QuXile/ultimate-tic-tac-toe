@@ -21,7 +21,7 @@ def spanning_lines():
 
 
 class CrossNet(RouteNet):
-    """3×3 跨宫连线。前 32 维描述总计分与指引，另 16 维区分线型与反击。"""
+    """3×3 宫间连线。前 32 维描述总计分与指引，另 16 维区分线型与反击。"""
 
     def __init__(self, width=64, depth=5):
         super().__init__(48, width, depth)

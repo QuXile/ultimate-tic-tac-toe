@@ -93,6 +93,7 @@ export { EVALUATIONS, FAIRNESS_BATCH } from './evaluation';
 
 export {
   APP_SETTINGS,
+  CANDIDATE_MARKS,
   HINT_SETTINGS,
   MATCH_SETTINGS,
   ROOM_SETTINGS,
@@ -105,8 +106,9 @@ export {
   type RoomOptions,
 } from './appSettings';
 
-export { movePlan, type EstimateRequest, type ModelLoader } from './ai/tasks';
+export { movePlan, evaluatePosition, type EstimateRequest, type ModelLoader } from './ai/tasks';
 export { runSearchWorker, type WorkerScope } from './host/worker';
+export { AIWorkerPool } from './host/aiWorkerPool';
 export {
   WorkerAIHost,
   WorkerEstimateHost,
@@ -153,6 +155,8 @@ export {
 
 export {
   BUILTIN_PRESETS,
+  presetById,
+  aiRuleId,
   diffSettings,
   presetNameError,
   aiPresetFor,
@@ -166,10 +170,10 @@ export { resolveAiSettings } from './ai';
 export { AI_LEVELS, STRONGEST, levelSettings, modelExploration } from './ai/util';
 export { CALIBRATION_MIN, CALIBRATION_MAX, calibrationFor, calibrateMcts, type Calibration } from './ai/calibration';
 export {
-  GRADE_NAMES, LOSS_LIMITS, projectAnalysis, proofReached, refineAnalysis, retainProofs, type Probabilities, assessMoves, assessMove, propagateProofs, type Assessment, type Grade, type RatedStep,
+  byEstimate, GRADE_NAMES, LOSS_LIMITS, projectAnalysis, proofAnalysis, proofReached, refineAnalysis, retainProofs, type Probabilities, assessMoves, assessMove, propagateProofs, type Assessment, type AiAssessment, type AiGrade, type Grade, type RatedStep,
   type Proof, type ProofGoal, type RatingMethod, type RatingOptions, type RatingPolicy, type RatingCandidate, type RatingAnalysis,
 } from './review';
-export type { Distance } from './distance';
+export { mergeDistance, optimalDistance, afterMove, type Distance } from './distance';
 export { PROOF_FEATURES, proofFeatures } from './mechanics/kernel';
 export { mctsTreeBytes } from './ai/mcts';
 export { availableModels, resolveModel, resolveEvaluation, evaluationIssue, matchIssue, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';

@@ -5,9 +5,9 @@ import { withAIs } from '../ai';
 import type { Outcome, RuleInfo, Settings } from '../types';
 
 type Column = 'score' | 'territory' | 'local' | 'cross' | 'macro';
-const short = { score: '总分', territory: '宫数', local: '宫内线', cross: '跨宫线', macro: '大盘线' };
-const victory = { macro: '大盘连线', score: '总分达标', territory: '达到目标宫数',
-  local: '宫内连线达标', cross: '跨宫连线达标' };
+const short = { score: '总分', territory: '宫数', local: '宫内线', cross: '宫间线', macro: '全盘连宫' };
+const victory = { macro: '全盘连宫', score: '总分达标', territory: '达到目标宫数',
+  local: '宫内连线达标', cross: '宫间连线达标' };
 
 function decision(s: Position) {
   const key = s.decision;

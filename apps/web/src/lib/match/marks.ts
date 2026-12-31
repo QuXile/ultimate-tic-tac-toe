@@ -1,0 +1,92 @@
+import { GRADE_NAMES, type AiGrade, type Assessment, type RatingCandidate, type Settings, type SettingValue } from '@uttt/core';
+import { hasSteps } from '../ai/ratingSettings';
+
+export const resultNames = { win: '必胜', lower: '至少和', draw: '必和', upper: '至多和', loss: '必负' } as const;
+export type Solved = keyof typeof resultNames;
+export const resultKinds = Object.keys(resultNames) as Solved[];
+export type AiMark = AiGrade | 'critical' | 'brilliant';
+export const aiGrades: readonly AiGrade[] = ['best', 'good', 'inaccuracy', 'mistake', 'blunder'];
+export const specialMarks = ['critical', 'brilliant'] as const;
+export const neutralNames = { forced: '唯一合法着', symmetric: '对称等价', flat: '全部同分' } as const;
+export type AiSymbol = AiMark | keyof typeof neutralNames;
+export function aiLabel(grade: AiSymbol | undefined) {
+  if (!grade) return '';
+  if (grade === 'forced' || grade === 'symmetric' || grade === 'flat') return neutralNames[grade];
+  if (grade === 'brilliant') return '妙手';
+  if (grade === 'critical') return '关键着';
+  return grade === 'best' ? '首选' : GRADE_NAMES[grade];
+}
+
+// 特殊评级仍然计入首选，原始损失保持不变。
+export function aiMark(entry: Assessment): AiMark | undefined {
+  const grade = entry.ai?.grade;
+  if (grade !== 'best') return grade;
+  return entry.brilliant ? 'brilliant' : entry.critical ? 'critical' : grade;
+}
+
+export function tempoMark(entry: Assessment, settings?: Settings) {
+  if (settings && !hasSteps(settings)) return;
+  return entry.tempo;
+}
+
+// 判断依据只取这一着的胜负和界限。评级已证时，结果仍可能未知。
+export function solved(c: Pick<RatingCandidate, 'low' | 'high'>): Solved | undefined {
+  if (c.low === c.high) return c.low === 1 ? 'win' : c.low === 0 ? 'loss' : 'draw';
+  if (c.low === .5) return 'lower';
+  if (c.high === .5) return 'upper';
+}
+
+// 中性方标说明为何没有 AI 评级，不参与评级分布或重点着法筛选。
+export function aiSymbol(row: Assessment): AiSymbol | 'missing' | undefined {
+  if (row.grade === 'forced') return 'forced';
+  if (row.aiReason === 'incomplete' || row.aiReason === 'shallow') return 'missing';
+  return row.aiReason ?? aiMark(row);
+}
+
+export function centerMarkSize(cell: number) {
+  return Math.min(42, Math.round(cell * .61));
+}
+
+export const MARK_GAP = 2;
+
+// 两枚等大标记至少各占 14 像素。单标保留原尺寸，避免把小格里的唯一结论也缩小。
+export function pairSize(size: number, available: number) {
+  const fit = Math.min(size, Math.floor((available - MARK_GAP) / 2));
+  return fit >= 14 ? fit : 0;
+}
+
+// 双标也展示同分、对称、强制和未完成的状态。这些方标不产生评级或损失。
+export function hasBothMarks(row: Assessment, settings?: Settings) {
+  return settings?.['bothMarks'] === true && !!aiSymbol(row) && !!solved(row.actual);
+}
+
+export function visibleMarks(row: Assessment, settings?: Settings, compact = false) {
+  const result = solved(row.actual);
+  const ai = !result || !compact && hasBothMarks(row, settings) ? aiSymbol(row) : undefined;
+  return { ai, result, tempo: result ? tempoMark(row, settings) : undefined };
+}
+
+export function hasMark(row: Assessment) {
+  return !!(solved(row.actual) || aiSymbol(row));
+}
+
+// 直接看两路证据。即使 AI 方标被求解圆标覆盖，仍能定位该着。
+export function keySource(entry: Assessment, settings?: Settings) {
+  if (tempoMark(entry, settings) || entry.loss) return 'proof';
+  const ai = aiMark(entry);
+  if (ai === 'brilliant' || ai === 'critical' || ai === 'mistake' || ai === 'blunder') return 'ai';
+}
+
+// 黄框内的实着单独控制，即使分析时它也是候选，也只画一次。
+export function boardMarkMode(entry: Assessment, place: 'history' | 'current' | 'candidate', settings: Settings,
+    candidates?: SettingValue, recommended = false) {
+  if (!hasMark(entry)) return;
+  if (place === 'current') {
+    if (settings['boardCurrent']) return 'always';
+  } else {
+    const mode = place === 'candidate' ? candidates : settings['board'];
+    if (mode === 'all' || mode === 'key' && (recommended || keySource(entry, settings))) return 'always';
+    if (place === 'candidate') return mode === 'key' || mode === 'hover' ? 'hover' : undefined;
+  }
+  return settings['boardHover'] ? 'hover' : undefined;
+}

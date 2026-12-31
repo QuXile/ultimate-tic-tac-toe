@@ -39,8 +39,8 @@ async function analyse({ index, moves, start = 0, winner }) {
       const bounds = nodes ? prove(s, nodes, 0, goal) : immediateProof(s);
       const estimates = await estimateMoves(s, settings, method, 0, (index ?? 0) * 81 + i + 1);
       const analysis = projectAnalysis(combineRatings(ratingIds(s), bounds, estimates, performance.now() - t), true, distances);
-      const { best, grade, brilliant, tempo, loss, exact, reason } = assessMove(analysis, id, policy);
-      Object.assign(step, analysis, { best: best?.id, grade: GRADE_NAMES[grade], brilliant, tempo, loss, exact, reason });
+      const { best, ai, grade, critical, brilliant, tempo, loss, exact, reason } = assessMove(analysis, id, policy);
+      Object.assign(step, analysis, { best: best?.id, ai, proofGrade: GRADE_NAMES[grade], critical, brilliant, tempo, proofLoss: loss, exact, reason });
     }
     steps.push(step);
     s = child;

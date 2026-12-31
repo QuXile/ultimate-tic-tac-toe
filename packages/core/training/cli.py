@@ -19,6 +19,7 @@ TASKS = {
     "forecast": ("evaluations", "forecast", "网页引擎胜和负预测"),
     "calibrate": ("evaluations", "mcts-calibration", "拟合快速模拟校准系数"),
     "solve": ("labels", "solved", "精确残局求解"),
+    "successors": ("labels", "successors", "从逐着证明提取落子后的价值标签"),
     "label": ("labels", "search", "生成搜索策略"),
     "train": ("runs", "supervised", "训练网络"),
     "evaluate": ("evaluations", "accuracy", "评测预测与落子"),
@@ -57,7 +58,7 @@ def check_task(rule, task):
         raise ValueError(f"请选择规则 {', '.join(RULES)}")
     if rule == "cross-lines" and task not in ("collect", "prepare", "played", "solve", "train", "evaluate", "benchmark",
                                                 "openings", "duel", "selfplay", "mix", "match", "export", "parity", "web-duel"):
-        raise ValueError(f"跨宫连线暂未接入 {task}")
+        raise ValueError(f"宫间连线暂未接入 {task}")
 
 
 def run(job):
@@ -100,13 +101,16 @@ def run(job):
         return train(job)
     if task in ("export", "evaluate", "benchmark"):
         from evaluate import measure
-        return measure(job)
+        return measure(job, node)
     if task in ("selfplay", "duel", "mix", "openings"):
         from selfplay import play
         return play(job)
     if task == "label":
         from label import search
         return search(job)
+    if task == "successors":
+        from successors import derive
+        return derive(job)
     if task == "solve":
         from solve import solve
         return solve(job)
@@ -197,7 +201,7 @@ def settings(args):
         "prepare": dict(source=f"{rule}/games/teacher-001", sampling="sampled"),
         "played": dict(dataset=f"{rule}/datasets/sampled-001"),
     }
-    if task in ("openings", "duel", "mix", "selfplay", "solve", "label", "evaluate", "export", "benchmark", "calibrate", "forecast"):
+    if task in ("openings", "duel", "mix", "selfplay", "solve", "successors", "label", "evaluate", "export", "benchmark", "calibrate", "forecast"):
         defaults[task] = dict(dataset=f"{rule}/datasets/sampled-001")
     if rule == "cross-lines":
         if task == "prepare":
@@ -240,10 +244,12 @@ def settings(args):
         "forecast": "limits workers",
         "match": "openings workers",
         "web-duel": "openings workers model level",
-        "solve": "exclude",
+        "solve": "exclude solved",
+        "successors": "exclude solved",
         "train": ("arch width depth heads dataset played seed batch epochs patience rates weight valueWeight "
-                  "selectionValue amp capture parent role teachers distill solved branches saveDrawWeight search target mix mixValue mixPolicy"),
-        "evaluate": "model compare holdout solved",
+                  "selectionValue amp capture emaDecay parent role teachers distill solved branches saveDrawWeight "
+                  "optimalWeight search target mix mixValue mixPolicy successors successorSamples successorWeight siblingWeight siblingReference"),
+        "evaluate": "model compare holdout solved children webVisits workers",
         "benchmark": "model",
         "parity": "model",
         "export": "model identifier label description",
@@ -293,6 +299,22 @@ def settings(args):
         cfg.setdefault("limits", [10000] if cfg["model"] == "mcts" else [1])
         if cfg["model"] != "mcts":
             cfg.pop("calibration")
+    if task == "evaluate" and ("webVisits" in cfg or "workers" in cfg):
+        visits = cfg.get("webVisits")
+        if (rule != "standard" or not isinstance(visits, list) or not visits
+                or any(type(n) is not int or n != 0 and not 4 <= n <= 16384 for n in visits)
+                or len(set(visits)) != len(visits)):
+            raise ValueError("webVisits 需要标准规则，访问量为 0 或 4 至 16384，不能重复")
+        if not cfg.setdefault("children", True):
+            raise ValueError("网页逐着复查需要 children")
+        cfg.setdefault("workers", 2)
+        if type(cfg["workers"]) is not int or cfg["workers"] < 1:
+            raise ValueError("workers 需要正整数")
+    if task == "evaluate" and "children" in cfg:
+        if type(cfg["children"]) is not bool or cfg["children"] and (
+            not cfg.get("solved") or cfg["split"] not in ("val", "test") or cfg.get("holdout")
+        ):
+            raise ValueError("children 只对 val 或 test 的 solved 逐着标签进行落子后评估")
     if cfg.get("holdout") and cfg["split"] != "test":
         raise ValueError("外部检验集只可用于 test，验证阶段请去掉 holdout")
     if task == "openings" and not (isinstance(cfg["count"], int) and cfg["count"] > 0):
@@ -304,13 +326,35 @@ def settings(args):
     if task == "played":
         data = manifest(resolve(cfg["dataset"]))
         cfg["source"] = data["config"]["source"]
+    if task == "successors" and (rule != "standard" or not cfg.get("solved")):
+        raise ValueError("successors 需要标准规则及逐着求解标签 solved")
     if task == "train":
+        if "successorSamples" in cfg or "successorWeight" in cfg or "successors" in cfg:
+            samples, weight = cfg.get("successorSamples", 1), cfg.get("successorWeight", 1)
+            if (not cfg.get("successors") or cfg.get("mix") or type(samples) is not int or samples < 1 or
+                    type(weight) not in (int, float) or not 0 < weight < float("inf")):
+                raise ValueError("successors 需要独立的价值标签、正整数采样量和正权重，不能与自弈分布混用")
+        if "siblingWeight" in cfg:
+            samples, weight, batch = cfg.get("successorSamples"), cfg["siblingWeight"], cfg["batch"]
+            if (not cfg.get("successors") or not samples or samples % 2 or type(batch) is not int or
+                    batch <= 0 or batch % 2 or type(weight) not in (int, float) or not 0 <= weight < float("inf")):
+                raise ValueError("siblingWeight 需要 successors、偶数 successorSamples 和批大小，以及非负权重")
+        if "siblingReference" in cfg and ("siblingWeight" not in cfg or
+                not isinstance(cfg["siblingReference"], str) or not cfg["siblingReference"]):
+            raise ValueError("siblingReference 需要训练实验编号和 siblingWeight")
+        decay = cfg.get("emaDecay", 0)
+        if type(decay) not in (int, float) or not 0 <= decay < 1:
+            raise ValueError("emaDecay 须大于等于 0 且小于 1，0 表示关闭")
         if bool(cfg.get("teachers")) != bool(cfg.get("distill")) or not 0 <= cfg.get("distill", 0) <= 1:
             raise ValueError("蒸馏请同时指定 teachers 和 0 到 1 之间的 distill")
-        for option, source in (("mixPolicy", "mix"), ("mixValue", "mix"), ("saveDrawWeight", "solved")):
-            if option in cfg and (not cfg.get(source) or not 0 <= cfg[option] < float("inf")):
+        for option, source in (("mixPolicy", "mix"), ("mixValue", "mix"), ("saveDrawWeight", "solved"),
+                               ("optimalWeight", "solved")):
+            if option in cfg and (not cfg.get(source) or type(cfg[option]) not in (int, float)
+                                  or not 0 <= cfg[option] < float("inf")):
                 raise ValueError(f"{option} 需要 {source} 数据和非负权重")
         if cfg["heads"] == "value":
+            if cfg.get("solved") or cfg.get("search") or cfg.get("mix"):
+                raise ValueError("逐着求解、重搜与自弈分布需要双头训练")
             if cfg["arch"] != "graph-v1":
                 raise ValueError("纯价值训练请指定 --set arch=graph-v1")
             cfg.pop("played", None)
@@ -320,13 +364,13 @@ def settings(args):
             raise ValueError("双头训练需要实着标签 played")
     if task == "prepare":
         if rule == "cross-lines" and "cross-lines/evaluations/holdout-001" not in cfg.get("exclude", []):
-            raise ValueError("跨宫分区需要隔离已登记的教师复核起点")
+            raise ValueError("宫间分区需要隔离已登记的教师复核起点")
         base = cfg["sampling"]
         if base not in ("sampled", "dense"):
             raise ValueError("采样方式须为 sampled 或 dense")
     parents = []
     for field in ("dataset", "source", "split", "parent", "model", "opponent", "policy", "value", "openings",
-                  "played", "search", "mix", "holdout"):
+                  "played", "search", "mix", "holdout", "successors", "siblingReference"):
         if field == "split" and task != "prepare":
             continue
         if (key := cfg.get(field)) and isinstance(key, str) and key not in ("mcts", "minimax", "random"):
@@ -338,8 +382,26 @@ def settings(args):
                 raise ValueError(f"{field} 需要 JSON 数组")
             cfg[field] = [resolve(k) for k in cfg[field]]
             parents.extend(cfg[field])
-    if task == "train" and any(read(folder(k) / "config.json")["split"] != "train" for k in cfg.get("solved", [])):
+    if task in ("train", "successors") and any(read(folder(k) / "config.json").get("split") != "train" for k in cfg.get("solved", [])):
         raise ValueError("训练只能使用 train 分区的求解结果")
+    if task == "solve" and cfg.get("solved"):
+        for key in cfg["solved"]:
+            source = manifest(key)
+            prev = source["config"]
+            if (source["task"] != "solve" or cfg["extra"] or prev.get("extra")
+                    or prev["dataset"] != cfg["dataset"] or prev["split"] != cfg["split"]):
+                raise ValueError("补算只接受同一数据集、同一分区的直接求解标签")
+    if task == "train" and cfg.get("successors"):
+        if ref := cfg.get("siblingReference"):
+            training = manifest(ref)
+            if training["task"] != "train" or training["config"]["dataset"] != cfg["dataset"]:
+                raise ValueError("难例筛选需要来自同一数据集的训练实验")
+        source = manifest(cfg["successors"])
+        if source["task"] != "successors" or source["config"]["dataset"] != cfg["dataset"]:
+            raise ValueError("子局面标签与训练集不匹配")
+        for key in cfg.get("solved", []):
+            if read(folder(key) / "config.json").get("extra") and key not in source["config"].get("exclude", []):
+                raise ValueError("子局面标签需先排除混用的扩展分支")
     if task == "match" and not cfg.get("openings"):
         raise ValueError("教师对战需要 openings")
     if cfg.get("dataset") and manifest(cfg["dataset"])["task"] != "prepare":
@@ -369,6 +431,9 @@ def settings(args):
             if role in explicit and cfg[role] != fixed:
                 raise ValueError(f"{ref} 绑定 {fixed} 轮次，另选轮次请指定训练实验")
             cfg[role] = fixed
+    if task == "evaluate" and cfg.get("webVisits") and any(
+            manifest(k)["task"] != "export" for k in [cfg["model"], *cfg.get("compare", [])]):
+        raise ValueError("网页逐着复查需要已导出的模型")
     if task == "evaluate" and all(manifest(k)["task"] == "export" for k in [cfg["model"], *cfg.get("compare", [])]):
         if "calibration" in explicit:
             raise ValueError("导出模型已绑定校准。重新校准请指定训练实验")
@@ -386,7 +451,7 @@ def settings(args):
         cfg.pop("seed")
         if not args.title:
             title = "空盘与首步诊断，不作独立检验"
-    elif task in ("selfplay", "mix", "solve", "openings"):
+    elif task in ("selfplay", "mix", "solve", "successors", "openings"):
         held = list(manifest(cfg["dataset"])["config"].get("exclude", []))
         for batch in cfg.get("batches", []):
             game = manifest(batch)

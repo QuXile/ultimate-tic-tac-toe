@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { pool, workerCount } from '../../../packages/core/training/reference.mjs';
-import { load, modelSource } from './engine.mjs';
+import { benchmarkLayouts, load, modelSource } from './engine.mjs';
 
 const [out, root] = workerData ?? process.argv.slice(2);
 const { id, config } = JSON.parse(readFileSync(resolve(out, 'manifest.json'), 'utf8'));
@@ -16,7 +16,7 @@ const api = await load('.', `
   export { modelLoader } from './apps/web/models/loader';
   export { evaluator } from './apps/web/bench/measure.mjs';
   export { calibrateMcts, calibrationFor } from '@uttt/core';
-`, { __UTTT_MODELS__: JSON.stringify(entries) });
+`, { __UTTT_MODELS__: JSON.stringify(entries) }, source ? benchmarkLayouts({ [source.entry.id]: source.layout }) : undefined);
 const rule = api.gameRule;
 const settings = api.presetSettings(id.startsWith('local-lines/') ? 'scoring-default' : 'standard-default');
 if (!preset) Object.assign(settings, api.ANY_OPENING);
@@ -67,11 +67,15 @@ if (isMainThread) {
       if (result.calibrated) batches[i].calibrated++;
     });
   });
-  const report = { digest, threads, order: ['game', 'ply', 'outcome', 'win', 'draw', 'loss'], results: batches.map(summary) };
+  const report = { digest, threads, backend: source ? source.layout?.kernel ?? 'onnxruntime-web' : 'mcts', order: ['game', 'ply', 'outcome', 'win', 'draw', 'loss'], results: batches.map(summary) };
   writeFileSync(resolve(out, 'report.json'), JSON.stringify(report));
 } else {
   const runtime = pathToFileURL(resolve(import.meta.dirname, '../node_modules/onnxruntime-web/dist/ort.wasm.min.mjs'));
   const loader = source ? api.modelLoader(runtime, name => readFile(resolve(source.dir, name + '.onnx'))) : undefined;
+  if (loader) {
+    const predict = await loader(source.entry.id, rule, settings);
+    if (predict.kernel !== source.layout?.kernel) throw Error('推理内核与评测配置不一致');
+  }
   const method = !source && config.calibration && api.calibrationFor({ settings });
   const run = api.evaluator(loader, settings);
   parentPort.on('message', async ({ index, game, moves, primary, y, rng }) => {

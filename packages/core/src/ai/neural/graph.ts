@@ -15,6 +15,7 @@ export interface GameGraph {
 export interface Predictor {
   (graph: GameGraph, output?: 'legal' | 'value'): Promise<{ wdl: Float32Array; policy?: Float32Array }>;
   readonly symmetric?: boolean;
+  readonly kernel?: string;
 }
 
 // 节点顺序及特征列属于模型接口，见 docs/models.md。

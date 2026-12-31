@@ -77,7 +77,7 @@ export interface GridLine {
   readonly player: Player;
 }
 
-// 跨宫连线使用整盘的行优先坐标。
+// 宫间连线使用整盘的行优先坐标。
 export interface FlatLine {
   readonly from: FlatIndex;
   readonly to: FlatIndex;

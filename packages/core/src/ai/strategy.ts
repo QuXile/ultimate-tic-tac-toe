@@ -49,19 +49,19 @@ function strategy(kind: Shape, name: string, description: string, options?: Part
 
 export const STRATEGIES: Record<StrategyFamily, readonly Strategy[]> = {
   mcts: [
-    strategy('line', '连宫攻防', '优先检查一手胜负，模拟时争夺能在大盘成线的宫，并抢先完成或阻挡宫内连线。', { calibration: 'standard' }),
+    strategy('line', '连宫攻防', '优先检查一手胜负，模拟时争夺全盘连宫的关键位置，并抢先完成或阻挡宫内连线。', { calibration: 'standard' }),
     strategy('claim', '抢宫模拟', '优先争夺能直接达标的宫，结合宫内攻防模拟剩余对局。'),
     strategy('points', '宫内计分', '模拟中优先成线和挡线，比较终局胜负，并用分差区分走法。', { calibration: 'scoring' }),
-    strategy('cross', '跨宫计分', '按整盘连线计算分差。三阶连三的模拟不偏向宫内成线，以免忽略跨宫机会。'),
+    strategy('cross', '宫间计分', '按宫内和宫间连线计算分差。三阶连三的模拟不偏向宫内成线，以免忽略宫间连线的机会。'),
     strategy('exclusive', '独占计分', '按各方可进入的宫模拟，优先成线和挡线，按终局结果和分差回传。'),
     strategy('combined', '组合目标', '按生效的即时目标和终局比较顺序模拟，根据争宫和连线条件调整选点。'),
     { id: 'classic', name: '经典 MCTS', description: '树内比较走法，模拟阶段从所有合法空格均匀选点。只按胜、和、负回传，不加连线偏好或分差奖励。', verified: [] },
   ],
   minimax: [
-    strategy('line', '连宫评估', '同时评价大盘的连宫威胁、宫内攻防和下一手指引，优先搜索能改变归属的着法。'),
+    strategy('line', '连宫评估', '同时评价全盘连宫的威胁、宫内攻防和下一手指引，优先搜索能改变归属的着法。'),
     strategy('claim', '抢宫评估', '按目标宫数、现有归属和未决宫的争夺机会评估，优先争取达标并阻挡对方。'),
     strategy('points', '宫内分差', '结合当前分差、可新增的宫内线和下一宫的威胁，优先检查能结束对局的走法。'),
-    strategy('cross', '跨宫分差', '同时评估宫内与跨宫的连线机会，先搜索得分、阻挡或可能直接结算的着法。'),
+    strategy('cross', '宫间分差', '同时评估宫内与宫间的连线机会，先搜索得分、阻挡或可能直接结算的着法。'),
     strategy('exclusive', '独占与分差', '在分差之外计入独占宫内仍可争取的连线，按双方各自的落子权限搜索。'),
     strategy('combined', '组合目标', '综合即时目标、归属、连线潜力与首项终局指标估计局势。到达终局时依次比较全部指标。'),
   ],

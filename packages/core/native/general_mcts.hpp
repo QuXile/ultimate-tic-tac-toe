@@ -105,6 +105,23 @@ struct State : Turn {
     return settle();
   }
 
+  // 双方成线后都不能再进入本宫。随机模拟不挑威胁点，可直接检查新位图中有无整条线。
+  // 只在树外使用，模拟结束后整份状态丢弃。抽样次序、归属、路由和结算沿用通用逻辑。
+  template<bool Solve> int randomLines(Rng &rng, int &choices, u32 &steps) {
+    for (;;) {
+      const int n = count();
+      if constexpr (Solve) choices |= (n > 1) << side;
+      else ++steps;
+      const auto m = at(rng.sample(n));
+      auto &l = boards[m.board];
+      const int before = l.marks[side], mark = l.marks[side] = before | (1 << m.cell);
+      const bool made = grid.n <= 16 ? grid.scores[mark] != 0 :
+        grid.k == 2 ? (grid.neighbors[m.cell] & before) != 0 : grid.complete(mark) != 0;
+      const int result = advance<Standard>(l, m.board, m.cell, made);
+      if (result) return result > 0 ? result : settle();
+    }
+  }
+
   template<bool Solve> int simulate(Rng &rng, int &choices, u32 &steps) {
     if (!request.cap && grid.scoring && request.both(Never)) {
       const bool guide = !request.classic() && (!request.crossK || grid.k < max(grid.rows, grid.cols));
@@ -112,6 +129,8 @@ struct State : Turn {
                          : unrestrictedScore<Solve, false>(rng, choices, steps, guide);
     }
     if (request.classic()) {
+      if (!request.cap && !grid.scoring && !grid.combined && request.owner == First && request.both(Line))
+        return randomLines<Solve>(rng, choices, steps);
       for (int step = 0;; ++step) {
         if (request.cap && step >= request.cap) { choices = 3; return 3; }
         const int n = count();

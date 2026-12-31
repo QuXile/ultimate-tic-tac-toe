@@ -54,6 +54,35 @@ describe('多人房间', () => {
     room.leave(HOST);
   });
 
+  it('共同试走须核对权限、落点和审批，退出后原谱不变', () => {
+    const { room, act, sit, reply } = table();
+    const guest = room.join().id, observer = room.join().id;
+    sit(guest, 1);
+    act(HOST, { action: 'start' });
+    act(HOST, { action: 'move', board: 0, cell: 1 });
+    act(guest, { action: 'move', board: 1, cell: 2 });
+    const trial = { action: 'trialMove', branch: '1', at: 1, board: 1, cell: 4 } as const;
+    expect(() => act(observer, trial)).toThrow(RoomError);
+    expect(() => act(guest, { ...trial, board: 2 })).toThrow(RoomError);
+    act(guest, trial);
+    expect(room.view().requests[0]).toMatchObject({ ...trial, voters: [HOST] });
+    reply(HOST, false);
+    expect(room.view().game.archive.branches).toHaveLength(1);
+    act(guest, trial);
+    act(HOST, { action: 'options', options: roomOptions({ allowBranches: false }) });
+    expect(room.view().requests).toEqual([]);
+    expect(() => act(guest, trial)).toThrow(RoomError);
+    act(HOST, { action: 'options', options: roomOptions({ allowBranches: true }) });
+    act(guest, trial);
+    reply(HOST);
+    const { archive } = room.view().game;
+    expect(archive.trialOrigin?.branch).toBe('1');
+    expect(branchMoves(archive)).toEqual(['0-1', '1-4']);
+    act(HOST, { action: 'delete', branch: archive.branch });
+    expect(branchMoves(room.view().game.archive)).toEqual(['0-1', '1-2']);
+    room.leave(HOST);
+  });
+
   it('回看分支落子按来源位置审批，收回权限或实战落子后原请求失效，同意时一次提交并暂停', () => {
     const { room, act, sit, reply } = table();
     const x = room.join().id, o = room.join().id, observer = room.join().id;

@@ -2,6 +2,8 @@
   import { onDestroy, type Snippet } from 'svelte';
   import { budgetIsOff, evaluationIssue, resolveEvaluation, formatMargin, ruleById, type WinRateBudget } from '@uttt/core';
   import { fairness, heatmap, type AnalysisSnapshot } from '../ai/fairness';
+  import { ratings } from '../ai/ratings.svelte';
+  import { openingWait } from '../ai/pageSchedule';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
   import { prefs } from '../prefs.svelte';
@@ -28,12 +30,13 @@
     : budget.movePlayouts ? 'MCTS 逐手对弈' : 'MCTS 快速模拟');
   const done = $derived($analysis.state === 'complete');
   let visibility = $state<DocumentVisibilityState>();
-  const paused = $derived(params.ruleTools.paused[target]);
+  const paused = $derived(params.openingPaused[target]);
   const report = $derived<AnalysisSnapshot>(paused && $analysis.state === 'idle' ? { ...$analysis, state: 'paused' } : $analysis);
 
   function watch() {
     if (blocked || !config || (map && !params.ruleTools.mapRequested && params.detail?.name !== 'opening')) return analysis.stop(true);
-    analysis.watch(ruleById(config.ruleId), config.settings, budget, goal, visibility === 'visible' && !paused);
+    analysis.watch(ruleById(config.ruleId), config.settings, budget, goal, visibility === 'visible' && !paused,
+      elapsed => openingWait(!game.shared && game.live.thinking, ratings.foreground, elapsed));
   }
   $effect.pre(watch);
   onDestroy(() => analysis.stop());
@@ -49,14 +52,16 @@
       {#if !blocked && budget.neural && !map}
         <span class="muted truncate">{game.modelName(budget.neural.model)}</span>
       {/if}
-      {#if !blocked && !direct}
+      {#if !blocked && report.waiting}
+        <span class="muted">{report.waiting}</span>
+      {:else if !blocked && !direct}
         <span class="muted">{goal ? '目标 ' + formatMargin(goal) : '持续评估'}</span>
       {/if}
       <span class="spacer"></span>
       {#if !blocked && done}
         <span class="complete">{#if direct}预测完成{:else}已达标<span> · 已停止</span>{/if}</span>
       {:else if !blocked && !report.error}
-        <button class="minor" aria-label={paused ? '继续评估' : '暂停评估'} onclick={() => params.ruleTools.paused[target] = !paused}>
+        <button class="minor" aria-label={paused ? '继续评估' : '暂停评估'} onclick={() => params.openingPaused[target] = !paused}>
           <Icon name={paused ? 'play' : 'pause'} size={13}/>{paused ? '继续' : '暂停'}
         </button>
       {/if}

@@ -19,7 +19,7 @@ export function forPlan(plan) {
 const splits = ['test', 'cal', 'val', 'train'];
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
-// 跨宫采集前已冻结六手族的分区方式。每组复弈共享六手前缀，留出时只取一局。
+// 宫间采集前已冻结六手族的分区方式。每组复弈共享六手前缀，留出时只取一局。
 function partitionCross(rows) {
   const groups = new Map(), repeats = new Map();
   for (const row of rows) {

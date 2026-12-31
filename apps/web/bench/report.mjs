@@ -4,11 +4,11 @@ function cases(b) {
   const tests = new Map();
   const rule = b.gameRule;
   for (const [label, preset] of [
-    ['标准', 'standard-default'], ['积分', 'scoring-default'], ['跨宫', 'scoring-cross-balanced'],
+    ['标准', 'standard-default'], ['积分', 'scoring-default'], ['宫间', 'scoring-cross-balanced'],
     ['抢宫', 'conquest-default'], ['组合', 'line-points'],
   ]) {
     for (const [size, iterations] of [[3, 2000], [4, 600], [5, 300]]) {
-      const state = rule.create({ ...b.presetSettings(preset), cols: size, rows: size });
+      const state = rule.create({ ...b.presetSettings(preset), ...b.ANY_OPENING, cols: size, rows: size });
       const rng = b.createRng(990);
       // 计量模拟工作量。只选点时，对称合并后可能只需一次模拟。
       tests.set(`MCTS ${label} ${size}×${size} / ${iterations} 次`, () =>
@@ -17,7 +17,7 @@ function cases(b) {
   }
   for (const [label, preset, extra] of [
     ['归属转移', 'standard-default', { banX: 'never', banO: 'never', ownership: 'lead', routing: 'flipY' }],
-    ['跨宫积分', 'scoring-cross-balanced', { unavailable: 'free' }],
+    ['宫间积分', 'scoring-cross-balanced', { unavailable: 'free' }],
   ]) {
     const settings = { ...b.presetSettings(preset), cols: 4, rows: 3, k: 3, ...b.ANY_OPENING, ...extra };
     const state = advance(b, rule, settings, 45, 3519);
@@ -34,7 +34,7 @@ function cases(b) {
   ]) {
     for (const side of [3, 4]) {
       const repeats = side === 3 ? 2 : preset === 'scoring-default' ? 18 : 1;
-      const settings = { ...b.presetSettings(preset), cols: side, rows: side, k: side === 4 && preset !== 'scoring-default' ? 3 : 0 };
+      const settings = { ...b.presetSettings(preset), ...b.ANY_OPENING, cols: side, rows: side, k: side === 4 && preset !== 'scoring-default' ? 3 : 0 };
       const states = (side === 3 ? [0, 6, 12] : [0]).map(
         step => advance(b, rule, settings, step, 0x5eed0000 + ++seed * 101),
       );

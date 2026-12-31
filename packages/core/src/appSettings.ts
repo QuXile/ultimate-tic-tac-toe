@@ -42,46 +42,39 @@ export function roomOptions(values: Settings): RoomOptions {
   return withDefaults([...ROOM_SETTINGS, ...MATCH_SETTINGS], values) as RoomOptions;
 }
 
+const humanHints = (s: Settings) => s['hintTurns'] === 'human' || s['hintTurns'] === 'both';
+const aiHints = (s: Settings) => s['hintTurns'] === 'ai' || s['hintTurns'] === 'both';
+
 export const HINT_SETTINGS: readonly SettingDef[] = [
   {
-    key: 'hintMarks',
-    label: '建议标记',
-    type: 'select',
-    default: 'all',
+    key: 'hintTurns', label: '自动建议', type: 'select', default: 'off',
     options: [
-      { value: 'all', label: '全部落点' },
-      { value: 'key', label: '仅关键着' },
-      { value: 'off', label: '只看灯泡' },
+      { value: 'off', label: '关闭' }, { value: 'human', label: '人类回合' },
+      { value: 'ai', label: 'AI 回合' }, { value: 'both', label: '双方回合' },
     ],
-    description: '灯泡标出一个首选。关键着包括妙手、最快胜、最长抵抗、失误和严重失误。',
+    description: '收起建议后，本回合不再自动显示。回看和推演时只接受手动请求。',
   },
   {
-    key: 'autoHint',
-    label: '人类回合自动建议',
-    type: 'bool',
-    default: false,
-    description: '轮到你落子时生效。收起后，本回合不再自动显示。',
+    key: 'hintDelaySeconds', label: '人类建议延迟（秒）', type: 'float', default: 5, min: 0, max: 7_200,
+    visibleWhen: humanHints,
+    description: '从人类回合开始计时，暂停时停止。可以提前计算，到时再显示。设为 0 秒立即计算。',
   },
   {
-    key: 'hintDelaySeconds',
-    label: '人类建议延迟（秒）',
-    type: 'float',
-    default: 5,
-    min: 0,
-    max: 7_200,
-    visibleWhen: values => values['autoHint'] === true,
-    description: '从本回合开始计时，暂停时停止。根据上次用时等提前计算，若超时则算好再显示。设为 0 时立即开始计算。',
-  },
-  {
-    key: 'autoAiHint', label: 'AI 回合自动建议', type: 'bool', default: false,
-    description: '建议与棋手独立计算，不会让 AI 等待。落子后可在棋谱查看评级。',
-  },
-  {
-    key: 'aiHintDelaySeconds', label: 'AI 建议延迟（秒）', type: 'float', default: 0,
-    min: 0, max: 7_200, visibleWhen: values => values['autoAiHint'] === true,
-    description: '设为 0 时立即开始分析，暂停时也生效。若想多看一会儿，可调长对局中的 AI 落子间隔。',
+    key: 'aiHintDelaySeconds', label: 'AI 建议延迟（秒）', type: 'float', default: 0, min: 0, max: 7_200,
+    visibleWhen: aiHints,
+    description: '从 AI 回合开始计时。设为 0 秒立即计算，暂停时也生效。AI 不会等待建议。',
   },
 ];
+
+// 对局建议和分析共用同一项，沿用原键以保留已选的显示范围。
+export const CANDIDATE_MARKS: SettingDef = {
+  key: 'hintMarks', label: '候选落点', type: 'select', default: 'all',
+  options: [
+    { value: 'all', label: '全部' }, { value: 'key', label: '重点' },
+    { value: 'hover', label: '仅悬停' }, { value: 'off', label: '关闭' },
+  ],
+  description: '对局请求建议后和分析时共用。选「重点」时也可悬停或聚焦查看其他候选。关闭后仍保留推荐位置的蓝色光晕。',
+};
 
 export const VIEW_SETTINGS: readonly SettingDef[] = [
   {
@@ -110,7 +103,7 @@ export const VIEW_SETTINGS: readonly SettingDef[] = [
 export const APP_SETTINGS: readonly SettingDef[] = [
   ...MATCH_SETTINGS,
   ...ROOM_SETTINGS,
-  ...HINT_SETTINGS,
+  ...HINT_SETTINGS, CANDIDATE_MARKS,
   ...Object.values(EVALUATIONS).flatMap(profile => profile.all),
   ...VIEW_SETTINGS,
 ];
@@ -149,6 +142,14 @@ export function normalizeAppSetting(key: string, value: SettingValue): SettingVa
 export function normalizeAppSettings(values: Settings): Settings {
   const out: Record<string, SettingValue> = {};
   for (const def of APP_SETTINGS) out[def.key] = normalizeAppSetting(def.key, values[def.key] ?? def.default);
+  if (values['hintTurns'] === undefined) {
+    // 早期版本分别开关，两项延迟已使用各自的键。
+    const human = values['autoHint'] === true, ai = values['autoAiHint'] === true;
+    out['hintTurns'] = human ? ai ? 'both' : 'human' : ai ? 'ai' : 'off';
+  } else if (values['aiHintDelaySeconds'] === undefined && values['hintDelaySeconds'] !== undefined) {
+    // 共用延迟的版本只保存了一项。首次读取时两方沿用同一值。
+    out['aiHintDelaySeconds'] = out['hintDelaySeconds']!;
+  }
   return out;
 }
 
@@ -157,8 +158,8 @@ export function resolveAppSettings(values: Settings): AppSettings {
   return {
     moveDelayMs: Number(raw['moveDelayMs']),
     alternate: raw['alternate'] === true,
-    hintDelayMs: raw['autoHint'] === true ? Math.round(Number(raw['hintDelaySeconds']) * 1000) : null,
-    aiHintDelayMs: raw['autoAiHint'] === true ? Math.round(Number(raw['aiHintDelaySeconds']) * 1000) : null,
+    hintDelayMs: humanHints(raw) ? Math.round(Number(raw['hintDelaySeconds']) * 1000) : null,
+    aiHintDelayMs: aiHints(raw) ? Math.round(Number(raw['aiHintDelaySeconds']) * 1000) : null,
     fairnessBudget: EVALUATIONS.fairness.budget(raw),
     heatmapBudget: EVALUATIONS.heatmap.budget(raw),
     fairnessTolerance: Number(raw['fairnessTolerance']),

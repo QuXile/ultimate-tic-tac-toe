@@ -7,6 +7,7 @@ import {
   isTrial,
   type Archive,
   type RunMode,
+  type SessionProgress,
 } from '@uttt/core';
 import type { Snap } from './snap';
 
@@ -25,12 +26,13 @@ interface ClockView {
 
 export const NO_TIME_TEXT = '这一步没有用时记录。';
 
+export function liveClockRuns(live: SessionProgress): boolean {
+  if (isTrial(live.archive) || live.staged || live.outcome !== null) return false;
+  return live.thinking || live.run === 'playing';
+}
+
 export function clockRuns(snap: Snap): boolean {
-  if (snap.reviewing || isTrial(snap.archive) || !atBranchEnd(snap.archive)) return false;
-  if (snap.staged) return false;
-  if (snap.thinking) return true;
-  if (snap.outcome !== null) return false;
-  return snap.run === 'playing';
+  return !snap.reviewing && atBranchEnd(snap.archive) && liveClockRuns(snap);
 }
 
 export function clockView(snap: Snap): ClockView {
@@ -68,10 +70,9 @@ interface Progress {
   readonly segments: readonly ProgressSegment[];
 }
 
-export function progress(snap: Snap): Progress {
+export function progress(snap: Snap, cursor = snap.archive.cursor): Progress {
   const { archive } = snap;
   const max = branchLength(archive);
-  const { cursor } = archive;
   const forkAt = forkAtOf(archive);
 
   const realShown = Math.min(cursor, forkAt);

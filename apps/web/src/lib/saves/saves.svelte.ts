@@ -133,6 +133,10 @@ class Saves {
     } catch {
       return params.error('导入失败。请选择用当前版本导出的存档。');
     }
+    this.importGames(entries);
+  }
+
+  importGames(entries: readonly SavedGame[]): string | void {
     const rows: SaveRow[] = [];
     const now = Date.now();
     for (const entry of entries) {
@@ -151,6 +155,7 @@ class Saves {
     if (error) return params.error('导入失败。请允许浏览器保存数据，并确认剩余空间充足。');
     const skipped = entries.length - rows.length;
     params.notice(`已导入 ${rows.length} 份存档${skipped ? `，跳过 ${skipped} 份无效存档` : ''}。`);
+    if (rows.length === 1) return rows[0]!.id;
   }
 
   exportArchive(archive: Archive, startedAt: number): void {

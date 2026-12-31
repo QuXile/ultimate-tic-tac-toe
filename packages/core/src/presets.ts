@@ -13,46 +13,62 @@ export interface NamedPreset {
 
 export const PRESET_NAME_MAX = 16;
 
-const side = { firstBoards: 'side', firstCells: 'center' };
-const conquest = { winMacro: false, target: -1, ranking: 'territory' };
 const scoring = {
-  firstBoards: 'center', firstCells: 'side', banX: 'never', banO: 'never',
-  ownership: 'none', winMacro: false, localWeight: 1, ranking: 'score,fewer',
+  banX: 'never', banO: 'never', ownership: 'none', winMacro: false, localWeight: 1, ranking: 'score,fewer',
 };
+const standard = { id: 'standard-default', name: '标准规则', tags: ['经典', '连宫'], settings: {},
+  description: '首步不限。宫内首次连线即获得该宫，双方不能再在此落子。让自己的三个宫连成一线即胜。' };
+
+// 按逐宫编辑的格式保存同一对称组。第 2 宫分别开放 2 格、1 和 3 格、4 和 6 格。
+const sameSide = '3x3:0,2,0,8,0,32,0,128,0';
+const outerCorners = '3x3:0,5,0,65,0,260,0,320,0';
+const parallelSides = '3x3:0,40,0,130,0,130,0,40,0';
 
 export const BUILTIN_PRESETS: readonly NamedPreset[] = [
-  { id: 'standard-default', name: '标准规则', tags: ['经典', '连宫'], settings: {},
-    description: '宫内首次连线即获得该宫，双方不能再在此落子。让自己的三个宫连成一线即胜。' },
-  { id: 'conquest-default', name: '抢宫规则', tags: ['经典', '抢宫'], settings: conquest,
-    description: '先获得五宫即胜，无人达到时比归属宫数。' },
-  { id: 'scoring-default', name: '宫内连线', tags: ['经典', '计分'], settings: { ...scoring, unavailable: 'end' },
-    description: '每条宫内连线得一分。对方被送到满宫时立即结算。' },
-  { id: 'scoring-cross-balanced', name: '跨宫连线', tags: ['经典', '计分', '跨宫'],
-    description: '每条宫内线或跨宫线得一分。对方被送到满宫时立即结算。',
-    settings: { ...scoring, unavailable: 'end', firstBoards: 'corner', firstCells: 'center', crossWeight: 1 } },
-  { id: 'standard-cancel', name: '双线抵消', tags: ['连宫', '归属可变'],
-    description: '连线后本方停手，对方仍能在此连线，永久抵消归属。大盘未连线时比宫数。',
-    settings: { ...side, banX: 'ownLine', banO: 'ownLine', ownership: 'cancel', ranking: 'territory' } },
-  { id: 'conquest-retake', name: '轮番夺宫', tags: ['抢宫', '归属可变'],
-    description: '已有归属的宫只允许对手落子。对手连出新线就能夺回该宫，先拥有五宫即胜。',
-    settings: { ...side, ...conquest, banX: 'owned', banO: 'owned', ownership: 'last' } },
-  { id: 'conquest-first', name: '先到先得', tags: ['抢宫'],
-    description: '首条线决定归属。本方无法再连线的宫不能下。先得五宫即胜，结算时同数则先达到者胜。',
-    settings: { ...side, ...conquest, banX: 'ownStuck', banO: 'ownStuck', ranking: 'territory,earlier' } },
-  { id: 'scoring-exclusive', name: '独占计分', tags: ['计分'],
-    description: '抢先连线后，只有本方能在此继续得分。目标宫不可用时可另选一宫。',
-    settings: { ...scoring, firstCells: 'corner', banX: 'otherLine', banO: 'otherLine' } },
-  { id: 'line-points', name: '连宫争分', tags: ['连宫', '计分', '跨宫'],
-    description: '大盘连线即胜。若无人连成，先比宫内和跨宫的总分，再比归属宫数。',
-    settings: { ...side, localWeight: 1, crossWeight: 1, ranking: 'score,territory' } },
-  { id: 'territory-sprint', name: '限手夺旗', tags: ['抢宫', '计分', '归属可变', '限手'],
-    description: '限 48 手。每条宫内线得 1 分，当前每个归属宫值 3 分，可随新连线夺回。先得 12 分即胜。',
-    settings: { ...side, winMacro: false, ownership: 'last', banX: 'never', banO: 'never',
-      limit: 48, goalScore: 12, localWeight: 1, boardWeight: 3, ranking: 'score,territory' } },
+  standard,
+  { id: 'standard-balanced', name: '优化标准', tags: ['连宫', '限定首步'],
+    description: '首步限边宫的中央格，之后按标准规则对局。率先让自己的三个宫连成一线即胜。',
+    settings: { firstBoards: 'side', firstCells: 'center' } },
+  { id: 'scoring-default', name: '宫内连线', tags: ['计分', '限定首步'],
+    description: '从边宫的同号格起步。每条宫内连线得一分，送到满宫时结算，同分时用子较少者胜。',
+    settings: { ...scoring, unavailable: 'end', firstCells: sameSide } },
+  { id: 'scoring-cross-balanced', name: '宫间连线', tags: ['计分', '限定首步'],
+    description: '从边宫靠外的两个角格起步。每条宫内线或宫间线得一分，送到满宫时结算，同分时用子较少者胜。',
+    settings: { ...scoring, unavailable: 'end', firstCells: outerCorners, crossWeight: 1 } },
+  { id: 'standard-lead', name: '连线数领先', tags: ['连宫', '归属可变', '限定首步'],
+    description: '从边宫与外边平行的两个边格起步。连线后仍可落子，宫内连线更多者占宫，持平时解除归属。全盘连成三宫即胜，否则比归属宫数，相同则和棋。',
+    settings: { firstCells: parallelSides, banX: 'never', banO: 'never', ownership: 'lead', ranking: 'territory' } },
 ];
 
+// 旧对局、模型清单与换边记录仍按原规则识别策略。历史配置不进入预设列表或新局推荐。
+const side = { firstBoards: 'side', firstCells: 'center' };
+const conquest = { winMacro: false, target: -1, ranking: 'territory' };
+const historical: readonly NamedPreset[] = [
+  { id: 'conquest-default', name: '抢宫规则', settings: conquest },
+  { id: 'standard-cancel', name: '双线抵消',
+    settings: { ...side, banX: 'ownLine', banO: 'ownLine', ownership: 'cancel', ranking: 'territory' } },
+  { id: 'conquest-retake', name: '轮番夺宫',
+    settings: { ...side, ...conquest, banX: 'owned', banO: 'owned', ownership: 'last' } },
+  { id: 'conquest-first', name: '先到先得',
+    settings: { ...side, ...conquest, banX: 'ownStuck', banO: 'ownStuck', ranking: 'territory,earlier' } },
+  { id: 'scoring-exclusive', name: '独占计分',
+    settings: { ...scoring, firstBoards: 'center', firstCells: 'corner', banX: 'otherLine', banO: 'otherLine' } },
+  { id: 'line-points', name: '连宫争分', settings: { ...side, localWeight: 1, crossWeight: 1, ranking: 'score,territory' } },
+  { id: 'territory-sprint', name: '限手夺旗', settings: { ...side, winMacro: false, ownership: 'last', banX: 'never', banO: 'never',
+    limit: 48, goalScore: 12, localWeight: 1, boardWeight: 3, ranking: 'score,territory' } },
+];
+
+const known = [...BUILTIN_PRESETS, ...historical];
+export function presetById(id: string) {
+  return known.find(p => p.id === id);
+}
+
+export function aiRuleId(id: string) {
+  return id === 'standard-balanced' ? standard.id : id;
+}
+
 export function presetSettings(source: NamedPreset | string): Settings {
-  const preset = typeof source === 'string' ? BUILTIN_PRESETS.find(p => p.id === source) : source;
+  const preset = typeof source === 'string' ? presetById(source) : source;
   if (!preset) throw new Error('找不到规则预设。');
   return withDefaults(gameSettings, preset.settings);
 }
@@ -84,8 +100,8 @@ function gameplay(s: Position) {
 const byGameplay = new Map<string, string>();
 
 export function identifyPreset(s: Position) {
-  if (!byGameplay.size) for (const p of BUILTIN_PRESETS) {
-    byGameplay.set(gameplay(createPosition(presetSettings(p))), p.id);
+  if (!byGameplay.size) for (const p of known) {
+    byGameplay.set(gameplay(createPosition(presetSettings(p))), aiRuleId(p.id));
   }
   return byGameplay.get(gameplay(s));
 }

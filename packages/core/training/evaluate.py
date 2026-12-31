@@ -9,7 +9,7 @@ from scipy.special import logsumexp, softmax
 from data import Dataset, predict
 from networks import adjust_draw, calibrated, load
 from targets import solved
-from workspace import folder, manifest, read, write
+from workspace import PROJECT, ROOT, folder, manifest, read, write
 
 
 def loss(p, y):
@@ -169,19 +169,158 @@ def forecast(net, temp, data, frames):
     return probs, None if p is None else p.cpu().double().numpy() / temp["policy"]
 
 
-def exact_score(path, split, net, temp, data):
-    _, frames, values, policy, useful = solved(path, data, split)
+def exact_choices(logits, optimal, outcome, legal, *, policy=True):
+    # 候选按编号稳定打破同分。第二名仍可能是同结果的最优着，单独记录能否挽回首选错误。
+    z = np.where(legal, logits, -np.inf)
+    pair = np.argsort(-z, axis=1, kind="stable")[:, :2]
+    selected = np.take_along_axis(optimal, pair, axis=1)
+    missed = ~selected[:, 0]
+    result = dict(decisions=len(z), optimal=float((~missed).mean()), recoveredBySecond=int(selected[missed, 1].sum()))
+    if policy:
+        result["optimalMass"] = float((softmax(z, axis=1) * optimal).sum(1).mean())
+    free = legal.reshape(-1, 9, 9).any(2).sum(1) > 1
+    for name, mask in (("win", outcome == 0), ("draw", outcome == 1), ("free", free),
+                       ("forcedBoard", ~free), ("unique", optimal.sum(1) == 1)):
+        result[name] = dict(decisions=int(mask.sum()), missed=int(missed[mask].sum()))
+    return result
+
+
+def child_scores(ends, probabilities, labels):
+    # 模型以应手方为视角，原落子方得分是应手方的负率加一半和率。
+    terminal = ends > 0
+    strength = np.full(ends.shape, -np.inf)
+    strength[terminal] = (3 - labels[terminal]) / 2
+    strength[ends == 0] = probabilities[:, 2] + .5 * probabilities[:, 1]
+    return strength
+
+
+def decision_loss(strength, labels):
+    legal = labels != 0
+    best = np.where(legal, labels, 4).min(1)
+    chosen = np.where(legal, strength, -np.inf).argmax(1)
+    return (labels[np.arange(len(best)), chosen].astype(float) - best) * 50
+
+
+def paired_decisions(current, baseline, families):
+    # 同一局里的多手、同一起点的多局共用抽样单位。两边都错时，错失胜局与直接输掉也有区别。
+    fixed, lost = (current == 0) & (baseline > 0), (current > 0) & (baseline == 0)
+    return dict(corrected=int(fixed.sum()), regressed=int(lost.sum()),
+                optimal=interval(fixed.astype(float) - lost, families),
+                regret=interval(current - baseline, families))
+
+
+def after_moves(ends, plies, probabilities, labels):
+    # 引擎返回 1 先手胜、2 后手胜、3 和棋。标签按原落子方的胜、和、负依次为 1、2、3。
+    from successors import proven_children
+    child_outcomes = proven_children(labels, ends, plies)
+    legal = labels != 0
+    strength = child_scores(ends, probabilities, labels)
+    best = np.where(legal, labels, 4).min(1)
+    metrics = exact_choices(strength, labels == best[:, None], best-1, legal, policy=False)
+    losses = decision_loss(strength, labels)
+    metrics.update(terminal=int((ends > 0).sum()), regret=float(losses.mean()))
+    if len(child_outcomes):
+        metrics["value"] = scores(probabilities[:, ::-1], 2 - child_outcomes)
+    return metrics
+
+
+def exact_score(path, split, net, temp, data, children, references):
+    indices, frames, values, policy, useful, labels = solved(path, data, split)
     probs, logits = forecast(net, temp, data, frames)
     outcome = values.argmax(1).cpu().numpy()
     metrics = scores(probs, outcome)
-    if logits is not None and useful.any():
-        ids = np.where(useful.cpu().numpy())[0]
-        optimal = policy.cpu().numpy()[ids, logits[ids].argmax(1)] > 0
-        metrics.update(decisions=len(ids), optimal=optimal.mean())
-        for result, name in enumerate(("win", "draw")):
-            chosen = optimal[outcome[ids] == result]
-            metrics[name] = dict(decisions=len(chosen), missed=int((~chosen).sum()))
-    return metrics
+    comparisons = {}
+    if useful.any():
+        ids = np.flatnonzero(useful.cpu().numpy())
+        if logits is not None:
+            legal = (frames[:, :81].cpu().numpy()[ids] & 4) != 0
+            metrics.update(exact_choices(logits[ids], policy.cpu().numpy()[ids] > 0, outcome[ids], legal))
+        if children:
+            from selfplay import candidate_frames
+            positions = indices[useful].cpu().numpy()
+            parents = frames[useful]
+            answers = labels[useful].cpu().numpy()
+            ends, plies, packed = candidate_frames(data, split, positions, parents.cpu().numpy())
+            batch = torch.as_tensor(packed, device=data.device)
+
+            def predict_after(model, temperature):
+                return forecast(model, temperature, data, batch)[0] if len(packed) else np.empty((0, 3))
+
+            predicted = predict_after(net, temp)
+            metrics["children"] = after_moves(ends, plies, predicted, answers)
+            if references:
+                families = data.table(split)[positions, 7]
+                errors = decision_loss(child_scores(ends, predicted, answers), answers)
+                policy_errors = decision_loss(logits[ids], answers) if logits is not None else None
+                for key, (base, temperature) in references.items():
+                    other = child_scores(ends, predict_after(base, temperature), answers)
+                    pair = dict(children=paired_decisions(errors, decision_loss(other, answers), families))
+                    if policy_errors is not None:
+                        _, prior = forecast(base, temperature, data, parents)
+                        if prior is not None:
+                            pair["policy"] = paired_decisions(policy_errors, decision_loss(prior, answers), families)
+                    comparisons[key] = pair
+    return metrics, comparisons
+
+
+def web_order(rows, labels):
+    # 排序直接来自网页中的 AI 列，保留其复核和同分规则。严格核对每行整个合法集合。
+    if len(rows) != len(labels):
+        raise ValueError("分析局面数不匹配")
+    ranks = np.full(labels.shape, -np.inf)
+    for i, row in enumerate(rows):
+        if sorted(row) != np.flatnonzero(labels[i]).tolist():
+            raise ValueError("网页候选与求解合法着不一致")
+        ranks[i, row] = -np.arange(len(row))
+    return ranks
+
+
+def merged_cases(cases):
+    ids, labels = (np.concatenate(parts) for parts in zip(*cases.values(), strict=True))
+    indices, first, inverse = np.unique(ids, return_index=True, return_inverse=True)
+    if not np.array_equal(labels[first][inverse], labels):
+        raise ValueError("同一留出局面的求解标签冲突")
+    return indices, labels[first]
+
+
+def web_comparisons(job, data, metrics, node):
+    cfg, path = job["config"], folder(job["id"])
+    split = cfg["split"]
+    cases = {}
+    for key in cfg["solved"]:
+        ids, _, _, _, critical, labels = solved(folder(key), data, split)
+        if critical.any():
+            cases[key] = ids[critical].cpu().numpy(), labels[critical].cpu().numpy()
+    if not cases:
+        raise ValueError("没有能区分胜负和的逐着标签")
+    indices, labels = merged_cases(cases)
+    write(path / "review-input.json", dict(indices=indices.tolist(), digest=data.digest))
+    node(PROJECT / "apps/web/bench/review-picks.mjs", path, ROOT)
+    report = read(path / "review-orders.json")
+    if report["indices"] != indices.tolist() or report["digest"] != data.digest:
+        raise ValueError("网页分析与送测局面不对应")
+    # 合计按唯一行号取一次，同一组在多段残局中也要一起重采样。
+    subsets = {key: np.searchsorted(indices, ids) for key, (ids, _) in cases.items()}
+    subsets[None] = slice(None)
+    legal = labels > 0
+    best = np.where(legal, labels, 4).min(1)
+    families = data.table(split)[indices, 7]
+    for n in map(str, cfg["webVisits"]):
+        def strength(model):
+            return web_order(report["models"][model]["order"][n], labels)
+
+        rank = strength(cfg["model"])
+        loss = decision_loss(rank, labels)
+        others = {ref: decision_loss(strength(ref), labels) for ref in cfg.get("compare", [])}
+        for key, subset in subsets.items():
+            group = metrics if key is None else metrics["exact"][key]
+            item = exact_choices(rank[subset], labels[subset] == best[subset, None], best[subset]-1,
+                                 legal[subset], policy=False)
+            group.setdefault("web", {})[n] = dict(item, regret=float(loss[subset].mean()))
+            for ref, baseline in others.items():
+                pair = metrics["paired"][ref]
+                target = pair if key is None else pair["exact"][key]
+                target.setdefault("web", {})[n] = paired_decisions(loss[subset], baseline[subset], families[subset])
 
 
 def evaluate(cfg, data, net, temp):
@@ -202,6 +341,8 @@ def evaluate(cfg, data, net, temp):
     metrics = report(np.ones(len(y), bool))
     metrics["groups"] = {k: report(mask) for k, mask in groups.items() if mask.any()}
     metrics["paired"] = {}
+    children = cfg.get("children", False)
+    references = {}
     for key in cfg.get("compare", []):
         base, params = calibrated_run(key, {**cfg, "role": "best"}, data)
         q, l = forecast(base, params["temperature"], data, frames)
@@ -209,8 +350,14 @@ def evaluate(cfg, data, net, temp):
         if policy and l is not None and choice.any():
             item["policy"] = paired(policy, policy_results(l, legal, moves), families, choice)
         metrics["paired"][key] = item
-    metrics["exact"] = {key:exact_score(folder(key), cfg["split"], net, temp, data)
-                        for key in cfg.get("solved", [])}
+        if children:
+            references[key] = (base, params["temperature"])
+    metrics["exact"] = {}
+    for key in cfg.get("solved", []):
+        result, comparisons = exact_score(folder(key), cfg["split"], net, temp, data, children, references)
+        metrics["exact"][key] = result
+        for other, pair in comparisons.items():
+            metrics["paired"][other].setdefault("exact", {})[key] = pair
     return metrics
 
 
@@ -240,7 +387,7 @@ def benchmark(data, net, batches):
     return out
 
 
-def measure(job):
+def measure(job, node):
     path, cfg = folder(job["id"]), job["config"]
     device = cfg["device"]
     torch.set_num_threads(3)
@@ -256,5 +403,7 @@ def measure(job):
         from export import export
         return export(job, data, net, details)
     metrics = evaluate(cfg, data, net, details["temperature"])
+    if "webVisits" in cfg:
+        web_comparisons(job, data, metrics, node)
     write(path / "metrics.json", dict(details, **metrics))
     return {k:v for k, v in metrics.items() if k not in ("groups", "paired")}

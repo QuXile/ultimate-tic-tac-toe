@@ -1,4 +1,4 @@
-import { branchLength, type Archive } from '@uttt/core';
+import { branchLength, branchPath, decodeMove, describeMove, isTrialName, optionOn, type Archive } from '@uttt/core';
 import type { Proposal } from '../../../lan/protocol';
 
 interface Review {
@@ -7,6 +7,28 @@ interface Review {
 }
 
 export const LIVE_VIEW: Review = { branch: null, cursor: null };
+
+// 只在分歧的第一手提供对照。不同节点可能来自相同走法，不能只看层表序号或 forkAt。
+export function alternativeBranches(archive: Archive, step: number) {
+  const alternatives: { name: string; move: string }[] = [];
+  const at = step - 1;
+  const level = archive.levels[at];
+  if (!level || level.options.length < 2) return alternatives;
+  const current = branchPath(archive), played = optionOn(archive, archive.branch, at);
+  if (!played) return alternatives;
+  for (const { name } of archive.branches) {
+    if (name === archive.branch || isTrialName(name)) continue;
+    const option = optionOn(archive, name, at);
+    if (!option || option.move === played.move) continue;
+    const path = branchPath(archive, name);
+    let i = 0;
+    for (; i < at; i++) {
+      if (current[i] !== path[i] && archive.levels[i]!.options[current[i]!]!.move !== archive.levels[i]!.options[path[i]!]!.move) break;
+    }
+    if (i === at) alternatives.push({ name, move: describeMove(decodeMove(option.move)) });
+  }
+  return alternatives;
+}
 
 export function reviewAt(archive: Archive, branch: string, cursor: number | null): Review {
   return {

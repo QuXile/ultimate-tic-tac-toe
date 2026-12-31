@@ -2,9 +2,10 @@ import type { Player } from '@uttt/core';
 
 export type EvaluationTarget = 'rating' | 'fairness' | 'heatmap';
 export type AiTarget = Player | EvaluationTarget;
-export type Detail = Player | 'fairness' | 'opening' | 'routing' | 'weights' | 'wins' | 'settling' | 'review' | 'rating' | 'chart'
-  | 'method' | 'budget' | 'solver' | 'propagate' | 'automation' | 'odds' | 'suggestions' | 'marks' | 'parameters' | 'search' | 'target'
-  | 'appearance' | 'play' | 'playback' | 'communication' | 'assistance' | 'access';
+export type Detail = Player | `page:${string}` | 'fairness' | 'opening' | 'routing' | 'review' | 'chart' | 'analysisStats' | 'calculation'
+  | 'comparison' | 'ratingGuide' | 'moveNote' | 'locator'
+  | 'method' | 'budget' | 'solver' | 'automation' | 'odds' | 'suggestions' | 'marks'
+  | 'visibility' | 'automatic' | 'exact' | 'hintContent' | 'weights' | 'wins' | 'settling';
 
 type BannerKind = 'notice' | 'warning' | 'error';
 
@@ -17,7 +18,8 @@ interface Banner {
   readonly detail?: string;
 }
 
-type PanelKind = 'none' | 'rules' | 'settings' | 'saves' | AiTarget;
+type Tab = 'none' | 'analysis' | 'rules' | 'settings' | 'saves';
+type PanelKind = Tab | AiTarget;
 
 interface ConfirmRequest {
   readonly player?: Player;
@@ -35,22 +37,28 @@ function ruleTools() {
   return {
     draftTop: 0, choice: 'even' as 'even' | 'best', cursor: undefined as number | undefined,
     symmetry: false, showLimits: true,
-    mapRequested: false, paused: { fairness: false, heatmap: false },
+    mapRequested: false,
   };
 }
 
 class Params {
   panel = $state<PanelKind>('none');
-  editorParent = $state<'none' | 'rules' | 'settings' | 'rating'>('none');
+  editorParent = $state<Tab>('none');
   inspectRules = $state(false);
   detail = $state.raw<{ name: Detail; pinned: boolean } | null>(null);
   ruleTools = $state(ruleTools());
+  // 计算暂停在本次使用中有效，切页只重置规则编辑器的临时选区。
+  readonly openingPaused = $state({ fairness: false, heatmap: false });
   networkSettings = $state(false);
   panelScroll = 0;
   panelTrigger: Element | null = null;
   banner = $state.raw<Banner | null>(null);
+  reading = $state.raw<Banner | null>(null);
   confirm = $state<ConfirmRequest | null>(null);
   #returnDetail: Detail | undefined;
+  get analyzing() {
+    return this.panel === 'analysis' || this.editorParent === 'analysis';
+  }
   get evaluation() {
     return this.panel === 'rating' || this.panel === 'fairness' || this.panel === 'heatmap' ? this.panel : null;
   }
@@ -63,16 +71,23 @@ class Params {
     if (name === 'opening' && pinned) this.ruleTools.mapRequested = true;
   }
 
+  // 入口因权限或局面变化失效时，也取消从设置页返回该入口的请求。
+  forgetDetail(name: Detail): void {
+    if (this.detail?.name === name) this.detail = null;
+    if (this.#returnDetail === name) this.#returnDetail = undefined;
+  }
+
   #timer?: ReturnType<typeof setTimeout>;
 
-  togglePanel(kind: PanelKind): void {
+  openPanel(kind: Tab): void {
+    if (this.panel === kind) return;
     if (this.editorParent !== 'none' && kind === this.editorParent) return this.back();
     this.inspectRules = false;
     this.detail = null;
     this.#returnDetail = undefined;
     this.panelScroll = 0;
     this.editorParent = 'none';
-    this.panel = this.panel === kind ? 'none' : kind;
+    this.panel = kind;
     if (this.panel === 'settings') this.networkSettings = false;
     if (this.panel === 'rules') this.ruleTools = ruleTools();
     if (this.panel !== 'none') {
@@ -85,10 +100,9 @@ class Params {
     if (this.panel === 'none') {
       this.panelTrigger = document.activeElement;
       this.confirm = null;
-      if (this.detail?.name === 'rating' && target === 'rating') this.editorParent = 'rating';
-    } else if (this.panel === 'rules' || this.panel === 'settings') {
+    } else if (this.panel === 'rules' || this.panel === 'settings' || this.panel === 'analysis' || this.panel === 'saves') {
       this.editorParent = this.panel;
-      this.#returnDetail = this.detail?.name;
+      this.#returnDetail = this.detail?.pinned ? this.detail.name : undefined;
     }
     if (detail) this.showDetail(detail);
     else if (target !== this.panel) this.detail = null;
@@ -96,15 +110,10 @@ class Params {
   }
 
   back(): void {
-    if (this.editorParent === 'rating') {
-      this.closePanel();
-      this.showDetail('rating');
-      return;
-    }
     this.panel = this.aiEditor === null ? 'none' : this.editorParent;
     if (this.panel !== 'rules') this.inspectRules = false;
     this.detail = null;
-    if (this.#returnDetail && this.panel !== 'none') this.showDetail(this.#returnDetail);
+    if (this.#returnDetail !== undefined && this.panel !== 'none') this.showDetail(this.#returnDetail);
     this.#returnDetail = undefined;
     this.editorParent = 'none';
   }
@@ -129,7 +138,23 @@ class Params {
     this.#push({ kind: 'notice', text, branch, step, player });
   }
 
+  // 横幅计时到期后，展开的备注仍可阅读。两者同时跟随棋谱里的修改和删除。
+  syncNotes(branch: string, rows: readonly { player: Player; note: string }[]): void {
+    const current = (message: Banner | null) => {
+      if (!message?.step) return message;
+      const row = rows[message.step - 1];
+      if (message.branch !== branch || !row?.note) return null;
+      return row.note === message.text && row.player === message.player ? message :
+        { ...message, text: row.note, player: row.player };
+    };
+    this.reading = current(this.reading);
+    const next = current(this.banner);
+    if (this.banner && !next) this.dismiss();
+    else this.banner = next;
+  }
+
   clearNoteBanner(): void {
+    if (this.reading?.step !== undefined) this.reading = null;
     if (this.banner?.step !== undefined) this.dismiss();
   }
 

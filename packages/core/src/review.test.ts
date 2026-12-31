@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { moveOf } from './engine';
 import { ANY_OPENING } from './mechanics/opening';
 import { presetSettings } from './presets';
@@ -154,11 +154,51 @@ it('步数包含所选着法，达到步数上限即结算，保和路线等长�
   expect(prove(s, 100).bounds[8]).toEqual([.5, .5, 2]);
 });
 
-it('跨宫试采 414，后手两处都拿四分，结局却相反', () => {
+it('宫间试采 414，后手两处都拿四分，结局却相反', () => {
   const s = replay([22,42,54,6,56,24,55,17,78,62,72,8,73,9,2,18,0,1,11,19,15,60,61,63,7,69,57,27,3,33,58,36,4,44,80,74,26,76,37,10,16,71,79,64,13,40,43,67,38,20,23,51,59,49,41,47,21,31,39,29,25], 'scoring-cross-balanced');
   const a = combineRatings(ratingIds(s), prove(s, 2_000_000), empty, 0);
   expect(assessMove(a, 65, policy)).toMatchObject({ grade: 'best', exact: true, actual: { score: 1, steps: 1 } });
   expect(assessMove(a, 66, policy)).toMatchObject({ grade: 'blunder', exact: true, loss: 1, actual: { steps: 14 } });
+});
+
+it('未开启求解，估算一开始就超时，仍保留全部一步终局', async () => {
+  const settings = { ...presetSettings('standard-default'), cols: 2, rows: 2, limit: 1 };
+  const root = gameRule.create(settings);
+  const method = { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 } as const;
+  const estimates = await estimateMoves(root, settings, method, .001);
+  const result = combineRatings(ratingIds(root), undefined, estimates, 1);
+  expect(result).toMatchObject({ estimateStop: 'time', proved: 16, nodes: 0, units: 0, timedOut: true });
+  expect(result.choices.every(c => c.steps === 1 && c.score === .5 && !c.rates)).toBe(true);
+});
+
+it('同轮 AI 估分按原始损失分五档，微小差异保留，临界点归入较重一档', () => {
+  const scores = [1, 1, .99999, .98, .95001, .95, .90001, .9, .80001, .8];
+  const row = step(scores.map(() => [0, 1]), scores);
+  expect(row.choices.map(c => c.ai?.grade)).toEqual([
+    'best', 'best', 'good', 'good', 'good', 'inaccuracy', 'inaccuracy', 'mistake', 'mistake', 'blunder',
+  ]);
+});
+
+it('关键着须在估分和两次复核中均领先所有对手至少 10 分，不受求解排序影响', () => {
+  const score = (estimate: number) => ({ estimate, first: estimate, second: estimate });
+  const values = [score(.6), score(.5), score(.2)];
+  const raw = combineRatings([0,1,2], undefined, { ...empty, units: 128, values }, 0);
+  const critical = (analysis: typeof raw) => assessMoves(analysis, policy).filter(c => c.critical).map(c => c.actual.id);
+  expect(critical(raw)).toEqual([0]);
+  const proved = refineAnalysis(raw, { bounds: [[0,0],[.5,.5],[1,1]], nodes: 42 });
+  expect(critical(proved)).toEqual([0]);
+  expect(assessMove(proved, 0, policy)).toMatchObject({
+    ai: { grade: 'best', loss: 0 }, grade: 'blunder', critical: true, brilliant: false,
+  });
+  for (const other of [score(.6), score(.501), { estimate: .4, first: .51, second: .29 },
+    { estimate: .4, first: .29, second: .51 }, { estimate: .2, first: .2 }, { estimate: .2 }, {}]) {
+    const changed = combineRatings([0,1,2], undefined, { ...empty, units: 128, values: [score(.6), score(.5), other] }, 0);
+    expect(critical(changed)).toEqual([]);
+  }
+  expect(critical({ ...raw, equivalent: true })).toEqual([]);
+  expect(critical({ ...raw, choices: raw.choices.slice(0, 1) })).toEqual([]);
+  // 直接预测时，立即终局也会填充相同的两次读数。
+  expect(critical(combineRatings([0,1], undefined, { ...empty, values: [score(1), score(0)] }, 0))).toEqual([]);
 });
 
 it('妙手需要两次复查都明显反超初看首选，摇摆、并列和缺少对照均不算', () => {
@@ -167,14 +207,32 @@ it('妙手需要两次复查都明显反超初看首选，摇摆、并列和缺�
       { weak, first, second, estimate: (first + second) / 2 },
       { weak: .7, first: .5, second: .5, estimate: .5 },
     ];
-    return assessMove(combineRatings([0, 1], undefined, { ...empty, values }, 0), id, policy);
+    return assessMove(combineRatings([0, 1], undefined, { ...empty, units: 32, values }, 0), id, policy);
   };
-  expect(rated(.3, .7, .8)).toMatchObject({ grade: 'best', brilliant: true, exact: false });
-  expect(rated(.3, .52, .9)).toMatchObject({ grade: 'best', brilliant: false });
-  expect(rated(undefined, .7, .8).brilliant).toBe(false);
-  expect(rated(.3, .5, .5).loss).toBeNull();
-  expect(rated(.3, .6, .9, 1)).toMatchObject({ grade: 'unrated', reason: 'unstable' });
-  expect(rated(.3, .35, .9)).toMatchObject({ grade: 'unrated', reason: 'unstable', loss: null, brilliant: false });
+  expect(rated(.3, .7, .8)).toMatchObject({ ai: { grade: 'best' }, brilliant: true, critical: false, exact: false });
+  expect(rated(.3, .52, .9)).toMatchObject({ ai: { grade: 'best' }, brilliant: false, critical: false });
+  expect(rated(undefined, .7, .8)).toMatchObject({ critical: true, brilliant: false });
+  expect(rated(.3, .5, .5).ai).toBeUndefined();
+  expect(rated(.3, .6, .9, 1)).toMatchObject({ grade: 'unrated', ai: { unstable: true, grade: 'blunder' } });
+  expect(rated(.3, .35, .9)).toMatchObject({ grade: 'unrated', ai: { unstable: true }, loss: null, brilliant: false });
+});
+
+it('反超基准首选后仍须领先其他候选至少 10 分，四组模拟还须有三组支持反转且复查量足够', () => {
+  const rated = (next: number, impressions: number[], units = 384) => {
+    const scores = (value: number) => ({ estimate: value, first: value, second: value });
+    const values = [
+      { ...scores(.7), weak: .5, impressions: [.5, .5, .5, .5] },
+      { ...scores(.4), weak: .6, impressions },
+      { ...scores(next), weak: .4, impressions: [.4, .4, .4, .4] },
+    ];
+    return assessMove(combineRatings([0,1,2], undefined, { units, weakUnits: 128, values }, 0), 0, policy);
+  };
+  const consistent = [.6, .6, .6, .6];
+  expect(rated(.6, consistent)).toMatchObject({ brilliant: true, critical: false });
+  expect(rated(.61, consistent)).toMatchObject({ brilliant: false, critical: false });
+  expect(rated(.6, [.9, .5, .5, .5])).toMatchObject({ brilliant: false, critical: true });
+  expect(rated(.6, [.6, .6, .6])).toMatchObject({ brilliant: false, critical: true });
+  expect(rated(.6, consistent, 382)).toMatchObject({ brilliant: false, critical: true });
 });
 
 it('限时只够初看时可暂选，不能计分、判妙手或推翻已证结果', () => {
@@ -193,25 +251,26 @@ it('直接预测没有复查，不能用已证和棋的分值惩罚未解着法'
   const values = [{ estimate: .33 }, { estimate: .26 }];
   const analyze = (bounds: [number, number][]) => assessMove(
     combineRatings([0, 1], { bounds, nodes: 100 }, { ...empty, values }, 0), 1, policy);
-  expect(analyze([[.5,.5],[0,1]])).toMatchObject({ grade: 'unrated', exact: false, reason: 'conflict' });
+  expect(analyze([[.5,.5],[0,1]])).toMatchObject({ grade: 'unrated', exact: false, ai: { grade: 'inaccuracy' } });
   expect(analyze([[.5,.5],[0,0]])).toMatchObject({ grade: 'blunder', exact: true, loss: .5 });
 });
 
 it('三宫六格保和，三个败着已证严重失误，余下落点只比较原始复查分差', () => {
   const a = step([[.5,.5],[0,1],[0,.5],[0,1],[0,0],[0,0],[0,0]], [.319,.267,.184,.041,.028,.192,.12]);
-  expect(a).toMatchObject({ exact: false, grade: 'best', loss: 0 });
-  expect(a.choices.find(c => c.actual.id === 2)!.loss).toBeCloseTo(.135);
+  expect(a).toMatchObject({ exact: false, ai: { grade: 'best', loss: 0 } });
+  expect(a.choices.find(c => c.actual.id === 2)!.ai!.loss).toBeCloseTo(.135);
   for (const c of a.choices.filter(c => !c.actual.high))
     expect(c).toMatchObject({ grade: 'blunder', exact: true, loss: { low: .5, high: 1 } });
 
   const previous = step([[0,1],[0,1],[0,.5],[0,1],[0,0],[0,0],[0,0]], [.277,.118,.092,.031,.167,.337,.06]);
-  expect(previous).toMatchObject({ grade: 'best', exact: false });
+  expect(previous).toMatchObject({ ai: { grade: 'inaccuracy', leader: 5 }, exact: false });
   for (const c of previous.choices.slice(4)) expect(c).toMatchObject({ grade: 'unrated', exact: false, loss: null });
 });
 
 it('两处必和的理论损失相同，不让不同估分把其中一处判为失误或独占最佳', () => {
   const b = step([[.5,.5],[.5,.5],[0,1]], [.48,.06,.36]);
-  for (const c of b.choices.slice(0, 2)) expect(c).toMatchObject({ grade: 'best', exact: false, brilliant: false, loss: 0 });
+  for (const c of b.choices.slice(0, 2)) expect(c).toMatchObject({ grade: 'unrated', exact: false, brilliant: false, loss: null });
+  expect(b.choices.slice(0, 2).map(c => c.ai?.grade)).toEqual(['best', 'blunder']);
 });
 
 it('用全部可能的终局直接校验损失界限和实证评级，包含自身上界唯一最高的情况', () => {
@@ -237,9 +296,12 @@ it('网络预测下一家的胜和负，要换算回落子方，单次预测不�
   const root = gameRule.create(settings);
   const method = { engine: 'gnn', model: 'test', visits: 0, exploration: 1, symmetric: true } as const;
   const predict = async () => ({ wdl: Float32Array.of(Math.log(8), 0, 0) });
+  const separate = await estimateMoves(root, settings, { ...method, symmetric: false }, 0, 1, async () => predict);
+  expect(separate.values.every(v => v.representative === undefined)).toBe(true);
   for (const s of [root, gameRule.apply(root, root.grid, moveOf(40, 9))]) {
     const estimates = await estimateMoves(s, settings, method, 0, 1, async () => predict);
     const result = combineRatings(ratingIds(s), undefined, estimates, 0);
+    if (s === root) expect(new Set(result.choices.map(c => c.representative ?? c.id)).size).toBe(15);
     expect(result.proved).toBe(0);
     for (const c of result.choices) {
       expect(c.score).toBeCloseTo(.15);
@@ -251,10 +313,10 @@ it('网络预测下一家的胜和负，要换算回落子方，单次预测不�
   }
 });
 
-it('跨宫四个首步对称等价。共用一棵树做两次复查，估算不冒充胜负证明', async () => {
+it('宫间八个首步对称等价。共用一棵树做两次复查，估算不冒充胜负证明', async () => {
   const settings = presetSettings('scoring-cross-balanced');
   const root = gameRule.create(settings), ids = ratingIds(root);
-  expect(ids).toEqual([4, 22, 58, 76]);
+  expect(ids).toEqual([9, 11, 27, 33, 47, 53, 69, 71]);
   const method = { engine: 'gnn', model: 'test', visits: 32, exploration: 1, symmetric: true } as const;
   let calls = 0;
   const estimates = await estimateMoves(root, settings, method, 0, 1, async () => async ({ cells }) => {
@@ -268,18 +330,19 @@ it('跨宫四个首步对称等价。共用一棵树做两次复查，估算不�
   const choices = assessMoves(a, policy);
   for (const c of choices) {
     expect(c).toMatchObject({ grade: 'equal', reason: 'symmetric', exact: true, loss: null });
+    expect(c.actual.representative).toBe(9);
     expect(c.actual.first).toBeTypeOf('number');
     expect(c.actual.second).toBeTypeOf('number');
   }
   const replies = step([[1, 1, 1], [0, 1]]);
-  const initial = { ...choices.find(c => c.actual.id === 22)!, choices, analysis: a };
+  const initial = { ...choices.find(c => c.actual.id === 11)!, choices, analysis: a };
   const [updated] = propagateProofs([initial, replies], policy);
-  expect(updated!.analysis.proved).toBe(4);
+  expect(updated!.analysis.proved).toBe(8);
   expect(updated!.analysis.choices.every(c => c.score === 0 && c.steps === 2)).toBe(true);
   expect(a.proved).toBe(0);
 });
 
-it('单次浅搜偏差不能制造妙手，全部解出也必须复核初看难度', () => {
+it('单次浅搜偏差不能制造妙手，已证结果也不能替代 AI 复查', () => {
   const withSamples = (samples: number[]) => {
     const values = [
       { weak: .5, impressions: [.5, .5, .5, .5] },
@@ -288,7 +351,7 @@ it('单次浅搜偏差不能制造妙手，全部解出也必须复核初看难�
     return assessMove(combineRatings([0,1], { bounds: [[1,1],[0,0]], nodes: 6 }, { ...empty, values }, 0), 0, policy);
   };
   expect(withSamples([.9,.5,.5,.5]).brilliant).toBe(false);
-  expect(withSamples([.6,.6,.6,.6])).toMatchObject({ grade: 'best', exact: true, brilliant: true });
+  expect(withSamples([.6,.6,.6,.6])).toMatchObject({ grade: 'best', exact: true, brilliant: false });
 });
 
 it('未解的其他候选不妨碍证明必胜或错失必胜，但单独证明实着是和棋还不足以判断优劣', () => {
@@ -312,6 +375,23 @@ it('引导搜索和终局搜索的证明取交集，不能用冲突的结果覆�
   const merge = (score: number) => combineRatings([0], proof, { ...empty, proven: [[score]] }, 1);
   expect(merge(.5).choices[0]).toMatchObject({ exact: true, score: .5 });
   expect(() => merge(0)).toThrow('证明冲突');
+});
+
+it('极短预算按整轮分配，探测与第二组等量时可直接比较，不能再充当妙手基准', async () => {
+  const settings = presetSettings('standard-default');
+  const state = gameRule.create(settings);
+  const method = { engine: 'mcts', strategy: 'auto', iterations: 4096, weakIterations: 128 } as const;
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(10);
+  try {
+    // 固定时钟，触发剩余预算不足以再开两个 16 次模拟组的分支。
+    const short = await estimateMoves(state, settings, method, 10.2, 831);
+    const two = await estimateMoves(state, settings, method, 0, 831, undefined, { recheck: 32 });
+    expect(short).toMatchObject({ stop: 'short', units: 32, weakUnits: 0 });
+    expect(short.values).toEqual(two.values);
+    expect(short.values.every(v => v?.second !== undefined && v.weak === undefined)).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('两轮校准共用同一批原始模拟，重评保留终局证明与步数', async () => {
@@ -348,4 +428,30 @@ it('校准只对适用规则、策略和样本量生效，宫内连线从第七�
   expect(calibrateMcts({ ...sample, playouts: 500 }, 7, profile)).toBeUndefined();
   expect(calibrateMcts({ ...sample, decided: true }, 7, profile)).toBeUndefined();
   expect(calibrateMcts(sample, 41, profile)?.map(p => Math.round(p * 1000))).toEqual([6, 25, 968]);
+});
+
+it('二宫六格 AI 首选却必负，证明和反推只改变推荐、求解结论与损失', () => {
+  const values = [.359,.577,.118,.017,.01,.243].map(estimate => ({ estimate, first: estimate, second: estimate }));
+  const initial = combineRatings([0,1,2,3,4,5], undefined, { ...empty, values }, 0);
+  const completed = refineAnalysis(initial, { bounds: [[.5,.5],[0,0,16],[0,0],[0,0],[0,0],[0,0]], nodes: 100 });
+  const ai = (analysis: typeof initial) => assessMoves(analysis, policy).map(c => [c.actual.id, c.ai]).sort();
+  expect(ai(completed)).toEqual(ai(initial));
+  const entries = assessMoves(completed, policy);
+  expect(entries[0]).toMatchObject({ actual: { id: 0 }, grade: 'best', loss: 0, ai: { grade: 'blunder', leader: 1 } });
+  expect(entries[1]).toMatchObject({ actual: { id: 1 }, grade: 'blunder', loss: .5, ai: { grade: 'best', loss: 0 } });
+  const before = step([[0,1],[0,1]], [.8,.6]);
+  const [after] = propagateProofs([before, step([[1,1],[0,1]])], policy);
+  expect(after!.actual.low).toBe(0);
+  expect(after!.actual.high).toBe(0);
+  expect(after!.best?.id).toBe(1);
+  expect(after!.ai).toEqual(before.ai);
+});
+
+it('证明不补齐 AI 估分，双方都可能赢时不将估计差距计为已证损失', () => {
+  const a = step([[1,1],[0,1]], [.576,.738]);
+  expect(a.choices[1]).toMatchObject({ ai: { grade: 'best' }, exact: false, loss: null });
+  const filled = step([[1,1],[1,1]], [.576,.738]);
+  expect(filled.choices.map(c => c.ai)).toEqual(a.choices.map(c => c.ai));
+  expect(filled.choices.every(c => c.grade === 'equal' && c.loss === null)).toBe(true);
+  expect(step([[0,1],[0,0]], [.4]).ai).toBeUndefined();
 });

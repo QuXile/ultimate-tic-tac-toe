@@ -1,14 +1,15 @@
 <script module lang="ts">
   import {
-    asBoardId, asCellId, describeMove, ordinalOf, position, routingOf, ruleById,
+    asBoardId, asCellId, describeMove, position, routingOf, ruleById,
     type Grid, type Move,
   } from '@uttt/core';
+  import { previewMove } from './preview';
   import { banLabel } from '../decide/gate';
   import type { CellView, Snap } from '../decide';
   import { playerName } from '../settings/format';
 
   export type BoardNote = {
-    kind: 'preview' | 'suggestion' | 'tentative' | 'ban';
+    kind: 'preview' | 'suggestion' | 'ban';
     next?: boolean;
     move: string;
     destination?: string;
@@ -24,13 +25,20 @@
       for (let board = 0; board < grid.boards; board++) {
         const offset = board * grid.cells;
         const old = previous[board];
-        const same = old?.length === grid.cells && old.every((a, i) => {
-          const b = cells[offset + i]!;
-          return a === b || (a.step === b.step && a.player === b.player &&
-            a.hollow === b.hollow && a.ahead === b.ahead && a.last === b.last &&
-            a.legal === b.legal && a.available === b.available);
-        });
-        result.push(same ? old : cells.slice(offset, offset + grid.cells));
+        if (old?.length !== grid.cells) {
+          result.push(cells.slice(offset, offset + grid.cells));
+          continue;
+        }
+        // 回看时一个宫里通常只改一两格，复用其余格，避免逐格重建标记和读屏文本。
+        let next: CellView[] | undefined;
+        for (let i = 0; i < grid.cells; i++) {
+          const a = old[i]!, b = cells[offset + i]!;
+          if (a === b || a.step === b.step && a.player === b.player &&
+              a.hollow === b.hollow && a.ahead === b.ahead && a.last === b.last &&
+              a.legal === b.legal && a.available === b.available) continue;
+          (next ??= old.slice())[i] = b;
+        }
+        result.push(next ?? old);
       }
       previous = result;
       return result;
@@ -54,41 +62,20 @@
   function routeFrom(archive: Snap['archive'], grid: Grid) {
     const rule = ruleById(archive.config.ruleId);
     const state = position(rule, archive, grid, archive.cursor);
-    const player = rule.current(state);
-    return (cell: CellView) => {
-      const move = moveOf(cell);
-      const next = rule.apply(state, grid, move);
-      const legal = rule.legal(next, grid);
-      const targets = new Set<number>();
-      for (const candidate of legal) targets.add(candidate.board);
-      const parts = [];
-      let destination: string;
-      const previous = state.owners[move.board];
-      const owner = next.owners[move.board];
-      if (previous !== owner) parts.push(owner === null ? '解除本宫归属' : previous === null ? '获得本宫归属' : '转移本宫归属');
-      const gained = next.scores[player] - state.scores[player];
-      const lost = state.scores[player ? 0 : 1] - next.scores[player ? 0 : 1];
-      if (gained) parts.push(`得 ${gained} 分`);
-      if (lost) parts.push(`对方减 ${lost} 分`);
-      if (!legal.length) {
-        const after = rule.view(next, grid, []);
-        if (after.endReason) parts.push(after.endReason);
-        const outcome = rule.outcome(next, grid);
-        destination = outcome?.kind === 'win' ? outcome.winner === player ? '本步获胜' : '本步落败'
-          : outcome?.kind === 'draw' ? '和棋' : '本局结束';
-      } else {
-        destination = targets.size === 1 ? ordinalOf(legal[0]!.board) + '宫' : targets.size === grid.boards ? '任意宫' : '可选 ' + targets.size + ' 宫';
-      }
-      return { targets, move: describeMove(move), destination, effects: parts.join(' · ') };
-    };
+    return (cell: CellView) => previewMove(state, moveOf(cell));
   }
 </script>
 
 <script lang="ts">
+  import { prefersReducedMotion } from 'svelte/motion';
   import { ratings } from '../ai/ratings.svelte';
+  import { pickLabel, sharesPick } from '../decide/rate';
   import { prefs } from '../prefs.svelte';
-  import RatingMark from '../match/RatingMark.svelte';
-  import { gradeText, isKeyMove } from '../match/ratingText';
+  import MoveMarks from '../match/MoveMarks.svelte';
+  import { boardMarkMode, centerMarkSize, tempoMark } from '../match/marks';
+  import { analysis } from '../match/analysisView.svelte';
+  import { params } from '../params.svelte';
+  import { gradeText } from '../match/ratingText';
   import { game } from '../game.svelte';
   import Mark from '../Mark.svelte';
   import {
@@ -103,7 +90,9 @@
   const projection = $derived(game.projection);
   const archive = $derived(projection.archive);
   const grid = $derived(projection.grid);
-  const preview = $derived(game.previewBoard);
+  const analyzing = $derived(params.analyzing);
+  const preview = $derived(analyzing ? analysis.board : game.previewBoard);
+  const showPoints = $derived(analyzing && analysis.boardStep > 0);
   const mapping = $derived(archive.config.settings['routing']);
   const targets = $derived(routingOf(grid, mapping));
   const view = $derived(preview?.view ?? projection.view);
@@ -122,58 +111,100 @@
   let height = $state(0);
   const metrics = $derived(boardMetrics(width, height, grid.cols, grid.rows));
   const showSteps = $derived(metrics.cellPx >= STEP_MIN_CELL_PX);
-  const badgeSize = $derived(Math.min(22, Math.max(10, Math.round(metrics.cellPx * .29))));
+  const badgeSize = $derived(Math.min(20, Math.max(10, Math.round(metrics.cellPx * .255))));
+  function playedBadge(cell: CellView) {
+    // 分析页的黄框是落子前的空格，实着随候选在中央绘制。淡色的未来落子不能提前显示评级。
+    if (!cell.step || cell.ahead) return;
+    const rating = ratings.entries[cell.step - 1];
+    const mode = rating && boardMarkMode(rating, cell.last ? 'current' : 'history', prefs.rating);
+    if (rating && mode) return { rating, mode };
+  }
   const tags = $derived.by(() => {
     if (!showSteps) return [];
-    const mode = prefs.rating['board'];
     return cells.flatMap(cell => {
       if (!cell.step) return [];
-      const grade = !cell.ahead && mode !== 'off' && (mode !== 'last' || cell.last) ? ratings.entries[cell.step - 1] : undefined;
-      const rating = grade && (mode !== 'key' || isKeyMove(grade)) ? grade : undefined;
-      return [{ cell, step: cell.step, rating, ...metrics.topLeft(cell.board, cell.cell) }];
+      return [{ cell, step: cell.step, badge: playedBadge(cell), ...metrics.topLeft(cell.board, cell.cell) }];
     });
   });
   const scores = $derived(scorePaths(view, grid, metrics, game.goals.crossK));
   const victories = $derived(game.goals.winMacro ? winningPaths(view, { ...grid, k: game.goals.macroK }, metrics) : []);
 
+  // 只为正在看的同一分支追加一手时播放。回看、预览和分析会打断连续性。
+  const reviewing = $derived(game.reviewing || !!preview);
+  const tail = $derived(reviewing || !metrics.cellPx || prefersReducedMotion.current ? null : archive.cursor);
+  const branch = $derived(archive.branch);
+  const round = $derived(game.room.view ? game.room.view.code + '/' + game.room.view.round : archive.config.settings);
+  let previous: { round: typeof round; branch: string; tail: number } | undefined;
+  let placing = $state(false);
+  $effect.pre(() => {
+    placing = tail !== null && previous?.round === round && previous.branch === branch && tail === previous.tail + 1;
+    previous = tail === null ? undefined : { round, branch, tail };
+  });
+
   const focused = $derived(view.selectable.length > 0 && view.selectable.length < grid.boards);
   const opening = $derived(!preview && !archive.cursor && projection.legal.length < cells.length);
   const idle = $derived(projection.run === 'idle' && !preview);
   const gridLines = $derived(gridPaths(grid.cols, grid.rows).fine);
-  let aim = $state<number | null>(null);
+  let pointing = $state<number | null>(null);
+  let keyed = $state<number | null>(null);
+  const aim = $derived(pointing ?? keyed);
   let mouse = $state(false);
   let touchStart: number | null = null;
   let pressedAt: string | undefined;
   function pressKey() {
-    return projection.run + game.turnKey;
+    return (analyzing ? 'analysis' : 'game') + projection.run + game.turnKey;
   }
   const predict = $derived(routeFrom(archive, grid));
-  const tentative = $derived(ratings.pick?.grade === 'unrated');
-  const recommendation = $derived(ratings.engine + (tentative ? ' 暂选' : ' 建议'));
-  const advised = $derived(!preview && ratings.pick ? cells[ratings.pick.actual.id] : null);
-  const advice = $derived(advised ? predict(advised) : null);
-  const mode = $derived(game.room.ratesAllowed ? prefs.appSettings['hintMarks'] : 'off');
+  const recommendation = $derived(analyzing ? '建议落点' :
+    game.room.ratesAllowed && ratings.pick ? pickLabel(ratings.pick, prefs.rating) : '落子建议');
+  const advised = $derived(!analyzing && !preview && ratings.pick ? cells[ratings.pick.actual.id] : null);
+  const suggestedId = $derived(analyzing ? analysis.boardSuggestion : advised?.index);
+  const advice = $derived(game.room.ratesAllowed && advised ? predict(advised) : null);
+  const candidateMode = $derived(game.room.ratesAllowed ? prefs.appSettings['hintMarks'] : 'off');
   const candidates = $derived.by(() => {
-    if (preview || !ratings.advice || mode === 'off') return;
-    return new Map(ratings.advice.filter(c => mode !== 'key' || isKeyMove(c)).map(c => [c.actual.id, c]));
+    if (analyzing) return analysis.boardChoices;
+    if (preview || !ratings.advice || candidateMode === 'off') return;
+    return new Map(ratings.advice.map(c => [c.actual.id, c]));
   });
-  const ties = $derived(ratings.advice?.filter(c => c.grade === 'best' && c.exact === ratings.pick?.exact).length ?? 0);
+  const showMarks = $derived(!!candidates?.size && (candidateMode !== 'off' || analyzing && !!prefs.rating['boardCurrent']));
+  const ties = $derived(ratings.advice?.filter(c => sharesPick(c, ratings.pick)).length ?? 0);
+  const aimStep = $derived(aim !== null ? cells[aim]?.step : null);
+  // 密集棋盘不铺满角标，只保留当前着和正在查看的格子。
+  const compactCurrent = $derived(!showSteps && !analyzing ? cells.find(c => c.last) : undefined);
+  const compactRatings = $derived.by(() => {
+    if (showSteps) return [];
+    const aimed = aim !== null ? cells[aim] : undefined;
+    return [compactCurrent, aimed !== compactCurrent ? aimed : undefined].flatMap(cell => {
+      if (!cell?.step) return [];
+      const badge = playedBadge(cell);
+      if (!badge || cell !== aimed && badge.mode !== 'always') return [];
+      const size = cell === aimed ? Math.min(16, metrics.cellPx * .72) : metrics.cellPx * .45;
+      return [{ rating: badge.rating, step: cell.step, size, ...metrics.topLeft(cell.board, cell.cell) }];
+    });
+  });
+  let focusedBadge = $state<number>();
   const hover = $derived(!preview && aim !== null ? cells[aim] : null);
-  const route = $derived(hover?.legal && hover !== advised ? predict(hover) : advice);
+  const compare = $derived(analyzing && game.previewStep === null && analysis.comparing ? analysis.focus : -1);
+  const inspecting = $derived(analyzing && game.previewStep === null && analysis.focus !== analysis.chosen ? analysis.focus : aim);
+  const route = $derived(analyzing && game.previewStep === null ? analysis.route :
+    hover?.legal && (hover !== advised || !advice) ? predict(hover) : advice);
 
   function describe(cell: CellView, result: ReturnType<typeof predict>, suggested: boolean): BoardNote {
-    const grade = candidates?.get(cell.index);
-    const label = grade && (grade.grade === 'best' && grade.exact === ratings.pick?.exact && ties > 1 ? `${ties} 处并列 · ` : '') + gradeText(grade);
+    const choice = candidates?.get(cell.index);
+    const mode = choice && boardMarkMode(choice, 'candidate', prefs.rating, candidateMode, suggested);
+    const grade = mode === 'always' || mode === 'hover' && aim === cell.index ? choice : undefined;
+    const label = grade && (ties > 1 && sharesPick(grade, ratings.pick)
+      ? ties + (grade.exact ? ' 处并列 · ' : ' 处同分 · ') : '') + gradeText(grade, prefs.rating);
     const action = !suggested && clickHint ? '点击' + clickHint : '';
     return {
-      kind: suggested ? tentative ? 'tentative' : 'suggestion' : 'preview',
+      kind: suggested ? 'suggestion' : 'preview',
       move: result.move, destination: result.destination, next: result.targets.size > 0,
       detail: [result.effects, label, action].filter(Boolean).join(' · '),
     };
   }
   const suggestion = $derived(advised && advice ? describe(advised, advice, true) : null);
   const inspection = $derived.by((): BoardNote | null => {
-    if (!hover || hover === advised) return null;
+    if (!hover || hover === advised && advice) return null;
     if (hover.legal && route) return describe(hover, route, false);
     const ban = boards[hover.board]?.ban;
     return ban != null ? { kind: 'ban', move: '第 ' + (hover.board + 1) + ' 宫', detail: banLabel(ban) } : null;
@@ -191,20 +222,21 @@
 
   let canvas: HTMLDivElement;
   let nav = $state<number | null>(null);
-  const entry = $derived(entryCell(cells, grid));
+  const entry = $derived((analyzing ? cells.find(c => c.last)?.index : undefined) ?? entryCell(cells, grid));
   const tabbable = $derived(nav !== null && nav < cells.length ? nav : entry);
 
   function keydown(event: KeyboardEvent, cell: CellView) {
     mouse = false;
     if (event.key === ' ' || event.key === 'Enter') {
-      if (event.repeat) event.preventDefault();
+      if (event.repeat || game.previewStep !== null) event.preventDefault();
       else {
         pressedAt = pressKey();
         touchStart = null;
       }
       return;
     }
-    const index = nextFocus(cell, grid, event.key, event.ctrlKey || event.metaKey);
+    const reset = analyzing && game.previewStep === null && analysis.resetComparison(event);
+    const index = reset ? entry : nextFocus(cell, grid, event.key, event.ctrlKey || event.metaKey);
     if (index === undefined) return;
     event.preventDefault();
     const board = Math.floor(index / grid.cells);
@@ -212,31 +244,40 @@
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     nav = index;
-    aim = cells[index]?.legal ? index : null;
+    pointing = null;
+    keyed = index;
+    if (analyzing && game.previewStep === null) analysis.navigate(analysis.byId.has(index) ? index : undefined);
   }
 
   function press(event: PointerEvent, cell: CellView) {
     pressedAt = pressKey();
     touchStart = event.pointerType === 'touch' && cell.legal ? event.timeStamp : null;
-    if (touchStart !== null) { mouse = false; aim = cell.index; }
+    if (touchStart !== null) { mouse = false; pointing = cell.index; }
   }
 
   function choose(event: MouseEvent, cell: CellView) {
     mouse = false;
-    aim = null;
+    pointing = null;
     const key = pressedAt;
     pressedAt = undefined;
     if ((event.detail || key !== undefined) && key !== pressKey()) return;
     if (event.detail && touchStart !== null && event.timeStamp - touchStart >= 400) return;
+    if (analyzing) {
+      if (game.previewStep === null && analysis.byId.has(cell.index))
+        analysis.pin(cell.index === analysis.chosen ? undefined : cell.index);
+      return;
+    }
     game.play(cell.board, cell.cell);
   }
 </script>
 
 <div class="canvas" bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height}>
   <div
-    class={['macro', {
-      focused,
+    class={['macro macro-grid', {
+      focused, analyzing, reviewing, placing,
       compact: !showSteps,
+      showMarks,
+      crowded: showMarks && (candidates?.size ?? 0) > grid.cells,
     }]}
     style:width="{metrics.macroW}px"
     style:height="{metrics.macroH}px"
@@ -252,6 +293,9 @@
       {const ban = $derived(info.ban)}
       {const diagram = $derived(!showTargets && !groupCells.some(c => c.legal) && (idle || !info.playable && groupCells.every(cell => cell.player === null)))}
       {const aimed = $derived(hover?.board === board && (hover.legal || hover === advised) ? hover.index : -1)}
+      {const inspected = $derived(inspecting !== null && Math.floor(inspecting / grid.cells) === board ? inspecting : -1)}
+      {const compared = $derived(Math.floor(compare / grid.cells) === board ? compare : -1)}
+      {const boardTab = $derived(Math.floor(tabbable / grid.cells) === board ? tabbable : -1)}
       <div
         class={['board board-grid', {
           targeted: focused && info.playable,
@@ -270,13 +314,13 @@
         {/if}
         {#if idle && showSteps}<span class="index num" aria-hidden="true">{board + 1}</span>{/if}
         {#if diagram}
-          {const focus = $derived(groupCells[tabbable - board * grid.cells])}
+          {const focus = $derived(groupCells[boardTab - board * grid.cells])}
           {const at = $derived(focus ?? groupCells[0]!)}
           {const mask = $derived(opening ? groupCells.reduce((m, c) => c.available ? m | 1 << c.cell : m, 0) : 0)}
           <button class="diagram" data-board={board} tabindex={focus ? 0 : -1} aria-disabled="true"
             aria-label={idle ? describeMove(moveOf(at)) + (at.available ? `，首步可选，指向第 ${targets[at.cell]! + 1} 宫` : '，首步受限') : cellSpeech(at)}
             onpointerdown={e => press(e, at)} onkeydown={e => keydown(e, at)} onclick={e => choose(e, at)}
-            onfocusin={() => nav = at.index} onfocusout={() => nav = null}>
+              onfocusin={() => nav = at.index} onfocusout={() => { nav = keyed = null; }}>
             <svg viewBox="0 0 {grid.cols} {grid.rows}" preserveAspectRatio="none" fill="none" aria-hidden="true">
               <path d={gridLines} stroke="var(--divider)" vector-effect="non-scaling-stroke"/>
               {#if mask}
@@ -289,53 +333,81 @@
           </button>
         {:else}
           {#each groupCells as cell}
-            {const advisedHere = $derived(advised?.index === cell.index)}
-            {const candidate = $derived(candidates?.get(cell.index))}
+            {const suggested = $derived(suggestedId === cell.index)}
+            {const choice = $derived(candidates?.get(cell.index))}
+            {const inspectable = $derived(analyzing && !!choice && game.previewStep === null)}
+            {const mode = $derived(choice && boardMarkMode(choice, analyzing && cell.last ? 'current' : 'candidate', prefs.rating, candidateMode, suggested))}
+            {const candidate = $derived(mode === 'always' || mode === 'hover' && inspected === cell.index ? choice : undefined)}
             {const dest = $derived(cell.available && !preview && cell.player === null ? targets[cell.cell]! + 1 : null)}
             <button
               type="button"
               class={['cell', {
                 playable: cell.legal,
+                inspectable,
+                compared: compared === cell.index,
+                suggested,
+                unmarked: showPoints && cell.available && !cell.ahead && !candidate,
                 last: cell.last,
                 topRight: cell.cell === grid.cols - 1,
                 bottomLeft: cell.cell === grid.cells - grid.cols,
                 ghost: aimed === cell.index,
-                suggested: advisedHere,
                 graded: !!candidate,
                 numbered: showSteps && !!cell.step,
                 opening: opening && cell.available,
               }]}
               data-destination={showTargets && dest ? dest : undefined}
               data-cell="{cell.board}-{cell.cell}"
-              tabindex={cell.index === tabbable ? 0 : -1}
-              aria-disabled={cell.legal ? undefined : 'true'}
-              aria-label={cellSpeech(cell) + (owner !== null ? `，本宫归${playerName(owner)}` : '')
+              tabindex={cell.index === boardTab ? 0 : -1}
+              aria-disabled={cell.legal || inspectable ? undefined : 'true'}
+              aria-pressed={inspectable ? analysis.chosen === cell.index : undefined}
+              aria-label={(analyzing && cell.last ? describeMove(moveOf(cell)) + '，第 ' + analysis.boardStep + ' 步实着' : cellSpeech(cell)) + (owner !== null ? `，本宫归${playerName(owner)}` : '')
                 + (ban === null ? '' : '，' + (owner === null ? '本宫' : '') + banLabel(ban))
-                + (dest ? `，指向第 ${dest} 宫` : '') + (advisedHere ? `，${recommendation}` : '')
+                + (dest ? `，指向第 ${dest} 宫` : '') + (suggested ? `，${recommendation}` : '')
                 + (clickHint && cell.legal ? '，可' + clickHint : '')
-                + (candidate ? '，' + gradeText(candidate) : '')}
+                + (candidate ? '，' + gradeText(candidate, prefs.rating) : '')
+                + (inspectable ? '，对照此着' : '')}
               onpointerdown={event => press(event, cell)}
               oncontextmenu={event => { if (touchStart !== null) event.preventDefault(); }}
               onclick={event => choose(event, cell)}
               onkeydown={event => keydown(event, cell)}
               onfocusin={event => {
                 nav = cell.index;
-                if (event.currentTarget.matches(':focus-visible')) { mouse = false; aim = cell.index; }
+                if (event.currentTarget.matches(':focus-visible')) {
+                  mouse = false;
+                  pointing = null;
+                  keyed = cell.index;
+                  if (inspectable) analysis.navigate(cell.index);
+                }
               }}
-              onfocusout={() => { nav = null; aim = null; }}
+              onfocusout={() => { nav = keyed = null; if (analyzing) analysis.navigate(); }}
               onpointerenter={event => {
                 if (event.pointerType === 'touch') return;
                 mouse = event.pointerType === 'mouse';
-                aim = cell.index;
+                pointing = cell.index;
               }}
-              onpointerleave={() => { if (aim === cell.index) aim = null; }}
+              onpointermove={event => {
+                if (event.pointerType !== 'mouse') return;
+                mouse = true;
+                pointing = cell.index;
+                if (inspectable) analysis.hover(cell.index);
+              }}
+              onpointerleave={() => {
+                if (pointing === cell.index) pointing = null;
+                if (keyed !== null) mouse = false;
+                if (inspectable) analysis.hover();
+              }}
             >
               {#if candidate}
-                <span class="candidate">
-                  <RatingMark grade={candidate.grade} exact={candidate.exact} brilliant={candidate.brilliant} tempo={candidate.tempo} size={showSteps ? badgeSize : Math.min(16, metrics.cellPx * (advisedHere ? .43 : .72))}/>
+                <span class={['candidate', { quiet: analyzing && candidate.ai?.grade === 'good' &&
+                  candidate.actual.low === 0 && candidate.actual.high === 1 }]}>
+                  <MoveMarks entry={candidate} step={analyzing ? analysis.boardStep : game.track.cursor + 1}
+                    size={centerMarkSize(metrics.cellPx)}
+                    available={metrics.cellPx * (suggested || tempoMark(candidate, prefs.rating) ? .76 : .84)}/>
                 </span>
+              {:else if suggested && game.room.ratesAllowed}
+                <span class="candidate" aria-hidden="true"><i class="point"></i></span>
               {/if}
-              {#if advisedHere}
+              {#if suggested && !game.room.ratesAllowed}
                 <svg class="bulb" viewBox={showSteps ? '0 0 32 32' : '3 5 26 26'} aria-hidden="true"
                   fill="none" stroke="currentColor"
                   stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -356,7 +428,9 @@
         {/if}
 
         {#if info.owner !== null}
-          <span class="watermark" aria-hidden="true"><Mark player={info.owner} /></span>
+          {#key info.owner}
+            <span class="watermark" aria-hidden="true"><Mark player={info.owner} /></span>
+          {/key}
         {/if}
         {#if ban !== null && ban !== 'full'}
           <svg class="ban" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -377,32 +451,47 @@
 
     {#if scores.length || victories.length}
       <svg class="lines" viewBox="0 0 {metrics.macroW} {metrics.macroH}" aria-hidden="true">
-        {#each scores as line}
+        {#each scores as line (line.key)}
           <polyline points={line.points} class="mark-{line.player}" />
         {/each}
-        {#each victories as line}
+        {#each victories as line (line.key)}
           <polyline points={line.points} class="halo" />
           <polyline points={line.points} class="victory mark-{line.player}" />
         {/each}
       </svg>
     {/if}
-    {#each tags as { cell, step, rating, x, y } (step)}
-      <div class="tags" style:left={x + 'px'} style:top={y + 'px'}>
+    {#each tags as { cell, step, badge, x, y } (step)}
+      <div class={['tags', { future: showMarks && cell.ahead && cell.available }]} role="group" style:left={x + 'px'} style:top={y + 'px'}
+        onpointerenter={e => { if (e.pointerType === 'mouse') pointing = cell.index; }}
+        onpointerleave={() => { if (pointing === cell.index) pointing = null; }}>
         <button type="button" class={['step num', { hollow: cell.hollow, ahead: cell.ahead }]}
           title={stepTitle(cell)} tabindex="-1" aria-label="跳到第 {step} 步" onclick={() => game.setPosition(step)}>{step}</button>
-        {#if rating}
-          {const label = $derived('第 ' + step + ' 步 · ' + gradeText(rating))}
-          <button type="button" class="rating" title={label} aria-label={label + '，查看评级'}
-            aria-haspopup="dialog" onclick={() => ratings.inspect(step)}>
-            <RatingMark grade={rating.grade} exact={rating.exact} brilliant={rating.brilliant} tempo={rating.tempo} size={badgeSize}/>
+        {#if badge && (badge.mode === 'always' || aimStep === step || focusedBadge === step)}
+          {const label = $derived('第 ' + step + ' 步 · ' + gradeText(badge.rating, prefs.rating))}
+          <button type="button" class={['rating', { subdued: !cell.last && aimStep !== step }]} title={label} aria-label={label + '，查看分析'}
+            onfocus={e => { if (e.currentTarget.matches(':focus-visible')) focusedBadge = step; }}
+            onblur={() => focusedBadge = undefined}
+            onclick={() => ratings.inspect(step)}>
+            <!-- 角标与步号分列，两侧留出内边距和聚焦放大的余量。 -->
+            <MoveMarks entry={badge.rating} {step} size={badgeSize}
+              available={metrics.cellPx - 17 - Math.max(2, String(step).length) * 7}/>
           </button>
         {/if}
       </div>
+    {/each}
+    {#each compactRatings as { rating, step, size, x, y } (step)}
+      <span class="compact-rating" style:left={x + metrics.cellPx + 'px'} style:top={y + 'px'}>
+        <MoveMarks entry={rating} {step} {size} available={metrics.cellPx}/>
+      </span>
     {/each}
   </div>
 </div>
 
 <style>
+  .compact-rating {
+    display: flex; position: absolute; z-index: 3; pointer-events: none;
+    transform: translateX(-100%); background: var(--surface); border-radius: 4px;
+  }
   .tags {
     position: absolute; z-index: 3; width: var(--cell); pointer-events: none;
     display: flex; justify-content: space-between; align-items: flex-start;
@@ -410,9 +499,10 @@
   }
   .tags button {
     pointer-events: auto; position: relative; flex: none; padding: 0; min-height: 0; border: 0;
-    transition: transform var(--dur) var(--settle), background-color var(--dur), color var(--dur);
+    transition: transform var(--dur) var(--settle), background-color var(--dur), color var(--dur), opacity var(--quick);
   }
-  .rating { border-radius: 50%; box-shadow: 0 0 0 1px var(--surface); }
+  .rating { display: flex; border-radius: 5px; background: transparent; }
+  .rating.subdued:not(:hover, :focus-visible) { opacity: .8; }
   .rating:hover, .rating:focus-visible { transform: scale(1.14); }
   .tags .step {
     font-size: clamp(7px, var(--cell) * .2 + 2px, 12px); line-height: 1.17;
@@ -445,21 +535,8 @@
   }
 
   .macro {
-    display: grid;
-    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
-    grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
-    position: relative;
-    --corner: clamp(2px, calc(var(--cell) * .085), 6px);
     --stroke: clamp(2px, calc(var(--cell) * .075), 5px);
-    --rim: clamp(1.5px, calc(var(--cell) * .045), 3px);
     --badge-inset: calc(var(--rim) + 1.5px);
-    gap: var(--outer);
-    padding: var(--outer);
-    border-radius: calc(var(--corner) + var(--outer));
-    background: var(--board-rail);
-    box-shadow: var(--shadow-1);
-    isolation: isolate;
-    user-select: none;
   }
 
   .focused .board:not(.playable) { --paper: var(--surface-2); }
@@ -520,7 +597,7 @@
     height: 100%;
     padding: 0;
     border: 0;
-    transition: background-color var(--dur) var(--ease);
+    transition: none;
     cursor: default;
     transform: none;
     -webkit-touch-callout: none;
@@ -546,17 +623,82 @@
     pointer-events: none;
   }
   .board .cell.playable { cursor: pointer; }
-  .board .cell:is(.ghost, .suggested)::after { display: none; }
+  .board .cell:is(.ghost, .suggested, .graded)::after { display: none; }
   .ghost .slot { opacity: .58; }
   .candidate {
-    position: absolute; z-index: 2; top: var(--badge-inset); right: var(--badge-inset); pointer-events: none;
-    border-radius: 50%; background: var(--surface);
+    position: absolute; z-index: 2; display: inline-flex; pointer-events: none;
   }
-  .compact .cell:not(.suggested) .candidate { top: auto; right: auto; }
-  .compact .suggested .candidate { top: 0; right: 0; }
-  .compact .board .graded::after, .compact .graded .slot { display: none; }
+  .crowded .cell:not(.last, .compared, .suggested, .ghost, :hover, :focus-visible) .candidate { opacity: .73; }
+  /* 大片近似同分的好棋只留淡色对勾，给首选、实着和已证结果留出层次。 */
+  .crowded .cell:not(.last, .compared, .suggested, :hover, :focus-visible) .candidate.quiet {
+    scale: .8; opacity: .56;
+  }
+  .crowded .cell:not(.last, .compared, .suggested, :hover, :focus-visible) .quiet :global(rect) { opacity: 0; }
+
+  /* 只有推荐点的光晕呼吸，图标本身不移动或缩放。 */
+  .suggested .candidate::before {
+    content: ''; position: absolute; z-index: -1;
+    left: 50%; top: 50%; translate: -50% -50%;
+    width: var(--cell); height: var(--cell);
+    background: var(--suggestion-glow);
+    opacity: .76;
+  }
+  .suggested .candidate :global(.marks), .point {
+    filter: drop-shadow(0 0 1px white) drop-shadow(0 1px 2px #00548580);
+  }
+  .point {
+    width: clamp(6px, calc(var(--cell) * .28), 21px); aspect-ratio: 1;
+    background: #007aac; border: clamp(1px, calc(var(--cell) * .032), 2px) solid white;
+    border-radius: 50%;
+  }
+  /* 悬停才出现的评级要能看清。中央有标记时，试落棋子缩到右下角。 */
+  .ghost:not(.graded) .candidate { opacity: .22; }
+  .ghost .slot { z-index: 2; }
+  .board .cell.ghost.graded .slot {
+    inset: auto var(--rim) var(--rim) auto;
+    width: 30%; height: 30%; opacity: .85;
+  }
+  .destination:not(.free), .ghost .slot { animation: arrive var(--quick) var(--ease); }
+  @media (prefers-reduced-motion: no-preference) {
+    .macro:not(.analyzing) .candidate { transition: opacity var(--quick) var(--ease); }
+    .suggested .candidate::before { animation: glow 2.6s ease-in-out infinite; }
+  }
+  @keyframes glow {
+    0%, 100% { opacity: .48; }
+    50% { opacity: 1; }
+  }
+  .analyzing.compact .cell:is(.last, .compared) { --rim: 2px; }
+  .analyzing .cell.inspectable { cursor: pointer; }
+  .analyzing .cell.compared {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 var(--rim) var(--accent);
+  }
+  .analyzing .cell.unmarked::after {
+    content: ''; width: 10%; aspect-ratio: 1; border-radius: 50%;
+    background: var(--turn); opacity: .43;
+  }
+  .analyzing .cell.unmarked:is(.last, .compared)::after { display: none; }
+  .showMarks .board .cell:not(.ghost) .slot:not(.ahead) { opacity: .63; }
+  .showMarks .board .cell:not(.ghost):is(:hover, :focus-visible) .slot:not(.ahead) { opacity: 1; }
+  .showMarks .tags .step:not(:hover) { opacity: .78; }
+  /* 给居中的候选留出空间，后续落子仍可通过淡色棋子和步号辨认。 */
+  .board .cell.graded .slot.ahead {
+    inset: auto var(--rim) var(--rim) auto;
+    width: 28%; height: 28%; translate: none;
+  }
+  /* 小格没有步号，后续落子仍需可见。将浅色棋子放在角落，避免遮住中央标记。 */
+  .compact .cell.graded .slot.ahead {
+    inset: auto -3% -3% auto;
+    width: 39%; height: 39%; --stone-ghost-opacity: .43;
+  }
+  .compact .graded .ahead :global(.mark:not(.hollow) > *) {
+    vector-effect: non-scaling-stroke; stroke-width: 1;
+  }
+  .tags.future { padding: clamp(1px, var(--cell) * .045, 3.5px); }
+  .tags.future .step { font-size: clamp(7px, var(--cell) * .16, 11px); padding: 0 1px; }
+  .showMarks .lines, .showMarks .ban { opacity: .64; }
+  .showMarks .board.owned .watermark { opacity: .16; }
   .cell.ghost .bulb { color: var(--accent-strong); scale: 1.12; }
-  .cell.ghost .candidate { scale: 1.06; }
   .bulb {
     position: absolute;
     z-index: 1;
@@ -572,16 +714,16 @@
     width: 76%;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .bulb, .candidate { transition: scale var(--dur) var(--settle); }
-    .candidate { animation: arrive var(--dur) ease-out; }
-    .bulb { animation: arrive var(--dur) ease-out, breathe 2.6s ease-in-out infinite; }
+    .bulb { transition: scale var(--dur) var(--settle); animation: arrive var(--dur) ease-out, breathe 2.6s ease-in-out infinite; }
     .rays { animation: shine 2.6s ease-in-out infinite; }
   }
   @keyframes breathe { 50% { transform: scale(1.09); } }
   @keyframes shine { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
   @keyframes arrive { from { opacity: 0; } }
-  .last .slot { animation: place 150ms ease-out; }
-  @keyframes place { from { opacity: .4; transform: scale(.74); } }
+  /* 只过渡光标附近的格子，切换可下范围时不逐格动画。 */
+  .macro:not(.reviewing) .cell:is(.ghost, .last), .analyzing .cell.compared {
+    transition: background-color var(--quick) var(--ease);
+  }
   .board .cell:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
   .board .cell.ghost:focus-visible { outline: none; }
 
@@ -617,13 +759,19 @@
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
+  .board .cell.graded[data-destination]:not(.ghost)::after {
+    display: block; position: absolute; z-index: 2; top: var(--rim); right: var(--rim);
+    font-size: clamp(8px, calc(var(--cell) * .18), 13px);
+    padding-inline: 1px; border-radius: 2px; background: var(--paper); opacity: 1;
+  }
+  .compact .board .cell.graded[data-destination]:not(.ghost)::after { top: 0; right: 0; }
   .slot {
     position: absolute;
     inset: 14%;
     pointer-events: none;
   }
 
-  .numbered .slot, .graded.ghost .slot {
+  .numbered:not(.ghost) .slot {
     translate: 0 clamp(0px, 6px - var(--cell) * .12, 3px);
   }
   .compact .slot { inset: 7%; }
@@ -651,7 +799,23 @@
   .lines .halo { stroke-width: calc(2.2 * var(--stroke)); stroke: var(--surface); opacity: 0.86; }
   .lines .victory { stroke-width: calc(1.4 * var(--stroke)); opacity: 1; }
 
-  @media (prefers-reduced-motion: reduce) {
-    .last .slot { animation: none; }
+  .placing .last .slot { animation: place var(--reveal) var(--settle); }
+  @media (prefers-reduced-motion: no-preference) {
+    .placing .board.targeted::before { transition: opacity var(--dur) var(--ease); }
+    /* 按连线的格号复用节点，只让新线从中心展开，保留色弱模式的虚线。 */
+    .placing .watermark, .placing .lines polyline {
+      transition: transform var(--reveal) var(--settle), opacity var(--reveal) var(--ease);
+    }
+    .placing .lines polyline { transform-box: fill-box; transform-origin: center; }
+    .placing .lines :is(.halo, .victory) { transition-duration: var(--emphasis); }
+    @starting-style {
+      .placing .board.targeted::before { opacity: .4; }
+      .placing .watermark { transform: scale(.8); opacity: 0; }
+      .placing .lines polyline { transform: scale(.25); opacity: .18; }
+    }
+  }
+  @keyframes place {
+    from { opacity: .54; transform: scale(.72); }
+    62% { transform: scale(1.05); }
   }
 </style>

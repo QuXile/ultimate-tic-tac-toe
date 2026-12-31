@@ -25,6 +25,7 @@ export function roomNotice(
   const { archive, run } = view.game;
   if (previous.round !== view.round) {
     if (run === 'idle') return '棋盘已重置。';
+    if (view.game.outcome) return '已载入结束的对局，可回看棋谱。';
     if (run === 'paused') return '已载入存档，对局已暂停。';
     return previous.places.some((occupant, p) => occupant !== view.places[p]) ? '已换边开局。' : '新局已开始。';
   }

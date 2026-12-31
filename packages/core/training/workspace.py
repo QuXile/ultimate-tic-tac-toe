@@ -6,6 +6,7 @@ import platform
 from importlib.metadata import PackageNotFoundError, version
 import re
 import subprocess
+import time
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -14,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[2]
 ROOT = Path(os.environ.get("UTTT_DATA_DIR") or PROJECT / "data").resolve()
-RULES = {"standard": "标准规则", "local-lines": "宫内连线", "cross-lines": "跨宫连线"}
+RULES = {"standard": "标准规则", "local-lines": "宫内连线", "cross-lines": "宫间连线"}
 KINDS = {"games": "原始棋谱", "datasets": "训练与评测局面", "labels": "补充标签", "runs": "训练实验",
          "models": "导出模型", "archive": "历史资料", "evaluations": "评测与对照"}
 STATE = {"queued": "待启动", "complete": "已完成", "running": "运行中", "paused": "已暂停", "failed": "中断", "archived": "已归档"}
@@ -40,7 +41,15 @@ def atomic_file(path):
         with temp.open("wb") as f:
             yield f
             sync_file(f)
-        temp.replace(path)
+        # Windows 上读者短暂占用旧文件时，替换可能被拒绝。始终重用已写完并落盘的临时文件。
+        for wait in (.01, .02, .04, .08, .16, .32, .5, 0):
+            try:
+                temp.replace(path)
+                break
+            except PermissionError as error:
+                if not wait or getattr(error, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(wait)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -113,7 +122,8 @@ def provenance(task):
     roots = [HERE, HERE.parent / "src", HERE.parent / "native", web / "models", web / "bench"]
     suffixes = {".ts", ".py", ".mjs", ".hpp", ".cpp", ".js", ".wasm", ".json"}
     sources = [p for base in roots for p in sorted(base.rglob("*")) if p.suffix in suffixes and ".test." not in p.name]
-    sources += [web / "src/workers/models.ts", HERE / "requirements.txt",
+    sources += [web / "src/workers/models.ts", web / "src/lib/ai/ratingSettings.ts",
+                web / "src/lib/ai/pageSchedule.ts", web / "src/lib/ai/idleAnalysis.ts", HERE / "requirements.txt",
                 PROJECT / "pnpm-lock.yaml", PROJECT / "pnpm-workspace.yaml", PROJECT / "package.json",
                 HERE.parent / "package.json", web / "package.json", PROJECT / "tsconfig.json"]
     for path in sources:
@@ -232,6 +242,8 @@ def reference_roles(m):
             roles[key] = "沿用分区"
         elif key in cfg.get("exclude", []):
             roles[key] = "排除"
+        elif key == cfg.get("siblingReference"):
+            roles[key] = "难例筛选"
         elif key in cfg.get("compare", []):
             roles[key] = "对照"
     return roles

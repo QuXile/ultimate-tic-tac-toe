@@ -18,7 +18,10 @@
       const n = branchLength(archive, request.branch) - request.to;
       return `分支 ${request.branch} 撤至${request.to ? `第 ${request.to} 步` : '开局'}，删除 ${n} 步`;
     }
-    if (request.action === 'forkMove') return `申请从分支 ${request.branch} ${request.at ? `第 ${request.at} 步后` : '开局时'}新建分支，落在第 ${request.board + 1} 宫第 ${request.cell + 1} 格`;
+    if (request.action === 'forkMove' || request.action === 'trialMove') {
+      const action = request.action === 'trialMove' ? '共同推演' : '新建分支';
+      return `申请从分支 ${request.branch} ${request.at ? `第 ${request.at} 步后` : '开局时'}${action}，落在第 ${request.board + 1} 宫第 ${request.cell + 1} 格`;
+    }
     if (request.action === 'fork') return `从分支 ${request.branch} 第 ${request.at} 步${request.trial ? '进入共同推演' : '新建分支并切换'}`;
     if (request.action === 'switch') return `切换至${isTrialName(request.branch) ? '推演' : '分支'} ${request.branch} 的第 ${branchLength(archive, request.branch)} 步`;
     if (request.action === 'delete') {
@@ -71,6 +74,7 @@
 
 <style>
   .request {
+    animation: appear var(--dur) var(--ease);
     display: flex; align-items: center; gap: 7px; padding: 9px 10px;
     color: var(--accent-strong); background: var(--accent-soft); border-radius: var(--r-md);
     font-size: 13px; line-height: 1.4; min-width: 0;

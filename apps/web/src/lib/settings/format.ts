@@ -9,6 +9,17 @@ export function boardName(board: number): string {
   return `${ordinalOf(board)}宫`;
 }
 
+export function targetText(selectable: readonly number[], total: number) {
+  const count = selectable.length;
+  if (!count) return { short: '', placement: '', reply: '' };
+  if (count === 1) {
+    const short = boardName(selectable[0]!);
+    return { short, placement: `在第 ${selectable[0]! + 1} 宫落子`, reply: `对方在${short}落子` };
+  }
+  const placement = count === total ? '可选任意宫' : `可选 ${count} 个宫`;
+  return { short: count === total ? '任意宫' : placement, placement, reply: '对方' + placement };
+}
+
 export function playerName(player: Player): string {
   return player === 0 ? '先手' : '后手';
 }

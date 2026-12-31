@@ -1,7 +1,35 @@
 import { expect, it } from 'vitest';
 import type { Assessment, RatingAnalysis } from '@uttt/core';
-import { checkedRating, distanceGoal, idleAI, idleGoal, ratingTime } from './ratingSettings';
-import { nextProof, nextRecheck, proofBalance, recordProof, stableCheck, type Effort, type IdleRow } from './idleAnalysis';
+import { nextProof, nextRecheck, processed, proofBalance, queueLabel, queueResult, recordProof, stableCheck, type Effort, type IdleRow } from './idleAnalysis';
+
+it('队列全部结束才报告结果，初评空缺、复查稳定与追加上限分别显示', () => {
+  const done = { total: 1, done: 1, stable: 0, capped: 0 };
+  const stable = { ...done, done: 0, stable: 1 };
+  expect(queueResult(undefined, { ...done, total: 0, done: 0 })).toBe('');
+  expect(queueResult(done, { ...done, done: 0 })).toBe('');
+  expect(queueResult(done, stable)).toBe('已稳定');
+  expect(queueResult({ ...done, done: 0, capped: 1 }, stable)).toBe('已达上限');
+  expect(queueResult(done, undefined)).toBe('已达标');
+  const partial = { total: 8, done: 2, stable: 1, capped: 3 };
+  expect(processed(partial)).toBe(6);
+  expect(queueResult(partial)).toBe('');
+});
+
+it('自动深入的状态只随队列启停变化，分支内轮换步骤不改文案', () => {
+  const raw: RatingAnalysis = { choices: [1, 2].map(id => ({ id, low: 0, high: 1, exact: false })),
+    proved: 0, elapsedMs: 0, nodes: 0, units: 16, weakUnits: 0 };
+  const rows = [1, 2].map(step => ({ step, prefix: String(step), raw, visible: raw }));
+  const method = { engine: 'mcts', strategy: 'auto', iterations: 512, weakIterations: 128 } as const;
+  const ai = nextRecheck(rows, 1, method, 1000);
+  const proof = (step: number) => nextProof(rows, step, 'steps', 1000);
+  expect(proof(1).job?.row.step).not.toBe(proof(2).job?.row.step);
+  expect(queueLabel(ai, proof(1))).toBe('AI 复查与求解');
+  expect(queueLabel(ai, proof(2))).toBe(queueLabel(ai, proof(1)));
+  expect(queueLabel(ai, proof(1), 1)).toBe('第 1 步 · 复查与求解');
+  expect(queueLabel(undefined, proof(1))).toBe('精确求解');
+  expect(queueLabel(ai)).toBe('AI 复查');
+  expect(queueLabel()).toBe('');
+});
 
 it('续算优先本步实着，在各步间轮换，且不把分支反推当作直接证据', () => {
   const raw: RatingAnalysis = { choices: [1, 2].map(id => ({ id, low: 0, high: 1, exact: false })),
@@ -23,55 +51,75 @@ it('续算优先本步实着，在各步间轮换，且不把分支反推当作�
   expect(choose(1010).job?.ms).toBe(10);
 });
 
-it('求解与复查各自限时，深搜逐轮加倍，跳过直接预测和已经解出的局面', () => {
+it('求解与复查各自限时，深搜逐轮加倍，独立于已证结果，跳过直接预测和一步终局', () => {
   const raw: RatingAnalysis = { choices: [1, 2].map(id => ({ id, low: 0, high: 1, exact: false })),
     proved: 0, elapsedMs: 200, nodes: 0, units: 32, weakUnits: 0 };
   const step = { step: 4, prefix: 'a', raw, visible: raw, effort: { ms: 5000, aiMs: 1500, nodes: 0, features: 0, visits: new Map() } };
   const method = { engine: 'gnn', model: 'test', symmetric: true, visits: 32, exploration: 1 } as const;
-  expect(nextRecheck([step], 4, method, 8, 5000, true).job).toMatchObject({ units: 64, ms: 3500 });
-  expect(nextRecheck([step], 4, method, 8, 1500, true)).toMatchObject({ capped: 1 });
-  expect(nextRecheck([step], 4, { ...method, visits: 0 }, 8, 5000, true).job).toBeUndefined();
+  expect(nextRecheck([step], 4, method, 5000).job).toMatchObject({ units: 64, ms: 3500 });
+  expect(nextRecheck([step], 4, method, 1500)).toMatchObject({ capped: 1 });
+  expect(nextRecheck([step], 4, { ...method, visits: 0 }, 5000).job).toBeUndefined();
   raw.units = 256;
-  expect(nextRecheck([step], 4, method, 8, 5000, true)).toMatchObject({ capped: 1 });
+  expect(nextRecheck([step], 4, method, 5000)).toMatchObject({ capped: 1 });
   const mcts = { engine: 'mcts', strategy: 'auto', iterations: 32768, weakIterations: 512 } as const;
   raw.units = 16_384;
-  expect(nextRecheck([step], 4, { ...mcts, iterations: 4_608 }, 8, 5000, true).job?.units).toBe(36_864);
+  expect(nextRecheck([step], 4, { ...mcts, iterations: 4_608 }, 5000).job?.units).toBe(36_864);
   raw.units = 126_000;
   raw.choices[0]!.correction = { rates: [.5, 0, .5], estimate: .5, first: .5 };
-  expect(nextRecheck([step], 4, mcts, 8, 5000, true).job?.units).toBe(200_000);
+  expect(nextRecheck([step], 4, mcts, 5000).job?.units).toBe(200_000);
+  raw.units = 32;
   raw.proved = 2;
-  expect(nextRecheck([step], 4, method, 8, 5000, true)).toMatchObject({ capped: 0, done: 1 });
+  raw.choices = raw.choices.map(c => ({ ...c, low: 0, high: 0, exact: true, steps: 4 }));
+  expect(nextRecheck([step], 4, method, 5000).job?.units).toBe(64);
+  for (const c of raw.choices) c.steps = 1;
+  expect(nextRecheck([step], 4, method, 5000)).toMatchObject({ capped: 0, done: 1 });
 });
 
-it('已有保和着先查可能获胜的竞争者，排除后评级优先即可停止，步数仍可单独补证', () => {
+it('已有保和着先查可能获胜的竞争者，再补齐其他候选和步数', () => {
   const draw = { id: 6, low: .5, high: .5, exact: true };
   const winning = { id: 1, low: 0, high: 1, exact: false };
   const raw: RatingAnalysis = { choices: [draw, { id: 2, low: 0, high: .5, exact: false }, winning,
     { id: 5, low: 0, high: 0, exact: true }], proved: 2, elapsedMs: 200, nodes: 0, units: 0, weakUnits: 0 };
   const entry: Assessment = { actual: draw, grade: 'best', exact: false, brilliant: false, loss: 0 };
   const row: IdleRow = { step: 36, prefix: 'p', raw, visible: raw, entry };
-  expect(nextProof([row], 36, 'rating', 0).job).toMatchObject({ candidate: winning, goal: 'outcome' });
+  expect(nextProof([row], 36, 'steps', 0).job).toMatchObject({ candidate: winning, goal: 'outcome' });
   winning.high = .5;
   entry.exact = true;
-  expect(nextProof([row], 36, 'rating', 0).done).toBe(1);
+  expect(nextProof([row], 36, 'outcome', 0).job?.candidate.id).toBe(2);
+  for (const c of raw.choices) { c.high = c.low; c.exact = true; }
+  expect(nextProof([row], 36, 'outcome', 0).done).toBe(1);
   expect(nextProof([row], 36, 'steps', 0).job).toBeDefined();
 });
 
-it('AI 优先解除复查分歧，连续稳定后停算，换实着或关闭稳定判断仍能深入', () => {
+it('核实实着时，已知损失档位也要查清实着胜负和', () => {
+  const actual = { id: 2, low: 0, high: .5, exact: false };
+  const raw: RatingAnalysis = { choices: [{ id: 1, low: 1, high: 1, exact: true }, actual],
+    units: 16, weakUnits: 0, proved: 1, nodes: 100, elapsedMs: 2 };
+  const entry: Assessment = { actual, exact: true, grade: 'blunder', brilliant: false, loss: { low: .5, high: 1 } };
+  const row: IdleRow = { step: 6, prefix: 'k', raw, visible: raw, entry };
+  expect(nextProof([row], 6, 'steps', 0).job?.candidate).toBe(actual);
+});
+
+it('AI 优先解除复查分歧，连续稳定后停算，换实着后仍能深入', () => {
   const actual = { id: 4, low: 0, high: 1, exact: false, estimate: .42, first: .41, second: .43 };
-  const entry: Assessment = { actual, best: actual, exact: false, grade: 'best', brilliant: false, loss: 0 };
+  const ai = { leader: 4, grade: 'best', loss: 0, unstable: false } as const;
+  const entry: Assessment = { actual, ai, best: actual, exact: false, grade: 'unrated', brilliant: false, loss: null };
   const raw: RatingAnalysis = { choices: [actual, { ...actual, id: 2 }], units: 16, weakUnits: 0, proved: 0, nodes: 0, elapsedMs: 5 };
-  const first: IdleRow = { step: 1, prefix: '', raw, visible: raw, entry: { ...entry, grade: 'unrated', reason: 'unstable' } };
+  const first: IdleRow = { step: 1, prefix: '', raw, visible: raw, entry: { ...entry, ai: { ...ai, unstable: true } } };
   const second: IdleRow = { step: 2, prefix: '2', raw, visible: raw, entry };
   const method = { engine: 'mcts', strategy: 'auto', iterations: 512, weakIterations: 16 } as const;
-  expect(nextRecheck([first, second], 0, method, 8, 5000, true).job?.row).toBe(first);
-  expect(stableCheck(entry, entry)).toBe(true);
-  expect(stableCheck(entry, { ...entry, best: { ...actual, id: 2 } })).toBe(false);
+  expect(nextRecheck([first, second], 0, method, 5000).job?.row).toBe(first);
+  expect(stableCheck(entry, { ...entry, best: { ...actual, id: 2 } }, raw, raw)).toBe(true);
+  expect(stableCheck(entry, { ...entry, ai: { ...ai, leader: 2 } }, raw, raw)).toBe(false);
+  expect(stableCheck(entry, { ...entry, critical: true }, raw, raw)).toBe(false);
   second.effort = { stable: 2, checkedId: 4, ms: 0, nodes: 0, features: 0, visits: new Map() };
-  expect(nextRecheck([second], 0, method, 8, 5000, true).stable).toBe(1);
-  expect(nextRecheck([second], 0, method, 8, 5000, false).job).toBeDefined();
+  expect(nextRecheck([second], 0, method, 5000).stable).toBe(1);
   second.effort.checkedId = 2;
-  expect(nextRecheck([second], 0, method, 8, 5000, true).job).toBeDefined();
+  expect(nextRecheck([second], 0, method, 5000).job).toBeDefined();
+  const checked: IdleRow = { ...second, effort: undefined, entry: { ...entry, ai: { ...ai, checks: [0, 0] } } };
+  expect(nextRecheck([checked], 0, method, 5000).done).toBe(1);
+  checked.entry!.critical = true;
+  expect(nextRecheck([checked], 0, method, 5000).job).toBeDefined();
 });
 
 it('跳过已证的末段，从最后一个未解步骤往前推进，连续无进展会让位', () => {
@@ -87,25 +135,13 @@ it('跳过已证的末段，从最后一个未解步骤往前推进，连续无�
   expect(select()).toBe(26);
 });
 
-it('用时预设不覆盖任务和目标，续算可独立补证，直接预测保留深搜偏好但不派发任务', () => {
-  expect(ratingTime.map(x => x.key)).toEqual(['limit', 'stepMs', 'totalSec', 'proofNodes']);
-  const { values } = checkedRating({ prove: false, idleProof: true, idleGoal: 'full', goal: 'outcome',
-    engine: 'gnn', mode: 'value', idleAI: true });
-  expect(distanceGoal(values)).toBe('full');
-  expect(idleGoal({ ...values, idleGoal: 'follow' })).toBe('outcome');
-  expect(idleAI(values)).toBe(false);
-  expect(idleAI({ ...values, mode: 'puct' })).toBe(true);
-});
-
-it('按实耗平衡长短不同的任务，考虑上一轮超出的时间', () => {
-  for (const [mode, share] of [['ai', .25], ['balanced', .5], ['proof', .75]] as const) {
-    let ms = 0, balance = 20, solve = 0;
-    while (ms < 10_000) {
-      const ai = balance <= 0, cost = ai ? 3 : 40;
-      balance = proofBalance(balance, ai, cost, mode);
-      ms += cost;
-      if (!ai) solve += cost;
-    }
-    expect(solve / ms).toBeCloseTo(share, 2);
+it('按实耗平衡求解与复查，优先给求解约四分之三的时间', () => {
+  let ms = 0, balance = 20, solve = 0;
+  while (ms < 10_000) {
+    const ai = balance <= 0, cost = ai ? 3 : 40;
+    balance = proofBalance(balance, ai, cost);
+    ms += cost;
+    if (!ai) solve += cost;
   }
+  expect(solve / ms).toBeCloseTo(.75, 2);
 });

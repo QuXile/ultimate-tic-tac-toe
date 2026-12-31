@@ -1,6 +1,7 @@
 <script lang="ts">
   import { routingOf, type Grid, type Settings } from '@uttt/core';
   import Mark from '../Mark.svelte';
+  import { stamp } from '../motion';
 
   let { grid, routing, example, onassign, pick = $bindable() }: {
     grid: Grid;
@@ -22,7 +23,7 @@
         <button type="button" class={{ on: selected === i, tr: i === grid.cols - 1, bl: i === grid.cells - grid.cols }}
           aria-label="第 {i + 1} 格，指向第 {to + 1} 宫" aria-pressed={selected === i}
           title="第 {i + 1} 格 → 第 {to + 1} 宫" onclick={() => pick = i}>
-          {#if selected === i && !onassign}<span><Mark player={0}/></span>{:else}{i + 1}{/if}
+          {#if selected === i && !onassign}<span in:stamp><Mark player={0}/></span>{:else}{i + 1}{/if}
         </button>
       {/each}
     </div>

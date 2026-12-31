@@ -1,16 +1,7 @@
-import { branchLength, isTrial, previewPosition, ruleById, type Player } from '@uttt/core';
-import { boardCells, boardsOf, clockRuns, type Snap } from './decide';
+import { branchLength, type Player } from '@uttt/core';
+import { boardAt, boardCells, boardsOf, clockRuns, type Snap } from './decide';
 import { prefs } from './prefs.svelte';
 import type { TableFrame } from './table';
-
-interface BoardPreview {
-  readonly step: number;
-  readonly trial: boolean;
-  readonly current: Player;
-  readonly view: Snap['view'];
-  readonly cells: ReturnType<typeof boardCells>;
-  readonly boards: ReturnType<typeof boardsOf>;
-}
 
 export class TableModel {
   frame = $state.raw<TableFrame | null>(null);
@@ -56,35 +47,19 @@ export class TableModel {
   boards = $derived(boardsOf(this.projection));
   cells = $derived.by(() => boardCells(this.projection, this.controls(this.projection.current)));
 
-  #previewStep = $state<number | null>(null);
-  showBoardPreview(step: number): void {
-    this.#previewStep = step;
+  #hoverStep = $state<number | null>(null);
+  locatorStep = $state<number | null>(null);
+  dragStep = $state<number | null>(null);
+  hoverStep(step: number | null): void {
+    this.#hoverStep = step;
   }
   clearBoardPreview(): void {
-    this.#previewStep = null;
+    this.#hoverStep = this.locatorStep = this.dragStep = null;
   }
-  previewBoard: BoardPreview | null = $derived.by(() => {
-    const step = this.#previewStep;
-    if (step === null || !prefs.options.hoverBoardPreview) return null;
-    const archive = this.projection.archive;
-    const length = branchLength(archive);
-    if (step < 1 || step > length) return null;
-    const preview = previewPosition(ruleById(archive.config.ruleId), archive, step);
-    const snap: Snap = {
-      ...this.projection,
-      archive: preview.archive,
-      view: preview.view,
-      legal: preview.legal,
-      current: preview.current,
-      displayOutcome: preview.outcome,
-    };
-    return {
-      step: preview.archive.cursor,
-      trial: isTrial(preview.archive),
-      current: preview.current,
-      view: preview.view,
-      cells: boardCells(snap),
-      boards: boardsOf(snap),
-    };
+  readonly previewStep = $derived.by(() => {
+    const step = this.dragStep ?? this.locatorStep ?? (prefs.options.hoverBoardPreview ? this.#hoverStep : null);
+    if (step === null || step === this.projection.archive.cursor) return null;
+    return step >= 0 && step <= branchLength(this.projection.archive) ? step : null;
   });
+  readonly previewBoard = $derived(this.previewStep === null ? null : boardAt(this.projection, this.previewStep, 'preview'));
 }

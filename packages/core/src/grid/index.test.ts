@@ -4,7 +4,7 @@ import { gameRule as rule } from '../rules';
 import { scoring } from '../test/game';
 import { createRng } from '../rng';
 
-it('跨宫坐标可往返，增量得分与四个方向逐格计数一致', () => {
+it('宫间坐标可往返，增量得分与四个方向逐格计数一致', () => {
   const rng = createRng(539);
   for (const [cols, rows, k] of [[2, 2, 2], [3, 5, 3], [4, 3, 2], [5, 5, 4]] as const) {
     const g = resolveGrid({ cols, rows, k });

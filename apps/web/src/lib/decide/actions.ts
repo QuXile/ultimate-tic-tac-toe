@@ -123,8 +123,12 @@ export function logText(snap: Snap, rates: readonly WinRateView[], grades?: read
     const time = row.manual ? '  (人类落子)' : row.thinkingMs === null ? '' : `  (${formatElapsed(row.thinkingMs)})`;
     const grade = grades?.[row.step - 1];
     const rate = rates[row.step];
-    const odds = rate?.ready ? '  [' + rate.label + ' · 先胜 ' + rate.p0.toFixed(1) + '% · 和 ' + rate.draws.toFixed(1) + '% · 后胜 ' + rate.p1.toFixed(1) + '%]' : '';
-    lines.push(`${row.step}. ${playerName(row.player)} ${row.text}${time}` + (grade ? '  [' + grade + ']' : '') + odds);
+    const odds = rate?.ready ? '  [' + rate.label + (rate.split
+      ? ' · 和棋平分 · 先手 ' + rate.p0.toFixed(1) + '% · 后手 '
+      : ' · 先胜 ' + rate.p0.toFixed(1) + '% · 和 ' + rate.draws.toFixed(1) + '% · 后胜 ') + rate.p1.toFixed(1) + '%]'
+      : rate?.proofOnly ? '  [' + rate.label + ']' : '';
+    const proof = rate?.proof ? '  [' + rate.proof + ']' : '';
+    lines.push(`${row.step}. ${playerName(row.player)} ${row.text}${time}` + (grade ? '  [' + grade + ']' : '') + odds + proof);
   }
   const end = branchEndPosition(rule, archive, snap.grid);
   const outcome = outcomeAt(rule, archive, snap.grid, end, branchLength(archive));

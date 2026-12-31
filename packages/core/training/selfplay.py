@@ -34,8 +34,36 @@ def native():
     lib.free_trees.restype = None
     lib.reset_tree.argtypes = [ptr, i, ct.c_uint32, ptr, i]
     lib.advance_tree.argtypes = [ptr, i, i, i]
+    lib.candidate_frames.argtypes = [ptr, ptr, ptr]
+    lib.candidate_frames.restype = None
     lib.search_batch.argtypes = [ptr, ptr, i, i, i, f, i, f, ptr, ptr, ptr, ptr]
     return lib
+
+
+def candidate_frames(data, split, ids, parents):
+    """核对每个原局面，只打包合法且尚未终局的应手局面，顺序与 outcomes == 0 一致。"""
+    paths = read(data.path / "paths.json")
+    games, plies = data.table(split)[ids, 3:5].T
+    frames = np.empty((82, 200), dtype=np.uint8)
+    outcomes = np.empty((len(ids), 81), dtype=np.int32)
+    children = []
+    lib = native()
+    request = packet(data.rule)
+    tree = lib.make_trees(1, request, len(request)//4)
+    if not tree:
+        raise ValueError("引擎规则与验算局面不匹配")
+    try:
+        for i, (game, ply) in enumerate(zip(games, plies, strict=True)):
+            prefix = np.asarray(paths[game][:ply], dtype=np.int32)
+            if len(prefix) != ply or lib.reset_tree(tree, 0, 0, prefix.ctypes.data, len(prefix)):
+                raise ValueError("无法重放待评估的局面")
+            lib.candidate_frames(tree, frames.ctypes.data, outcomes[i].ctypes.data)
+            if not np.array_equal(frames[0], parents[i]):
+                raise ValueError("重放局面与逐着标签不匹配")
+            children.append(frames[1:][outcomes[i] == 0])
+    finally:
+        lib.free_trees(tree)
+    return outcomes, plies, np.concatenate(children)
 
 
 class Reference:

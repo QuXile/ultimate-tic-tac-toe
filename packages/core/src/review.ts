@@ -4,11 +4,11 @@ import { earliest, latest, mergeDistance, replyDistance, type Distance } from '.
 export type Probabilities = ModelPrediction['probabilities'];
 
 export const GRADE_NAMES = {
-  best: '最佳', excellent: '优秀', good: '良好', inaccuracy: '不精确',
+  best: '最佳', good: '好棋', inaccuracy: '不精确',
   mistake: '失误', blunder: '严重失误', forced: '强制', equal: '同结果', unrated: '未定',
 } as const;
 export type Grade = keyof typeof GRADE_NAMES;
-export const LOSS_LIMITS = [2, 5, 10, 20] as const;
+export const LOSS_LIMITS = [5, 10, 20] as const;
 
 export type RatingMethod =
   | { engine: 'mcts'; strategy: string; iterations: number; weakIterations: number }
@@ -32,6 +32,8 @@ export interface RatingPolicy {
 }
 
 interface Scores {
+  /** 同一轮实际共用估算的合法代表。分组只供浏览，不用于合并证明。 */
+  representative?: number;
   rates?: Probabilities;
   msPerPlayout?: number;
   correction?: { rates: Probabilities; estimate: number; first: number; second?: number };
@@ -47,6 +49,8 @@ export interface Estimates {
   equivalent?: boolean;
   values: Scores[];
   proven?: [score: number, steps?: Distance][];
+  elapsedMs?: number;
+  stop?: 'time' | 'short';
   units: number;
   weakUnits: number;
 }
@@ -74,6 +78,11 @@ export type ProofSeed = Pick<RatingCandidate, 'id' | 'low' | 'high' | 'steps'> &
 
 export interface RatingAnalysis {
   timedOut?: boolean;
+  /** 初评两路的实际计算时间。并行时不能直接相加。 */
+  estimateMs?: number;
+  estimateStop?: Estimates['stop'];
+  proofMs?: number;
+  proofStop?: 'time' | 'share' | 'nodes';
   equivalent?: boolean;
   choices: RatingCandidate[];
   proved: number;
@@ -85,19 +94,35 @@ export interface RatingAnalysis {
   elapsedMs: number;
 }
 
-type Reason = 'symmetric' | 'equal' | 'flat' | 'shallow' | 'unstable' | 'incomplete' | 'conflict';
+export type AiGrade = Exclude<Grade, 'forced' | 'equal' | 'unrated'>;
+export interface AiAssessment {
+  grade: AiGrade;
+  loss: number;
+  /** 只按同轮估分挑选。记录编号，不引用带证明的候选。 */
+  leader: number;
+  checks?: readonly [number, number];
+  unstable: boolean;
+}
+
+type Reason = 'symmetric' | 'equal' | 'flat' | 'shallow' | 'incomplete';
 export interface Assessment {
   actual: RatingCandidate;
+  /** 综合排序用于建议。AI 评级与求解结果各自独立。 */
   best?: RatingCandidate;
+  ai?: AiAssessment;
+  /** AI 未分档的原因独立保留，求解可能同时证明所有落点同结果。 */
+  aiReason?: Exclude<Reason, 'equal'>;
+  /** 只由证明或规则确定的评价。未证时不把 AI 分差写入损失。 */
   grade: Grade;
+  /** 关键着与妙手互斥。二者都是 AI 首选，不改基础分档或求解结论。 */
+  critical?: boolean;
   brilliant: boolean;
   tempo?: 'fastest' | 'longest';
   /** 评级是否成立，与落点胜负、损失精度各自独立。 */
   exact: boolean;
-  /** 计分时存同轮 AI 分差或已证损失。区间不能当成确值参与统计。 */
+  /** 已证损失。区间不能当成确值参与统计。 */
   loss: number | { low: number; high: number } | null;
   reason?: Reason;
-  checks?: readonly [number, number];
 }
 
 export interface RatedStep extends Assessment {
@@ -140,8 +165,10 @@ export function combineRatings(ids: number[], proof: Proof | undefined, estimate
     const [lower, upper, steps] = proof?.bounds[id] ?? [0, 1];
     return candidate(id, values[id] ?? {}, Math.max(lower, verdict ?? 0), Math.min(upper, verdict ?? 1), distances ? mergeDistance(steps, distance) : undefined);
   });
-  return { ...summarize(choices, estimates.equivalent), nodes: proof?.nodes ?? 0, features: proof?.features, timedOut: proof?.timedOut,
-    searched: proof?.searched, units, weakUnits, elapsedMs };
+  return { ...summarize(choices, estimates.equivalent), nodes: proof?.nodes ?? 0, features: proof?.features,
+    proofMs: proof?.elapsedMs, proofStop: proof?.timedOut ? 'time' : undefined,
+    estimateMs: estimates.elapsedMs, estimateStop: estimates.stop,
+    timedOut: !!proof?.timedOut || estimates.stop === 'time', searched: proof?.searched, units, weakUnits, elapsedMs };
 }
 
 // 始终由原始分析投影。仅看胜负时保留缓存中的步数，但不用于排序或评级。
@@ -186,6 +213,16 @@ export function retainProofs(analysis: RatingAnalysis, previous?: RatingAnalysis
   return { ...analysis, ...summarize(choices, analysis.equivalent || previous.equivalent) };
 }
 
+// 只用于直接分析表。更换估算方法时立即保留已知界限，不让旧模型的概率参与排序。
+export function proofAnalysis(raw: RatingAnalysis): RatingAnalysis {
+  const choices = raw.choices.map(c => candidate(c.id, {}, c.low, c.high, c.steps));
+  return {
+    ...summarize(choices, raw.equivalent), units: 0, weakUnits: 0, nodes: raw.nodes,
+    proofMs: raw.proofMs, proofStop: raw.proofStop, features: raw.features, searched: raw.searched,
+    elapsedMs: raw.proofMs ?? 0,
+  };
+}
+
 function bestTempo(choices: RatingCandidate[], best: RatingCandidate): Assessment['tempo'] {
   if (!best.exact || !best.steps || best.score === .5) return;
   const fastest = best.score === 1;
@@ -200,31 +237,32 @@ function bestTempo(choices: RatingCandidate[], best: RatingCandidate): Assessmen
   if (different) return fastest ? 'fastest' : 'longest';
 }
 
-function band(loss: number): Grade {
+function aiGrade(loss: number): AiGrade {
   const delta = loss * 100 + 1e-9;
-  const [good, inaccuracy, mistake, blunder] = LOSS_LIMITS;
-  return loss === 0 ? 'best' : delta < good ? 'excellent' : delta < inaccuracy ? 'good' :
+  const [inaccuracy, mistake, blunder] = LOSS_LIMITS;
+  return loss === 0 ? 'best' : delta < inaccuracy ? 'good' :
     delta < mistake ? 'inaccuracy' : delta < blunder ? 'mistake' : 'blunder';
 }
 
-// 初看和复查只在各自内部比较。要求真正反超初看首选，排除并列与微小波动。
-function isBrilliant(choices: RatingCandidate[], move: RatingCandidate, exact: boolean, gap: number) {
-  if (!gap || move.weak === undefined || choices.some(c => c.weak === undefined || c.score === undefined)) return false;
+// 仅在所有候选都有同轮估分和两次复核时调用。比较同一校准口径的 AI 读数，不按求解排序取第二项。
+function leads(move: RatingCandidate, rival: RatingCandidate, gap: number) {
+  return move.estimate! - rival.estimate! + 1e-10 >= gap &&
+    move.first! - rival.first! + 1e-10 >= gap && move.second! - rival.second! + 1e-10 >= gap;
+}
+
+// 已经领先每个对手至少 10 分。妙手还要从明显落后反超所有初看首选。
+function isBrilliant(choices: RatingCandidate[], move: RatingCandidate, gap: number) {
+  if (!gap || move.weak === undefined || choices.some(c => c.weak === undefined)) return false;
   const high = Math.max(...choices.map(c => c.weak!));
   if (high - move.weak + 1e-10 < gap) return false;
   return choices.every(c => {
-    if (c === move) return true;
-    const favorite = c.weak === high;
-    if (favorite && c.impressions && move.impressions) {
+    if (c.weak !== high) return true;
+    if (c.impressions || move.impressions) {
+      if (c.impressions?.length !== 4 || move.impressions?.length !== 4) return false;
       const samples = move.impressions;
-      if (c.impressions.filter((v, i) => v - samples[i]! >= gap / 2).length < 3) return false;
+      if (c.impressions.filter((v, i) => v - samples[i]! + 1e-10 >= gap / 2).length < 3) return false;
     }
-    const lead = favorite ? gap : Math.min(.05, gap);
-    if (exact) return move.low - c.high + 1e-10 >= lead;
-    if (move.exact && c.exact && move.low === c.low) return false;
-    return move.estimate !== undefined && c.estimate !== undefined && move.estimate - c.estimate + 1e-10 >= lead &&
-      move.first !== undefined && move.second !== undefined && c.first !== undefined && c.second !== undefined &&
-      move.first - c.first + 1e-10 >= lead && move.second - c.second + 1e-10 >= lead;
+    return leads(move, c, gap);
   });
 }
 
@@ -246,32 +284,31 @@ export function lossBounds(choices: RatingCandidate[]) {
   });
 }
 
-// 建议排序受到证明约束。估计分差只比较仍可能最优的着法，且只用同轮估计。
-function estimateLoss(choices: RatingCandidate[], best: RatingCandidate, tolerance: number) {
-  const contenders = choices.filter(c => c.high > 0 && c.high >= best.low);
-  const incomplete = contenders.some(c => c.score === undefined);
-  const shallow = contenders.some(c => c.estimate === undefined || c.first !== undefined && c.second === undefined);
-  const flat = contenders.every(c => c.estimate === best.estimate);
-  const conflict = contenders.some(c => (c.estimate ?? 0) > (best.estimate ?? 0));
-  const checked = contenders.every(c => c.first !== undefined && c.second !== undefined);
-  const first = checked ? Math.max(...contenders.map(c => c.first!)) : 0;
-  const second = checked ? Math.max(...contenders.map(c => c.second!)) : 0;
+// AI 同分时优先复查稳定的落点，再按编号。候选表、开局预测和估分说明共用此顺序。
+function aiOrder(a: RatingCandidate, b: RatingCandidate, unstableA = false, unstableB = false) {
+  return (b.estimate ?? -1) - (a.estimate ?? -1) || Number(unstableA) - Number(unstableB) || a.id - b.id;
+}
 
-  return (actual: RatingCandidate, upper: number): { reason?: Reason; checks?: Assessment['checks']; loss: number | null } => {
-    if (!actual.high) return { reason: 'conflict', loss: null };
-    if (incomplete) return { reason: 'incomplete', loss: null };
-    if (shallow || best.estimate === undefined || actual.estimate === undefined) return { reason: 'shallow', loss: null };
-    if (flat) return { reason: 'flat', loss: null };
-    // 唯一可能仍需估计评级的已解结果是和棋。已证和棋彼此等价，不拿模型偏好给它们扣分。
-    if (actual.exact && !best.exact) return { reason: 'conflict', loss: null };
-    const source = actual.exact ? best : actual;
-    const loss = best.estimate - source.estimate!;
-    if (conflict || loss > upper || !checked && actual.exact !== best.exact)
-      return { reason: 'conflict', loss: null };
-    if (!checked) return { loss };
-    const checks: [number, number] = [first - source.first!, second - source.second!];
-    return Math.abs(checks[0] - checks[1]) > tolerance + 1e-10
-      ? { reason: 'unstable', checks, loss: null } : { checks, loss };
+export function byEstimate(a: Assessment, b: Assessment) {
+  return aiOrder(a.actual, b.actual, a.ai?.unstable, b.ai?.unstable);
+}
+
+// AI 自己比较全部合法着法，不能把证明或初看分拿来补齐缺失的估算。
+function compareEstimates(choices: RatingCandidate[], tolerance: number) {
+  if (choices.some(c => c.estimate === undefined))
+    return choices.some(c => c.estimate === undefined && c.weak === undefined) ? 'incomplete' : 'shallow';
+  if (choices.every(c => c.estimate === choices[0]!.estimate)) return 'flat';
+  const checked = choices.every(c => c.first !== undefined && c.second !== undefined);
+  const first = checked ? Math.max(...choices.map(c => c.first!)) : 0;
+  const second = checked ? Math.max(...choices.map(c => c.second!)) : 0;
+  const unstable = (c: RatingCandidate) => checked &&
+    Math.abs((first - c.first!) - (second - c.second!)) > tolerance + 1e-10;
+  const leader = choices.reduce((a, b) => aiOrder(a, b, unstable(a), unstable(b)) <= 0 ? a : b);
+  return (actual: RatingCandidate): AiAssessment => {
+    const loss = leader.estimate! - actual.estimate!;
+    const checks: AiAssessment['checks'] = checked ? [first - actual.first!, second - actual.second!] : undefined;
+    // 复核分歧只提示波动并优先复查，不清除同一轮已经完成的估分。
+    return { leader: leader.id, grade: aiGrade(loss), loss, checks, unstable: unstable(actual) };
   };
 }
 
@@ -283,23 +320,26 @@ export function assessMoves(analysis: RatingAnalysis, policy: RatingPolicy): Ass
   const same = proved === choices.length && choices.every(c => c.low === best.low);
   const preferred = bestTempo(choices, best);
   const bounds = lossBounds(choices);
-  let estimate: ReturnType<typeof estimateLoss> | undefined;
+  const compareAI = analysis.equivalent ? 'symmetric' : compareEstimates(choices, policy.tolerance);
+  const aiReason: Assessment['aiReason'] = typeof compareAI === 'string' ? compareAI : undefined;
   return choices.map((actual): Assessment => {
     const tempo = preferred && actual.score === best.score && (actual === best || typeof best.steps === 'number' && actual.steps === best.steps) ? preferred : undefined;
-    const base = { actual, best, tempo };
+    const ai = typeof compareAI === 'function' ? compareAI(actual) : undefined;
+    // 仅对唯一选出的首选扫描一遍对手。全是一手终局时两次读数是同一个结果，不算复核。
+    const decisive = analysis.units > 0 && ai?.leader === actual.id && !!ai.checks && !ai.unstable &&
+      choices.every(c => c === actual || leads(actual, c, .10));
+    const deepEnough = !actual.impressions || analysis.units >= 3 * analysis.weakUnits;
+    const brilliant = decisive && deepEnough && isBrilliant(choices, actual, policy.reversal);
+    const base = { actual, best, ai, aiReason, tempo, brilliant, critical: decisive && !brilliant };
     if (same || analysis.equivalent) return {
-      ...base, grade: 'equal', brilliant: false, exact: true, loss: null, reason: same ? 'equal' : 'symmetric',
+      ...base, grade: 'equal', exact: true, loss: null, reason: same ? 'equal' : 'symmetric',
     };
     const range = bounds(actual);
-    const grade = band(range.low);
-    const exact = grade === band(range.high);
-    const deepEnough = !actual.impressions || actual.impressions.length === 4 && (exact || analysis.units >= 3 * analysis.weakUnits);
-    const brilliant = actual === best && deepEnough && isBrilliant(choices, actual, exact, policy.reversal);
-    if (exact) return { ...base, grade, brilliant, exact, loss: range.low === range.high ? range.low : range };
-
-    estimate ??= estimateLoss(choices, best, policy.tolerance);
-    const result = estimate(actual, range.high);
-    return { ...base, ...result, exact, grade: result.loss === null ? 'unrated' : band(result.loss), brilliant: result.loss === 0 && brilliant };
+    // 理论损失只可能是 0、半分或一分，独立于 AI 分档。确认有损失时仍可能只知道下限。
+    if (range.high === 0) return { ...base, grade: 'best', exact: true, loss: 0 };
+    if (range.low > 0)
+      return { ...base, grade: 'blunder', exact: true, loss: range.low === range.high ? range.low : range };
+    return { ...base, exact: false, grade: 'unrated', loss: null, reason: aiReason };
   });
 }
 

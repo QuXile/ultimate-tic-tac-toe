@@ -29,6 +29,19 @@ def tasks(dataset, split, ids, extra, rng):
     return rows
 
 
+def unsolved_ids(ids, source, digest, solved):
+    # 直接求解的 ids 指向原分区中的一帧。只跳过已取得逐着全证的项，先前超时仍可补算。
+    for key in solved:
+        with np.load(folder(key) / "positions.npz") as result:
+            previous = result["ids"]
+            if (str(result["digest"]) != digest or previous.ndim != 1 or previous.dtype.kind not in "iu"
+                    or np.any(previous < 0) or np.any(previous >= len(source))
+                    or not np.array_equal(source[previous], result["frames"])):
+                raise ValueError("已有证明的局面或数据摘要与待补算分区不匹配")
+            ids = ids[~np.isin(ids, previous)]
+    return ids
+
+
 def solve(job):
     a = SimpleNamespace(**job["config"])
     out = folder(job["id"])
@@ -54,6 +67,8 @@ def solve(job):
             remaining = (((boards & 3) == 0).sum(2)*((source[subset, 81:90] & 8) == 0)).sum(1)
             keep.append(subset[(remaining <= a.remaining) & (remaining >= a.min_remaining)])
         ids = np.concatenate(keep) if keep else np.empty(0, np.int64)
+    digest = read(dataset / "dataset.json")["digest"]
+    ids = unsolved_ids(ids, source, digest, job["config"].get("solved", []))
     if not len(ids):
         raise ValueError("筛选后没有待求解的局面")
     if a.samples:
@@ -62,7 +77,7 @@ def solve(job):
     else:
         rng.shuffle(ids)
     rows = tasks(dataset, a.split, ids, a.extra, rng)
-    config = dict(digest=read(dataset / "dataset.json")["digest"], solver=exe.stem,
+    config = dict(digest=digest, solver=exe.stem,
                   seed=a.seed, split=a.split, low=a.low, high=a.high, samples=a.samples, extra=a.extra,
                   cap=a.cap, rows=hashlib.sha256(rows).hexdigest())
     meta = out / "config.json"
@@ -119,7 +134,18 @@ def solve(job):
     return log
 
 
-def distinct_branches(dataset, data, mask, exclude):
+def held_children(dataset, weights):
+    # 只读取留出帧的占格和合法掩码。换手后原有双方棋子互换视角，新子属于对方。
+    for split in ("val", "cal", "test"):
+        source = np.memmap(dataset / (split + ".bin"), np.uint8, "r").reshape(-1, 200)
+        for start in range(0, len(source), 4096):
+            cells = source[start:start+4096, :81]
+            parents = (((cells & 1) << 1) | ((cells & 2) >> 1)) @ weights
+            rows, moves = np.nonzero(cells & 4)
+            yield (parents[rows] + 2 * weights[moves]).min(1)
+
+
+def distinct_branches(dataset, data, mask, exclude, *, protect_children=False):
     # 排除原棋谱的所有中间局面，包括留出局中未抽中的帧。忽略指引可能多删，但不会放入重复局面。
     maps = np.array(read(dataset / "d4.json"))
     salts = np.random.default_rng(815041).integers(0, 2**64, 81, dtype=np.uint64)
@@ -132,10 +158,21 @@ def distinct_branches(dataset, data, mask, exclude):
     if not values:
         return mask
     keys, first = np.unique(np.concatenate(values), return_index=True)
+    if protect_children:
+        held = np.unique(np.concatenate(list(held_children(dataset, weights))))
+        keep = ~np.isin(keys, held)
+        keys, first = keys[keep], first[keep]
     paths = read(dataset / "paths.json")
     for key in exclude:
         path = folder(key)
-        if (path / "starts.json").exists():
+        if (path / "positions.npz").exists():
+            with np.load(path / "positions.npz") as source:
+                frames = source["frames"]
+                held = np.concatenate([((frames[i:i+8192, :81] & 3) @ weights).min(1)
+                                       for i in range(0, len(frames), 8192)]) if len(frames) else []
+            keep = ~np.isin(keys, held)
+            keys, first = keys[keep], first[keep]
+        elif (path / "starts.json").exists():
             paths.extend(row["moves"] for row in read(path / "starts.json"))
         elif (path / "test.json").exists():
             for split in ("select", "test"):

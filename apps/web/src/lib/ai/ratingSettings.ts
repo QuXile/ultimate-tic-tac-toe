@@ -1,8 +1,8 @@
 import {
-  checkSettings, PROOF_FEATURES, modelExploration, modelIssue, strategyIssue, strategySetting, resolveStrategy, resolveModel, withDefaults,
-  type ModelSet, type ProofGoal, type RatingMethod, type RatingPolicy, type SettingDef, type Settings,
+  checkSettings, formatElapsed, PROOF_FEATURES, modelExploration, modelIssue, strategyIssue, strategySetting, resolveStrategy, resolveModel, withDefaults,
+  type ModelSet, type ProofGoal, type RatingMethod, type RatingOptions, type RatingPolicy, type SettingDef, type Settings,
 } from '@uttt/core';
-import type { IdleGoal, Preference } from './idleAnalysis';
+import { serialReview } from './pageSchedule';
 import { isSymmetricModel } from '../../../models/catalog';
 
 const flag = (key: string, label: string, initial: boolean, description?: string): SettingDef =>
@@ -18,91 +18,68 @@ export const ratingEngines = [
   { id: 'mcts', name: 'MCTS' }, { id: 'gnn', name: '神经网络' },
 ] as const;
 
-export const proofGoals = { steps: '胜负和与步数', full: '完整求解', outcome: '仅胜负和' } as const;
-export const idleGoals = { rating: '评级优先', ...proofGoals };
-export const preferences = { balanced: '均衡', proof: '求解优先', ai: '估算优先' } as const;
-export const proofGoal = (s: Settings) => s['goal'] as ProofGoal;
-export const idleGoal = (s: Settings) => s['idleGoal'] === 'follow' ? proofGoal(s) : s['idleGoal'] as IdleGoal;
-export const idlePreference = (s: Settings) => s['idlePriority'] as Preference;
-export function distanceGoal(s: Settings): ProofGoal {
-  const first = s['prove'] || !s['idleProof'] ? proofGoal(s) : 'outcome';
-  const extra = s['idleProof'] ? idleGoal(s) : 'outcome';
-  if (first === 'full' || extra === 'full') return 'full';
-  return first === 'steps' || extra === 'steps' ? 'steps' : 'outcome';
-}
+export const distanceGoal = (s: Settings): ProofGoal =>
+  s['goal'] === 'off' || s['goal'] === 'outcome' ? 'outcome' : s['goal'] === 'full' ? 'full' : 'steps';
 export const hasSteps = (s: Settings) => distanceGoal(s) !== 'outcome';
-const canDeepen = (s: Settings) => s['engine'] === 'mcts' || s['mode'] === 'puct';
-export const idleAI = (s: Settings) => !!s['idleAI'] && canDeepen(s);
+export const canRecheck = (s: Settings) => s['engine'] === 'mcts' || s['mode'] === 'puct';
+export const canDeepen = (s: Settings) => s['goal'] !== 'off' || canRecheck(s);
 
-export const propagate = flag('propagate', '反向更新证明结果', false,
-  '沿本分支从后往前，用后一步所有合法应手的证明更新实着。遇到未分析的步骤即停止。关闭后恢复直接证明。');
+export const automatic = choice('auto', '自动分析', [['each', '每次落子后'], ['end', '仅终局后'], ['off', '关闭']],
+  '关闭后仍可手动分析本步或分支。胜率、建议与评级共用初评结果。');
+export const solver = choice('goal', '精确求解', [
+  ['steps', '胜负和与步数'], ['outcome', '仅胜负和'], ['full', '完整求解'], ['off', '关闭'],
+], '初评和深入共用目标。关闭后仍保留已有证明，识别一步终局和引导搜索得到的证明。');
+export const automation = choice('autoDeepen', '自动深入', [
+  ['off', '关闭'], ['paused', '暂停或终局'], ['end', '仅终局后'],
+], '只处理本分支已有初评的局面。隐藏评级时不自动深入。优先核实实着和最优结果，必要时整轮复查 AI 估分。');
+export const visibility = choice('visibility', '评级显示', [
+  ['end', '终局后'], ['always', '始终'], ['off', '关闭'],
+], '影响分析页、棋谱和棋盘上的已落子评级。胜率与落子建议单独设置。');
+export const board = choice('board', '历史落子', [['key', '重点着法'], ['all', '全部'], ['off', '不常驻']],
+  '对局和分析都按当前步之前的落子显示角标。重点包括关键着、妙手、失误、严重失误、已证损失、最快胜与最长抵抗。');
+export const boardCurrent = flag('boardCurrent', '当前落子', true,
+  '显示黄框内这一步的评级。对局中放在棋子右上角，分析时放在格子中央。关闭后仍保留黄框。');
+export const boardHover = flag('boardHover', '悬停时补充显示', true,
+  '鼠标悬停或键盘聚焦时，临时显示历史落子或当前落子的评级。格子太小时，历史评级只在悬停或聚焦时显示。');
+export const exact = flag('exactRates', '优先显示精确解', true,
+  '有证明时优先采用精确结果或已证界限。关闭后优先使用 AI 估算，实际终局始终显示对局结果。');
+export const bothMarks = flag('bothMarks', '同时显示估计与求解', false,
+  '左侧方标显示 AI 评级或未评级原因，右侧圆标显示求解结果。两种损失都可计算时在分析页并列显示。关闭时优先显示圆标，候选表仍显示 AI 估分。');
 
-export const initialFields = [
-  choice('auto', '自动初评', [['each', '每次落子后'], ['end', '对局结束后'], ['off', '仅手动']],
-    '胜率、落子建议与评级共用初评结果。仅手动时也可点击空白的胜率条分析当前局面。'),
+// 界面只用一行选胜率显示。关闭时保留上一次和棋显示方式。
+export const odds = choice('odds', '胜率显示', [['split', '和棋平分'], ['separate', '和棋单列'], ['off', '关闭']],
+  '和棋平分时，双方各计一半和率。单列时分别显示胜率与和率。对局、棋谱、图表与导出同步更新。');
+export function oddsMode(s: Settings) {
+  return s['rates'] === false ? 'off' : s['splitDraw'] === false ? 'separate' : 'split';
+}
+export function oddsPatch(value: string): Settings {
+  return value === 'off' ? { rates: false } : { rates: true, splitDraw: value === 'split' };
+}
+
+// 旧用时预设仍只改初评时限及节点数，不切换方法、求解目标或后台任务。
+export const ratingTime: SettingDef[] = [
   choice('limit', '用时分配', [['step', '每步限时'], ['total', '总计限时'], ['work', '固定计算量']]),
-  { ...integer('stepMs', '每步上限（毫秒）', 500, 50, 60_000), visibleWhen: (s: Settings) => s['limit'] === 'step' },
+  { ...integer('stepMs', '每步上限（毫秒）', 500, 50, 60_000), visibleWhen: s => s['limit'] === 'step' },
   { ...integer('totalSec', '总用时（秒）', 30, 1, 3600, '本批剩余时间由待分析步骤均分。暂停不计时。'),
-    visibleWhen: (s: Settings) => s['limit'] === 'total' },
-  { ...choice('schedule', '估算与求解', [['parallel', '同时计算'], ['serial', '依次计算']],
-    '同时计算时两路共用同一段时间。依次计算时先求解，剩余时间用于估算。'), visibleWhen: (s: Settings) => !!s['prove'] },
-  { ...integer('share', '求解用时占比（%）', 50, 5, 95),
-    visibleWhen: (s: Settings) => !!s['prove'] && s['schedule'] === 'serial' && s['limit'] !== 'work' },
+    visibleWhen: s => s['limit'] === 'total' },
+  { ...integer('proofNodes', '每步求解节点上限', 2_000_000, 1_000, 256_000_000,
+    '初评的所有候选共享，先到时间或节点上限就停止。'), visibleWhen: s => s['goal'] !== 'off' },
 ];
-
-const goals = Object.entries(proofGoals);
-export const proofFields: SettingDef[] = [
-  flag('prove', '初评时求解', true, '独立搜索到终局。关闭后仍识别一步终局与引导搜索得到的证明。'),
-  { ...choice('goal', '初评目标', goals), visibleWhen: s => !!s['prove'] },
-  { ...integer('proofNodes', '每步节点上限', 2_000_000, 1_000, 256_000_000,
-    '初评时所有候选共享，先到时间或节点上限就停止。'), visibleWhen: s => !!s['prove'] },
-  flag('idleProof', '续算时求解', true, '可只在空闲或手动深入分析时补充证明。'),
-  { ...choice('idleGoal', '续算目标', [['follow', '沿用初评目标'], ['rating', '评级优先'], ...goals]),
-    visibleWhen: s => !!s['idleProof'] },
-  { ...integer('idleSec', '每步追加上限（秒）', 30, 0, 86_400,
-    '所有候选共享，只计追加求解用时。0 表示不限时，可能长期占用处理器。提高上限后可继续。'), visibleWhen: s => !!s['idleProof'] },
-];
-
-// 预设只包含预算，不能改动计算方式、求解开关或目标。
-export const ratingTime = [...initialFields, ...proofFields].filter(d => ['limit', 'stepMs', 'totalSec', 'proofNodes'].includes(d.key));
-
-export const idleFields: SettingDef[] = [
-  choice('idle', '自动续算范围', [['off', '关闭'], ['current', '当前一步'], ['branch', '当前分支']],
-    '只加深已有初评的局面。关闭后仍可手动深入。'),
-  { ...choice('idleWhen', '自动续算时机', [['paused', '暂停或终局'], ['end', '仅终局后'], ['always', '也允许行棋时']]),
-    visibleWhen: s => s['idle'] !== 'off' },
-  { ...choice('idlePriority', '计算偏好', Object.entries(preferences),
-    '两项都有任务时，均衡各用一半时间，优先项约用四分之三。只剩一项时独用。'),
-    visibleWhen: s => !!s['idleProof'] && idleAI(s) },
-  { ...flag('idleAI', 'AI 深入搜索', false, '各候选完成同一轮搜索后一起更新估计。初看与已有证明始终保留。'),
-    visibleWhen: canDeepen },
-  { ...choice('idleFactor', '搜索强度上限', [['2', '2 倍'], ['4', '4 倍'], ['8', '8 倍'], ['16', '16 倍']],
-    '按每个落点设置的模拟或访问上限计算倍数。受引擎上限和已有概率校准范围限制。'), default: '8', visibleWhen: idleAI },
-  { ...integer('idleAISeconds', '每步追加上限（秒）', 5, 1, 120,
-    '各轮搜索共享时间，求解用时另计。时间或强度达到上限即停止。'), visibleWhen: idleAI },
-  { ...flag('idleStable', '稳定后自动停止', false, '首选与评级连续两轮不变、估分变化不超过 1 分，且复核差距不超过 2.5 分时可提前停止。稳定仍属估计。'),
-    visibleWhen: idleAI },
-];
-
-export const rateFields = [
-  flag('rates', '显示胜率', true, '对局栏、棋谱、图表与导出共用此开关。关闭后仍可分析着法。'),
-  flag('preferProof', '优先显示已证结果', true, '开启后，已证必胜、必和或必负会覆盖估计值。关闭后标出已有证明，优先显示 AI 估计。终局始终显示实际结果。'),
-  flag('trialRates', '显示推演胜率', false, '只影响推演新增的步骤。'),
-];
-
-export const markFields = [
-  flag('live', '对局中显示评级', false, '关闭时，已下的着法只在终局后显示评级。胜率和落子建议不受影响。'),
-  flag('history', '在棋谱中标记', true),
-  choice('board', '已落子标记', [['key', '仅关键着'], ['all', '全部'], ['last', '当前一步'], ['off', '不显示']],
-    '关键着包括妙手、最快胜、最长抵抗、失误和严重失误。'),
+export const budgetFields: SettingDef[] = [
+  ...ratingTime,
+  { ...integer('hintMs', '单次建议上限（毫秒）', 500, 50, 60_000), visibleWhen: s => s['limit'] === 'total' },
+  { ...integer('idleSec', '每步追加求解（秒）', 30, 1, 86_400, '与初评分别计时。提高上限后可继续求解。'),
+    visibleWhen: s => s['goal'] !== 'off' },
+  { ...integer('idleAISeconds', '每步追加复查（秒）', 5, 1, 120, '各轮共享时间，达到上限或估分稳定即停止。'),
+    visibleWhen: canRecheck },
 ];
 
 const optimizations = [
   [PROOF_FEATURES.table, '置换表', '最多 9 宫、求解上限至少 4,096 节点时复用相同局面的证明。'],
-  [PROOF_FEATURES.macro, '大盘成线剪枝', '只比大盘连线，先成线归属且双方随即禁落。可提前排除不能再赢的路线。'],
+  [PROOF_FEATURES.macro, '全盘连宫剪枝', '只比全盘连宫，先成线归属且双方随即禁落。可提前排除不能再赢的路线。'],
   [PROOF_FEATURES.points, '宫内分差剪枝', '仅计宫内线、无禁落、同号指引且满宫即结算。落后方拿满剩余分也追不上时，提前确认胜负。'],
-  [PROOF_FEATURES.cross, '跨宫落点排序', '等权计宫内线和跨宫线、无禁落、同号指引且满宫即结算。优先看能结算或挡线的着法。'],
-  [PROOF_FEATURES.bits, '跨宫位图计数', '3 × 3 连三且跨宫线只影响终局比较时，按行合并计数。'],
+  [PROOF_FEATURES.cross, '宫间落点排序', '等权计宫内线和宫间线、无禁落、同号指引且满宫即结算。优先看能结算或挡线的着法。'],
+  [PROOF_FEATURES.bits, '宫间位图计数', '3 × 3 连三且宫间线只影响终局比较时，按行合并计数。'],
 ] as const;
 
 export function solverInfo(flags: number) {
@@ -112,8 +89,6 @@ export function solverInfo(flags: number) {
 export const engineFields: Record<RatingMethod['engine'], SettingDef[]> = {
   mcts: [
     integer('iterations', '每个落点模拟上限', 32_768, 256, 8_000_000, '两组独立模拟会交叉核对。时间不足时，只采用各落点都算完的轮次。'),
-    integer('weakIterations', '初看模拟上限', 512, 16, 16_384, '初看分四组，至少三组都低估实着才可能判为妙手。限时模式会按实测速度缩减次数，仅完成初看时可暂选，不计分。'),
-    flag('calibrate', '概率校准', true, '用强 AI 实战修正快速模拟的偏差。只在适用的规则和模拟次数下生效。'),
   ],
   gnn: [
     choice('mode', '评估方法', [['puct', '引导搜索'], ['value', '直接预测']],
@@ -124,26 +99,56 @@ export const engineFields: Record<RatingMethod['engine'], SettingDef[]> = {
   ],
 };
 
-export const gradingFields: SettingDef[] = [
-  flag('brilliant', '识别妙手', true, '初看低估，复查后独占最佳，且明显好于初看首选。浅层和深层只在各自内部比较。'),
-  { ...integer('reversal', '反转门槛（分）', 10, 5, 40, '初看落后和复查领先都须达到此值。MCTS 还要求至少三组初看落后此值的一半。'),
-    visibleWhen: s => !!s['brilliant'] },
-  integer('tolerance', '复核容差（分）', 6, 1, 20, '两次复查的损失相差超过此值时暂不评级。已证明的结论不受影响。'),
-];
-
-const all: SettingDef[] = [
-  ...initialFields, ...proofFields, ...idleFields, propagate, ...rateFields, ...markFields, ...gradingFields, ...Object.values(engineFields).flat(),
+export const analysisFields: SettingDef[] = [
+  automatic, solver, automation,
+  ...budgetFields, ...Object.values(engineFields).flat(),
   choice('engine', '分析方法', ratingEngines.map(e => [e.id, e.name])),
   strategySetting('mcts', 'mcts'),
   { key: 'gnn', label: '模型', type: 'text', default: 'auto' },
 ];
+export const displayFields: SettingDef[] = [
+  flag('rates', '显示胜率', true), flag('splitDraw', '和棋平分', true),
+  exact, visibility, board, boardCurrent, boardHover, bothMarks,
+];
 
+const all = [...analysisFields, ...displayFields];
 export const ratingDefaults = withDefaults(all, {});
-export function checkedRating(input: Settings) {
-  const { values, errors } = checkSettings(all, input);
-  const issues = { ...errors };
-  if (Number(values['weakIterations']) * 4 > Number(values['iterations'])) issues['weakIterations'] = '初看次数不能超过模拟上限的四分之一。';
-  return { values, errors: issues, ok: !Object.keys(issues).length };
+export const checkedRating = (input: Settings) => checkSettings(all, input);
+
+export function savedRating(input: Settings) {
+  const values = { ...input };
+  // 旧版「关闭」同时关闭当前和悬停。新版「不常驻」只控制历史角标，两个开关各自保存。
+  const previous = input['board'];
+  if (previous === 'last' || previous === 'hover' || previous === 'off') {
+    values['board'] = 'off';
+    values['boardCurrent'] ??= previous === 'last';
+    values['boardHover'] ??= previous === 'hover';
+  }
+  if (input['visibility'] === undefined) {
+    values['visibility'] = input['history'] === false ? 'off' : input['live'] === true ? 'always' : 'end';
+    if (input['prove'] === false) values['goal'] = 'off';
+  }
+  if (input['exactRates'] === undefined && input['preferProof'] === false) values['exactRates'] = false;
+  if (input['bothMarks'] === undefined && input['markMode'] === 'both') values['bothMarks'] = true;
+  if (input['idleSec'] === 0) values['idleSec'] = ratingDefaults['idleSec']!;
+  // 保留旧版确实已开启的全分支任务。仅手动、仅反推或仅所选步都不能扩大范围。
+  if (input['autoDeepen'] === undefined) {
+    const current = { ...ratingDefaults, ...values };
+    const ai = canRecheck(current), proof = current['goal'] !== 'off';
+    const oldGoal = input['idleGoal'];
+    const sameTasks = (!ai || input['idleAI'] === true && Number(input['idleFactor'] ?? 8) >= 8) &&
+      (!proof || input['idleProof'] !== false &&
+      (!oldGoal || oldGoal === 'follow' || oldGoal === 'full' || oldGoal === current['goal']));
+    if (input['continuous'] !== false && input['idle'] === 'branch' && sameTasks && (ai || proof))
+      values['autoDeepen'] = input['idleWhen'] === 'end' ? 'end' : 'paused';
+  }
+  const checked = checkedRating(values);
+  if (checked.ok) return checked;
+  // 旧选项失效时只修正该项，不要因某个参数失效而重新显示评级或启动计算。
+  const recovered = { ...checked.values };
+  for (const key of ['auto', 'visibility', 'goal', 'board']) if (checked.errors[key]) recovered[key] = 'off';
+  for (const key of ['rates', 'boardCurrent', 'boardHover']) if (checked.errors[key]) recovered[key] = false;
+  return checkedRating(recovered);
 }
 
 export function ratingIssue(s: Settings, models: ModelSet) {
@@ -161,15 +166,37 @@ export function ratingMethod(s: Settings, models: ModelSet): RatingMethod {
   return {
     engine: 'mcts', strategy: resolveStrategy(models.profile, 'mcts', s['mcts'], 'rating')?.id ?? String(s['mcts']),
     iterations: Number(s['iterations']),
-    weakIterations: Number(s['weakIterations']),
+    weakIterations: Math.min(512, Math.floor(Number(s['iterations']) / 4)),
   };
 }
 
 export function ratingPolicy(s: Settings): RatingPolicy {
-  return { distances: hasSteps(s), reversal: s['brilliant'] ? Number(s['reversal']) / 100 : 0, tolerance: Number(s['tolerance']) / 100 };
+  return { distances: hasSteps(s), reversal: .10, tolerance: .06 };
+}
+
+export function ratingOptions(s: Settings, models: ModelSet): RatingOptions {
+  return {
+    method: ratingMethod(s, models), proofNodes: s['goal'] === 'off' ? 0 : Number(s['proofNodes']),
+    goal: distanceGoal(s),
+    share: s['goal'] !== 'off' && serialReview() ? (s['limit'] === 'work' ? 1 : .5) : 0,
+    stepMs: s['limit'] === 'step' ? Number(s['stepMs']) : 0,
+    totalMs: s['limit'] === 'total' ? Number(s['totalSec']) * 1000 : 0,
+  };
 }
 
 export function timeLabel(s: Settings) {
   if (s['limit'] === 'work') return '固定计算量';
   return s['limit'] === 'total' ? '总计 ' + s['totalSec'] + ' 秒' : '每步 ' + s['stepMs'] + ' 毫秒';
+}
+
+// 详情中按正在输入的数值换算。摘要仍由已经应用的设置产生。
+export function budgetPreview(key: string, s: Settings, count: number) {
+  const n = Number(s[key]);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (key === 'stepMs' && count > 1)
+    return '本分支 ' + count + ' 步若每步用满，计算约需 ' + formatElapsed(count * n) + '。';
+  if (key === 'totalSec' && count > 1)
+    return '本分支 ' + count + ' 步从头分析，首步分到约 ' + formatElapsed(n * 1000 / count) + '。';
+  if (key === 'hintMs') return '不改变整批分配或棋手用时。';
+  return '';
 }

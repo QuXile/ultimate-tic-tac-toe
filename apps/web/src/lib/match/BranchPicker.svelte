@@ -3,6 +3,7 @@
   import { game } from '../game.svelte';
   import { Menu } from '../menu.svelte';
   import Icon from '../Icon.svelte';
+  let { compact = false }: { compact?: boolean } = $props();
   const branches = $derived(game.archive.branches);
   const fork = $derived(game.forkDecision);
   const menu = new Menu({
@@ -13,11 +14,11 @@
 </script>
 
 <svelte:window onclick={menu.outside} onfocusin={menu.outside} onresize={menu.place} />
-<div class="branch" bind:this={menu.root}>
-  <button class="trigger num" aria-haspopup="menu" aria-expanded={menu.open} title="查看分支 · {game.branchName}"
+<div class={['branch', { compact }]} bind:this={menu.root}>
+  <button class="trigger num" aria-haspopup="menu" aria-expanded={menu.open} title="查看分支 · {game.branchName}" aria-label="分支 {game.branchName}"
     bind:this={menu.trigger} onclick={() => void menu.toggle()} onkeydown={menu.onKeydown}>
     <Icon name="branch" size={15}/>
-    <span class="truncate">分支 {game.branchName}</span>
+    <span class="truncate"><span class="prefix">分支</span>{game.branchName}</span>
     <Icon name="down" size={14}/>
   </button>
   {#if menu.open}
@@ -80,6 +81,7 @@
 
 <style>
   .branch { position: relative; min-width: 0; }
+  .prefix { margin-right: .25em; }
   button { display: flex; align-items: center; gap: 6px; border: 0; background: none; }
   .trigger { max-width: 100%; padding: 0 8px; height: 32px; color: var(--fg-2); background: var(--surface-2); }
   .trigger[aria-expanded=true], .trigger:hover:not(:disabled), .row.on {
@@ -115,5 +117,21 @@
   @media (max-width: 380px) {
     .trigger { padding-inline: 5px; gap: 4px; }
     .trigger :global(svg:first-child) { display: none; }
+  }
+  @container log-head (max-width: 520px) {
+    .compact .trigger { max-width: 72px; padding-inline: 6px; gap: 3px; }
+    .compact .prefix { display: none; }
+  }
+  @container log-head (max-width: 420px) {
+    .compact .trigger { max-width: 51px; }
+    .compact .trigger :global(svg:first-child) { display: none; }
+    .compact .menu { left: -30px; }
+  }
+  @container log-head (max-width: 365px) {
+    .compact .menu { left: 0; }
+  }
+  @container log-head (max-width: 324px) {
+    .compact .trigger { width: 30px; padding-inline: 4px; justify-content: center; }
+    .compact .trigger :global(svg) { display: none; }
   }
 </style>

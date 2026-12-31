@@ -29,9 +29,9 @@
   <div class="goal">
     <h3>如何获胜</h3>
     <p>宫内连成 {grid.k} 子算一条线。{note('ownership')}</p>
-    {#if goals.crossK}<p>跨宫连线需要连成 {goals.crossK} 子，且跨过至少一道宫界。</p>{/if}
+    {#if goals.crossK}<p>宫间连线需要连成 {goals.crossK} 子，且跨过至少一道宫界。</p>{/if}
     {#if !goals.winMacro && (goals.macroWeight || goals.ranking.includes('macro'))}
-      <p>属于同一方的 {goals.macroK} 个宫连成一条大盘线。</p>
+      <p>全盘连宫要求同一方的 {goals.macroK} 个宫连成一线。</p>
     {/if}
     {#if formula}<p>{formula}。</p>{/if}
     <p>{wins.length ? wins.join('或') + '即胜。' : ''}{goals.limit ? '下满 ' + goals.limit + ' 手结算。' : ''}{goals.allOwned ? '所有宫均有归属时结算。' : ''}

@@ -5,7 +5,6 @@
   } from '@uttt/core';
   import RouteMap from './RouteMap.svelte';
   import PatternField from './PatternField.svelte';
-  import { unfold } from '../motion';
   import { params } from '../params.svelte';
 
   let { settings, error, reading = false, onchange }: {
@@ -29,6 +28,7 @@
     if ((!grid || error) && params.detail?.name === 'routing') params.detail = null;
   });
 
+  const id = $props.id();
   let pick = $state<number>();
   const mapping = $derived(targets.map(n => n + 1).join(' '));
   let editing = $state<{ mapping: string; text: string }>();
@@ -50,7 +50,7 @@
     if (!grid || board === targets[cell]) return;
     const next: number[] = [...targets];
     next[cell] = board;
-    if (bulk) bulk.mapping = bulk.text = next.map(n => n + 1).join(' ');
+    editing = undefined;
     onchange(customRouting(grid, next));
   }
 </script>
@@ -78,23 +78,22 @@
           <p class="tone-note">{reading ? '点击左图中的格子，查看对方下一手的目标宫。' : '先在左图选格，再在右图选目标宫。多个格子可指向同一宫。'}</p>
           {#if reading}
             <RouteMap {grid} routing={raw} />
+            <span class="sequence num">目标宫 · {targets.map(n => n + 1).join(' · ')}</span>
           {:else}
             <RouteMap {grid} routing={raw} bind:pick onassign={assign} />
-            <div class="summary">
-              <span>各格对应的目标宫</span>
-              <button class="minor" aria-expanded={!!bulk} onclick={() => {
-                editing = bulk ? undefined : { mapping, text: mapping };
-              }}>{bulk ? '取消填写' : '批量填写'}</button>
-            </div>
-          {/if}
-          <span class="sequence num">{reading ? '目标宫 · ' : ''}{targets.map(n => n + 1).join(' · ')}</span>
-          {#if !reading && bulk}
-            <div class="bulk" transition:unfold>
-              <textarea rows={grid.cells > 16 ? 3 : 2} aria-label="按格号填写目标宫号" aria-invalid={!parsed} bind:value={bulk.text}></textarea>
+            <div class="bulk">
               <div class="summary">
-                <span class={{ invalid: !parsed }}>按格号顺序输入 {grid.cells} 个宫号（1 至 {grid.cells}），用空格或逗号分隔。</span>
+                <label for={id}>批量填写目标宫</label>
+                <button class="minor" disabled={!bulk} onclick={() => editing = undefined}>取消填写</button>
                 <button class="minor" disabled={!parsed} onclick={() => { if (parsed) change(parsed); }}>更新映射</button>
               </div>
+              <textarea {id} rows={grid.cells > 16 ? 3 : grid.cells > 9 ? 2 : 1}
+                aria-label="按格号填写目标宫号" aria-invalid={!!bulk && !parsed} aria-describedby="{id}-hint"
+                value={bulk?.text ?? mapping} oninput={event => {
+                  const text = event.currentTarget.value;
+                  editing = text === mapping ? undefined : { mapping, text };
+                }}></textarea>
+              <span id="{id}-hint" class={['tone-note', { invalid: !!bulk && !parsed }]}>按格号顺序输入 {grid.cells} 个宫号（1 至 {grid.cells}），用空格或逗号分隔。</span>
             </div>
           {/if}
         </div>
@@ -105,9 +104,11 @@
 
 <style>
   .routing { min-width: 0; }
-  .bulk { display: grid; gap: 6px; }
+  .bulk { display: grid; gap: 6px; min-width: 0; }
   .invalid, textarea[aria-invalid=true] { color: var(--danger); border-color: var(--danger); }
-  .summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--fg-3); }
+  .summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fs-sm); }
+  .summary label { margin-right: auto; font-weight: 550; }
+  .summary button { min-height: 32px; }
   .sequence { font-size: 13px; color: var(--fg-2); line-height: 1.65; }
   textarea { color: var(--fg); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); font: inherit; width: 100%; padding: 8px; line-height: 1.6; resize: vertical; font-variant-numeric: tabular-nums; }
 </style>

@@ -2,6 +2,30 @@
   "graph": 1,
   "models": [
     {
+      "id": "standard-dual-m11",
+      "name": "标准 M11 指引网络",
+      "heads": "dual",
+      "network": {
+        "arch": "standard-routes-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "verified": [
+        "standard-default"
+      ],
+      "asset": "standard/models/standard-dual-m11",
+      "sha256": "b22b1fb25e2dc633aafd468068f8ce8c8e23b481d3be327bf2f689564a217bc5",
+      "description": "标准规则推荐模型。结合逐着求解与同一局面的着法对比，重点训练中盘胜着和保和选择。只改首步仍可用。",
+      "architecture": "5 层宫格指引网络 · 64 维 · 72 项战术特征",
+      "training": "每轮 312.95 万个原谱局面，另取 24 万个分支局面和 11 万对子局面。第 14 轮入选。",
+      "calibration": "价值温度 1.1004 · 策略温度 1.0096 · 和棋修正",
+      "parameters": 209219,
+      "symmetric": true,
+      "version": "M11",
+      "validation": "与 M10 同起点换边，每手 64 次访问得分率 55.02%，每手 100 毫秒得分率 52.94%。2,304 个已证局面，每个落点访问 32 次时错选 35 次。"
+    },
+    {
       "id": "standard-dual-m10",
       "name": "标准 M10 指引网络",
       "heads": "dual",
@@ -16,7 +40,7 @@
       ],
       "asset": "standard/models/standard-dual-m10",
       "sha256": "7064147f46a2834731efcde7b4f9e56448a53354b03c2d6df59d8bde81143f9a",
-      "description": "标准规则推荐模型。结合宫内胜点、大盘威胁和下一手能去的宫，同时预测胜和负与落点。只改首步仍可用，开局公平性建议用换边对弈复核。",
+      "description": "标准规则上一版模型。结合宫内胜点、全盘连宫威胁和下一手能去的宫，同时预测胜和负与落点。只改首步仍可用，开局公平性建议用换边对弈复核。",
       "architecture": "5 层宫格指引网络 · 64 维 · 72 项战术特征",
       "training": "从 10 万局分层对战中整理 312.95 万个训练局面，其中 95.73 万个残局逐着求解。第 12 轮入选。",
       "calibration": "价值温度 1.0588 · 策略温度 0.9782 · 和棋修正",
@@ -178,7 +202,7 @@
       ],
       "symmetric": true,
       "version": "M5",
-      "description": "宫内连线的双头模型，可直接选点或用引导搜索比较后续走法。仅修改首步选区时仍能使用。跨宫计分需要另一套模型。",
+      "description": "宫内连线的双头模型，可直接选点或用引导搜索比较后续走法。仅修改首步选区时仍能使用。宫间计分需要另一套模型。",
       "training": "继承积分 M3 第 23 轮。用 91.2 万个局面的实着训练策略头，再与价值头联合微调，第 8 轮入选。",
       "architecture": "5 层图神经网络 · 64 维 · 价值头与策略头",
       "parameters": 122571,
@@ -219,7 +243,7 @@
     },
     {
       "id": "cross-lines-selfplay-002",
-      "name": "跨宫自弈网络",
+      "name": "宫间自弈网络",
       "heads": "dual",
       "network": {
         "arch": "cross-routes-v1",
@@ -232,9 +256,9 @@
       ],
       "asset": "cross-lines/models/routes-selfplay-002",
       "sha256": "32d60b0ac9ff8f00441148949e0e77cfda543e9ef38160245f2520ac3abfbb94",
-      "description": "从跨宫指引网络继续学习两批强搜索自弈的走法和结局。适用于 3×3 跨宫连线，可自定首步限制。",
+      "description": "从宫间指引网络继续学习两批强搜索自弈的走法和结局。适用于 3×3 宫间连线，可自定首步限制。",
       "architecture": "5 层 · 64 维 · 48 项特征 · 价值头与策略头",
-      "training": "以跨宫指引网络第 8 轮为起点，保留教师训练分区与已解残局，先后学习两批各 12,000 局强搜索自弈数据。",
+      "training": "以宫间指引网络第 8 轮为起点，保留教师训练分区与已解残局，先后学习两批各 12,000 局强搜索自弈数据。",
       "calibration": "价值温度 1.1210 · 策略温度 1.0490 · 和棋修正",
       "parameters": 207683,
       "version": "第二批自弈 · 第 5 轮",
@@ -243,7 +267,7 @@
     },
     {
       "id": "cross-lines-routes-raw-001",
-      "name": "跨宫指引网络",
+      "name": "宫间指引网络",
       "heads": "dual",
       "network": {
         "arch": "cross-routes-v1",
@@ -256,7 +280,7 @@
       ],
       "asset": "cross-lines/models/routes-raw-001",
       "sha256": "627e5695d4257e73359e6eafc871f1f31385f91d8cf1f441240700be50ed7bf0",
-      "description": "分别识别宫内和跨宫的连线机会，比较一手多线、对方反击和送入满宫的后果。适用于 3×3 跨宫连线，可自定首步限制。保留为初版对照。",
+      "description": "分别识别宫内和宫间的连线机会，比较一手多线、对方反击和送入满宫的后果。适用于 3×3 宫间连线，可自定首步限制。保留为初版对照。",
       "architecture": "5 层 · 64 维 · 48 项特征 · 价值头与策略头",
       "training": "用 10 万局教师对弈中的训练分区和已解残局训练，采用第 8 轮原始权重。",
       "calibration": "价值与策略温度均为 1，未额外校正和棋率。",

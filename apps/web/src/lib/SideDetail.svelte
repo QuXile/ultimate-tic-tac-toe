@@ -1,7 +1,9 @@
 <script module lang="ts">
-  // 所有入口共用一个展开区。沿三角形移向面板时，先记住穿过的入口，停下或转向才切换。
-  type Passage = { next?: () => boolean };
+  // 同一层共用一个展开区。沿三角形移向面板时，先记住穿过的入口，停下或转向才切换。
+  type Passage = { next?: () => boolean; follow: (event: PointerEvent) => void };
   let passage: Passage | undefined;
+  const held = new WeakMap<object, () => boolean>();
+  const nestedEdge = 328;
 
   function toward(from: MouseEvent, box: DOMRect) {
     const sign = from.clientX < box.left ? 1 : -1;
@@ -23,34 +25,70 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, untrack, type ComponentProps, type Snippet } from 'svelte';
+  import { onDestroy, setContext, untrack, type ComponentProps, type Snippet } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import { params, type Detail } from './params.svelte';
+  import { sideHost, type LibraryHeader, type SideHost } from './sidePage';
   import Icon from './Icon.svelte';
 
-  let { name, title, icon, width = 412, inspect = false, alignTop = false, scroll = true, trigger, children }: {
-    name: Detail; title: string; icon: ComponentProps<typeof Icon>['name']; width?: number; inspect?: boolean; alignTop?: boolean; scroll?: boolean;
-    trigger: Snippet<[HTMLButtonAttributes, boolean]>; children: Snippet;
+  let { name, title, icon, width = 412, alignTop = false, scroll = true, clickOnly = false, library = false,
+    parent, trigger, children }: {
+    name: Detail; title: string; icon: ComponentProps<typeof Icon>['name']; width?: number; alignTop?: boolean; scroll?: boolean;
+    clickOnly?: boolean; library?: boolean; parent?: SideHost;
+    trigger: Snippet<[HTMLButtonAttributes, boolean]>; children: Snippet<[() => void]>;
   } = $props();
 
-  export const id = $props.id();
-  const expanded = $derived(params.detail?.name === name);
-  const pinned = $derived(expanded && !!params.detail?.pinned);
+  const id = $props.id();
+  const slot = $derived(parent ?? params);
+  const expanded = $derived(slot.detail?.name === name);
+  const pinned = $derived(expanded && !!slot.detail?.pinned);
   let timer: ReturnType<typeof setTimeout>;
   let last: MouseEvent | undefined;
   let prior: MouseEvent | undefined;
-  let crossing: ((event: PointerEvent) => void) | undefined;
+  let crossing: Passage | undefined;
   let leaving = $state(false);
   let modal = $state(false);
   let button: HTMLElement;
   let restoring = false;
+  let child = $state.raw<SideHost['detail']>(null);
+  let covered = $state(false);
+  let header = $state.raw<LibraryHeader>();
+  const heading = $derived(header?.title ?? title);
+  const backLabel = $derived(header?.confirming ? undefined : header?.backLabel || parent?.title);
+  const pageWidth = $derived(header?.compact ? 440 : width);
+
+  const host = setContext<SideHost>(sideHost, {
+    get title() { return title; },
+    get detail() { return child; },
+    set detail(value) {
+      child = value;
+      if (!value) covered = false;
+    },
+    showDetail(key, pin) {
+      stay();
+      child = { name: key, pinned: pin };
+    },
+    cover(key, value) {
+      if (child?.name === key) covered = value;
+    },
+    register(bar) {
+      header = bar;
+      return () => { if (header === bar) header = undefined; };
+    },
+  });
+
+  function back() {
+    if (header?.busy) return;
+    if (header?.backLabel || header?.confirming) header.back();
+    else exit();
+  }
 
   // 切换预设可能移除已固定的入口。等本次跳转完成，只清理由原入口占用的状态。
   onDestroy(() => {
-    const current = params.detail;
+    const current = slot.detail;
     if (current?.name === name) queueMicrotask(() => {
-      if (params.detail === current) params.detail = null;
+      if (slot.detail === current) slot.detail = null;
     });
   });
 
@@ -59,10 +97,19 @@
     return (drawer && getComputedStyle(drawer).position === 'fixed' ? drawer : source.closest('aside')!).getBoundingClientRect();
   }
 
+  // 预览不覆盖父面板。至少给子页留出 304px 正文宽度和两侧间距，窄屏点击后才叠放。
+  function canPreview(source: HTMLElement) {
+    if (!('showPopover' in source) || rail(source).left < 356) return false;
+    if (!parent) return true;
+    const panel = source.closest('dialog[popover]');
+    return !!panel && panel.matches(':popover-open') && panel.getBoundingClientRect().left >= nestedEdge;
+  }
+
   function close() {
     if (!expanded) return;
     const restore = document.getElementById(id)?.contains(document.activeElement);
-    params.detail = null;
+    if (restore) finishInput();
+    if (expanded) slot.detail = null;
     if (restore) queueMicrotask(() => {
       if (document.activeElement !== document.body) return;
       restoring = true;
@@ -73,7 +120,8 @@
 
   function stay() {
     clearTimeout(timer);
-    if (crossing) passage = crossing = undefined;
+    if (passage === crossing) passage = undefined;
+    crossing = undefined;
     prior = undefined;
     leaving = false;
   }
@@ -84,40 +132,37 @@
   }
 
   function exit() {
-    finishInput();
+    if (header?.busy) return;
     stay();
     if (prefersReducedMotion.current) return close();
     leaving = true;
     timer = setTimeout(close, 115);
   }
 
-  export function toggle(event: MouseEvent) {
+  function toggle(event: MouseEvent) {
+    if (header?.busy) return;
     stay();
     button = event.currentTarget as HTMLElement;
     last = event;
-    params.showDetail(name, !pinned);
+    if (clickOnly && expanded) return close();
+    slot.showDetail(name, !pinned);
   }
 
-  export function preview(event: PointerEvent | FocusEvent, onShow?: () => void) {
+  function preview(event: PointerEvent) {
     const source = event.currentTarget as HTMLButtonElement;
-    const mouse = event instanceof PointerEvent;
-    if (restoring || (mouse ? event.pointerType !== 'mouse' || event.buttons : !source.matches(':focus-visible'))) return;
-    if (source.disabled || !('showPopover' in source) || rail(source).left < 356) return;
+    if (restoring || event.pointerType !== 'mouse' || event.buttons) return;
+    if (source.disabled || !canPreview(source)) return;
     function show() {
-      if (params.detail?.pinned) {
-        if (expanded) onShow?.();
-        return;
-      }
+      if (slot.detail?.pinned || held.get(slot)?.()) return;
       stay();
       button = source;
-      last = mouse ? event : undefined;
+      last = event;
       if (!expanded) {
-        finishInput();
-        params.showDetail(name, false);
+        if (!parent) finishInput();
+        slot.showDetail(name, false);
       }
-      onShow?.();
     }
-    if (mouse && passage && (!expanded || source !== button)) {
+    if (passage && (!expanded || source !== button)) {
       passage.next = () => {
         if (!source.isConnected || !source.matches(':hover')) return false;
         show();
@@ -128,8 +173,8 @@
 
   const choosing = (panel: HTMLElement) => panel.querySelector(':is(dialog[open], select:open)');
 
-  export function leave(event: PointerEvent) {
-    if (!expanded || pinned || leaving || event.pointerType !== 'mouse' || !button) return;
+  function leave(event: PointerEvent) {
+    if (!expanded || pinned || child || held.get(slot)?.() || leaving || event.pointerType !== 'mouse' || !button) return;
     const panel = document.getElementById(id);
     const returning = event.currentTarget === panel;
     if (!returning && event.currentTarget !== button) return;
@@ -139,31 +184,41 @@
     const start = prior && event.timeStamp - prior.timeStamp < 100 ? prior : last;
     const inside = toward(start, box);
     if (!inside(event)) return exit();
-    const trip: Passage = {};
-    passage = trip;
     const finish = () => {
       stay();
       if (!trip.next?.()) exit();
     };
-    crossing = move => {
-      if (!inside(move)) return finish();
-      clearTimeout(timer);
-      timer = setTimeout(finish, 180);
+    const trip: Passage = {
+      follow(move) {
+        if (!inside(move)) return finish();
+        clearTimeout(timer);
+        timer = setTimeout(finish, 180);
+      },
     };
+    passage = crossing = trip;
     timer = setTimeout(finish, 180);
   }
 
   function position(panel: HTMLDialogElement) {
     const source = panel.parentElement!;
-    const drawer = source.closest('.drawer');
+    const workspace = source.closest('.drawer, .panels');
+    const outer = parent && source.closest<HTMLDialogElement>('dialog[popover]');
+    // 正在编辑、导入、确认或子页已固定时，悬停不能替换本页，也不改动用户的图钉。
+    const occupied = () => !!(header?.busy || header?.editing || header?.confirming || child?.pinned ||
+      held.get(host)?.() || panel.contains(document.activeElement) &&
+      document.activeElement?.matches('input[type=number], input[type=search], input[type=text], textarea'));
+    held.set(slot, occupied);
     const triggers = source.querySelectorAll<HTMLElement>('[aria-controls="' + id + '"]');
     if (!button?.isConnected || !button.matches(':hover'))
       button = [...triggers].find(node => node.matches(':focus-visible, :hover')) ?? triggers[0]!;
     function place() {
       const box = rail(source);
       modal = box.left < 356 || !panel.showPopover;
+      const edge = outer?.getBoundingClientRect().left ?? box.left;
+      const stack = !!outer && (modal || edge < nestedEdge);
+      if ((modal || stack) && !pinned && !occupied()) return close();
+      parent?.cover(name, stack);
       if (modal) {
-        if (!pinned) return close();
         if (!panel.open) {
           panel.style.removeProperty('--space');
           panel.hidePopover?.();
@@ -173,7 +228,7 @@
         if (panel.open) panel.close();
         const top = Math.max(box.top, 8);
         const bottom = Math.min(box.bottom, window.innerHeight - 8);
-        panel.style.setProperty('--edge', box.left - 12 + 'px');
+        panel.style.setProperty('--edge', (stack ? box.left : edge) - 12 + 'px');
         panel.style.setProperty('--space', bottom - top + 'px');
         if (!panel.matches(':popover-open')) {
           panel.inert = !pinned;
@@ -185,37 +240,44 @@
       }
     }
     function follow(event: PointerEvent) {
-      if (event.pointerType !== 'mouse' || pinned || leaving || event.buttons) return;
-      if (crossing) return crossing(event);
+      if (event.pointerType !== 'mouse' || pinned || child || leaving || event.buttons || occupied()) return;
+      if (crossing) return crossing.follow(event);
       const target = event.target as Node;
       if (!panel.contains(target) && !button.contains(target) && !choosing(panel)) return exit();
       if (!prior || event.timeStamp - prior.timeStamp > 60) prior = last;
       last = event;
     }
     function interact(event: PointerEvent) {
+      if (child) return;
       const target = event.target as Node;
+      // 确认窗位于详情上层。取消后应保留原来的选步和候选。
+      if (!panel.open && target instanceof Element && target.closest('dialog[open]')) return;
+      // 固定对比时，棋盘上的候选和面板内的对照选择是同一个操作。
+      if (pinned && name === 'comparison' && target instanceof Element && target.closest('.cell.inspectable')) return;
       if (panel.open) {
         if (target !== panel) return;
         const r = panel.getBoundingClientRect();
         if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) exit();
       } else if (panel.contains(target) || target instanceof Element && target.closest('[aria-controls="' + id + '"]')) {
         stay();
-      } else if (!drawer?.contains(target)) exit();
+      } else if (!workspace?.contains(target)) exit();
     }
     function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || panel.open || document.querySelector('dialog[open]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || panel.open || child) return;
+      if ([...document.querySelectorAll('dialog[open]')].some(other => !other.contains(panel))) return;
       event.preventDefault();
-      exit();
+      back();
     }
     untrack(() => {
       place();
       if (pinned) {
-        if (drawer && !modal) button.scrollIntoView({ block: 'nearest' });
-        panel.querySelector<HTMLElement>('.dismiss')!.focus({ preventScroll: true });
+        if (workspace?.matches('.drawer') && !modal) button.scrollIntoView({ block: 'nearest' });
+        panel.querySelector<HTMLElement>('.return, .dismiss')!.focus({ preventScroll: true });
       }
     });
     const observer = new ResizeObserver(place);
     observer.observe(panel);
+    if (outer) observer.observe(outer);
     window.addEventListener('resize', place);
     window.addEventListener('pointermove', follow, { passive: true });
     window.addEventListener('pointerdown', interact);
@@ -223,6 +285,8 @@
     document.addEventListener('keydown', escape);
     return () => {
       stay();
+      if (held.get(slot) === occupied) held.delete(slot);
+      host.detail = null;
       last = undefined;
       observer.disconnect();
       window.removeEventListener('resize', place);
@@ -236,30 +300,39 @@
 
 {@render trigger({
   'aria-haspopup': 'dialog', 'aria-controls': id, 'aria-expanded': expanded,
-  onpointerenter: preview, onpointerleave: leave,
-  ...inspect ? { onfocusin: preview, onfocusout: () => { if (!pinned) exit(); } } : { onclick: toggle, 'aria-pressed': pinned },
+  onpointerenter: clickOnly ? undefined : preview, onpointerleave: clickOnly ? undefined : leave,
+  onclick: toggle, 'aria-pressed': pinned,
 }, pinned)}
 {#if expanded}
-  <dialog {id} class={{ alignTop }} {@attach position} popover="manual" aria-label={title} style:--width="{width}px"
+  <dialog {id} class={{ alignTop, wide: library, covered }} {@attach position} popover="manual" aria-label={heading} style:--width="{pageWidth}px"
     onpointerenter={event => { last = event; stay(); }} onpointerleave={leave}
-    oncancel={event => { event.preventDefault(); exit(); }}>
+    oncancel={event => { event.preventDefault(); back(); }}>
     <div class={['sheet', { leaving }]}>
       <header>
-        <h2 class="block-title"><Icon name={icon} size={17}/>{title}</h2>
-        {#if !modal}
-          <button class="minor pin" aria-pressed={pinned} aria-label="固定{title}" title={pinned ? '取消固定' : '固定面板'}
-            onclick={event => { stay(); last = event; params.showDetail(name, !pinned); }}>
-            <Icon name="pin" size={15}/>{pinned ? '已固定' : '固定'}
+        {#if backLabel}
+          <button type="button" class="minor return" disabled={header?.busy} aria-label={'返回' + backLabel} title={'返回' + backLabel} onclick={back}>
+            <Icon name="chevronLeft" size={16}/><span class="truncate">{backLabel}</span>
           </button>
         {/if}
-        <button class="minor dismiss" aria-label="关闭{title}" title="关闭" onclick={exit}>
+        <h2 class="block-title">
+          {#if !backLabel}<Icon name={icon} size={17}/>{/if}
+          <span class="truncate">{heading}</span>
+        </h2>
+        {#if !modal && !clickOnly}
+          <button type="button" class="minor pin" disabled={header?.busy} aria-pressed={pinned}
+            aria-label="固定{title}" title={pinned ? '取消固定' : '固定面板'}
+            onclick={event => { stay(); last = event; slot.showDetail(name, !pinned); }}>
+            <Icon name="pin" size={15}/><span>{pinned ? '已固定' : '固定'}</span>
+          </button>
+        {/if}
+        <button type="button" class="minor dismiss" disabled={header?.busy} aria-label={'关闭' + heading} title="关闭" onclick={exit}>
           <Icon name="close" size={18}/>
         </button>
       </header>
       {#if scroll}
-        <div class="content scroll-y">{@render children()}</div>
+        <div class="content scroll-y">{@render children(close)}</div>
       {:else}
-        {@render children()}
+        {@render children(close)}
       {/if}
     </div>
   </dialog>
@@ -271,8 +344,10 @@
     width: min(var(--width), var(--edge) - 12px); right: calc(100vw - var(--edge));
     max-height: var(--space); overflow: visible; border: 0; background: none; box-shadow: none;
     font: var(--fs-sm)/var(--lh-body) var(--font); font-variant-numeric: tabular-nums; color: var(--fg);
-    text-align: left; white-space: normal; container-type: inline-size;
+    text-align: left; white-space: normal; container-type: inline-size; visibility: visible;
   }
+  dialog.covered { visibility: hidden; }
+  dialog.covered::backdrop { background: transparent; }
   dialog:popover-open { display: flex; flex-direction: column; }
   dialog:popover-open::backdrop { background: transparent; pointer-events: none; }
   dialog[open] {
@@ -298,7 +373,10 @@
     display: flex; align-items: center; gap: 8px; flex: none;
     padding: 9px 12px 9px 18px; border-bottom: 1px solid var(--line);
   }
-  h2 { margin-right: auto; }
+  h2 { min-width: 0; margin-right: auto; }
+  h2 :global(svg) { flex: none; }
+  .return { min-width: 0; max-width: 40%; padding-right: 10px; border-right: 1px solid var(--line); border-radius: 0; }
+  .return :global(svg) { flex: none; }
   .pin { justify-content: center; min-width: 76px; color: var(--fg-2); }
   .pin[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); }
   .pin :global(svg) { transition: transform var(--reveal) var(--settle); }
@@ -307,5 +385,21 @@
   .dismiss { color: var(--fg-2); height: 30px; width: 30px; justify-content: center; }
   .content { padding: 16px; overflow-anchor: none; }
   dialog:not(.alignTop) .content { scrollbar-gutter: auto; }
-  @container (max-width: 355px) { .content { padding: 12px; } header { padding-inline: 12px 8px; } }
+  @media (max-width: 740px), (max-height: 480px) {
+    dialog[open].wide {
+      inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none;
+      border-radius: 0; --space: 100dvh;
+    }
+    .wide[open] .sheet { flex: 1; border: 0; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
+  }
+  @container (max-width: 460px) {
+    .return { max-width: 30%; }
+    .return ~ .pin { min-width: 30px; }
+    .return ~ .pin span { display: none; }
+  }
+  @container (max-width: 355px) {
+    .content { padding: 12px; }
+    header { padding-inline: 12px 8px; }
+    .return span { display: none; }
+  }
 </style>

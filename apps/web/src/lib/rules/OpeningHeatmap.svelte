@@ -4,7 +4,7 @@
     asBoardId, asCellId, fairnessRates, flatIndex, formatCount, formatPercent1, symmetricPositions, type Grid, type WinRateBudget,
   } from '@uttt/core';
   import { openingScore, percentages, precision } from '../decide/rate';
-  import { masksForStarts, openingResult, rankOpenings } from '../decide/opening';
+  import { MIN_OPENING_SAMPLES, masksForStarts, openingResult, rankOpenings } from '../decide/opening';
   import { gridPaths } from '../board/geometry';
   import { params } from '../params.svelte';
   import type { AnalysisSnapshot } from '../ai/fairness';
@@ -116,17 +116,20 @@
           {/if}
         </defs>
         <rect width={width} height={height} fill="url(#{pattern})"/>
-        {#each bands as {shade, path} (shade)}
-          {const player = $derived(shade >= 0 ? 0 : 1)}
-          <path d={path} fill="color-mix(in srgb, var(--mark-{player}) {Math.abs(shade) * (prefs.colorBlind ? 1.3 : 2)}%, var(--surface))"/>
-          {#if prefs.colorBlind && shade !== 0}
-            <path d={path} fill="url(#{pattern}-{player})"/>
-          {/if}
-        {/each}
+        <g class="bands" opacity={bands.length ? 1 : 0}>
+          {#each bands as {shade, path} (shade)}
+            {const player = $derived(shade >= 0 ? 0 : 1)}
+            <path d={path} fill="color-mix(in srgb, var(--mark-{player}) {Math.abs(shade) * (prefs.colorBlind ? 1.3 : 2)}%, var(--surface))"/>
+            {#if prefs.colorBlind && shade !== 0}
+              <path d={path} fill="url(#{pattern}-{player})"/>
+            {/if}
+          {/each}
+        </g>
         <path d={lines.fine} stroke="var(--board-line)" vector-effect="non-scaling-stroke"/>
         <path d={lines.bold} stroke="var(--board-rail)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
-        {#if tools.showLimits && slashes}
-          <path d={slashes} stroke="var(--fg-2)" stroke-linecap="round" opacity=".55" stroke-width="1.25" vector-effect="non-scaling-stroke"/>
+        {#if slashes}
+          <path class="limits" d={slashes} stroke="var(--fg-2)" stroke-linecap="round"
+            opacity={tools.showLimits ? .55 : 0} stroke-width="1.25" vector-effect="non-scaling-stroke"/>
         {/if}
         {#each boards as b (b)}
           <rect class="board-focus" x={b % grid.cols * grid.cols + .05} y={Math.floor(b / grid.cols) * grid.rows + .05}
@@ -151,7 +154,7 @@
   </div>
   <p class="tone-note"><Mark inline player={0}/> 胜计 1 分，和棋计半分。
     {#if budget.neural}
-      {game.modelName(budget.neural.model)}{direct ? '直接预测。' : '先预测，满 30 局后显示对弈结果。'}
+      {game.modelName(budget.neural.model)}{direct ? '直接预测。' : '先预测，满 ' + MIN_OPENING_SAMPLES + ' 局后显示对弈结果。'}
     {:else}
       {budget.movePlayouts ? 'MCTS 逐手对弈' : 'MCTS 快速模拟'}{continuous ? '，持续采样。' : '，达标即停。'}
     {/if}
@@ -174,7 +177,7 @@
         模型预测{direct ? '' : ' · 已对弈 ' + (tally?.playouts ?? 0) + ' 局'}
       {:else if tally?.playouts}
         {budget.movePlayouts || budget.neural ? `对弈 ${formatCount(tally.playouts)} 局` : `模拟 ${formatCount(tally.playouts)} 次`}
-        <span class="precision">{tally.playouts < 30 ? '样本较少' : precision(tally.playouts, fairnessRates(tally).halfWidth!)}</span>
+        <span class="precision">{tally.playouts < MIN_OPENING_SAMPLES ? '样本较少' : precision(tally.playouts, fairnessRates(tally).halfWidth!)}</span>
       {:else}尚无读数{/if}
     </small>
   </div>
@@ -223,6 +226,8 @@
     overflow: hidden; background: var(--surface); touch-action: manipulation;
   }
   .map svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .bands { transition: opacity var(--reveal) var(--ease); }
+  .limits { transition: opacity var(--dur) var(--ease); }
   .info { display: grid; gap: 7px; background: var(--surface-2); border-radius: var(--r-sm); padding: 9px 12px; }
   .info div { white-space: nowrap; }
   .info div > span { color: var(--fg-3); font-size: var(--fs-xs); }

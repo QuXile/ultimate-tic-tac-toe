@@ -1,4 +1,4 @@
-import { BUILTIN_PRESETS, graphEncoder, presetSettings, gameRule as rule } from '@uttt/core';
+import { graphEncoder, presetById, presetSettings, gameRule as rule } from '@uttt/core';
 import type { Model } from '../../models/catalog';
 import { openModel } from '../../models/loader';
 import { addLocalModels } from '../../models/local-db';
@@ -6,7 +6,7 @@ import { parseManifest } from '../../models/manifest';
 import { runtime } from './models';
 
 function probe(id: string) {
-  const preset = BUILTIN_PRESETS.find(p => p.id === id);
+  const preset = presetById(id);
   if (!preset && id !== rule.meta.id) throw new Error('未找到规则预设「' + id + '」。');
   const start = rule.create(preset ? presetSettings(preset) : rule.defaults());
   return graphEncoder(start)(start, rule.legal(start, start.grid));

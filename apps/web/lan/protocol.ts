@@ -77,6 +77,7 @@ export type HistoryCommand =
   | { action: 'undo'; branch: string; to: number }
   | { action: 'fork'; branch: string; at: number; trial: boolean }
   | { action: 'forkMove'; branch: string; at: number; board: number; cell: number }
+  | { action: 'trialMove'; branch: string; at: number; board: number; cell: number }
   | { action: 'switch'; branch: string }
   | { action: 'delete'; branch: string };
 
@@ -112,11 +113,11 @@ export function historyDecision(source: RoomView | Archive, from: number, edit: 
 
   if (isTrial(archive)) return '请先退出当前推演。';
   if (!host && !view.options.allowBranches) return '房主已关闭分支和推演申请。';
-  if (action === 'fork' || action === 'forkMove') {
+  if (action === 'fork' || action === 'forkMove' || action === 'trialMove') {
     if (isTrialName(branch)) return '推演中不能新建分支。';
     const length = branchLength(archive, branch);
     if (!Number.isInteger(edit.at) || edit.at < 0 || edit.at > length) return '分支位置无效。';
-    if (action === 'forkMove') {
+    if (action !== 'fork') {
       if (view?.game.run === 'idle' || (live && edit.at === length)) return '请先回看到可新建分支的位置。';
     } else {
       if (typeof edit.trial !== 'boolean') return '分支类型无效。';

@@ -183,6 +183,7 @@ export class Room {
       case 'undo':
       case 'fork':
       case 'forkMove':
+      case 'trialMove':
       case 'switch':
       case 'delete':
         return this.#propose(id, command);
@@ -250,7 +251,8 @@ export class Room {
           if (r.action === 'sit') return prior.approveSeats === next.approveSeats;
           if (r.action === 'undo') return next.allowUndo || isTrial(game.state.archive);
           if (r.action === 'substitute') return r.from === HOST || next.guestPause && (!r.fork || next.allowBranches);
-          return r.from === HOST || next.allowBranches || (r.action !== 'fork' && r.action !== 'forkMove' && r.action !== 'switch');
+          return r.from === HOST || next.allowBranches ||
+            (r.action !== 'fork' && r.action !== 'forkMove' && r.action !== 'trialMove' && r.action !== 'switch');
         });
         this.#play({ action: 'options', options: next });
         if (prior.allowVoice && !next.allowVoice) this.talk.silence();
@@ -336,7 +338,7 @@ export class Room {
     if (typeof decision === 'string') throw new RoomError(decision);
     if (!decision.live) return this.#play(edit);
     const { action, branch } = edit;
-    if (action === 'forkMove') {
+    if (action === 'forkMove' || action === 'trialMove') {
       const { at, board, cell } = edit;
       const game = this.#session;
       const preview = previewPosition(game.rule, { ...game.state.archive, branch }, at);

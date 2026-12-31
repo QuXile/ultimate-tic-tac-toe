@@ -1,5 +1,5 @@
 import {
-  BUILTIN_PRESETS, gameRule, resolveModel, resolveStrategy, STRATEGIES, strategyIssue, strategyStatus, calibrationOf,
+  aiRuleId, BUILTIN_PRESETS, gameRule, presetById, resolveModel, resolveStrategy, STRATEGIES, strategyIssue, strategyStatus, calibrationOf,
   type AiPurpose, type Resource, type SettingValue, type StrategyFamily, type StrategyStatus,
 } from '@uttt/core';
 import { modelIssue, type Model, type ModelSet } from '../../../models/catalog';
@@ -67,7 +67,9 @@ export function choiceSummary(kind: LibraryKind, list: ModelSet, id: string, pur
 }
 
 export function presetName(id: string) {
-  return BUILTIN_PRESETS.find(p => p.id === id)?.name ?? (id === gameRule.meta.id ? '图接口可表示的规则' : id);
+  if (id === gameRule.meta.id) return '图接口可表示的规则';
+  const names = BUILTIN_PRESETS.filter(p => aiRuleId(p.id) === aiRuleId(id)).map(p => p.name);
+  return names.length ? names.join('、') : presetById(id)?.name ?? id;
 }
 
 export function modelEntries(catalog: readonly Model[], list: ModelSet, remote: boolean, purpose: AiPurpose): Entry[] {

@@ -1,15 +1,17 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { reorder, reveal as enter } from '../motion';
+  import { params } from '../params.svelte';
+  import SettingRow from '../settings/SettingRow.svelte';
   import {
-    FALLBACK, METRICS, WEIGHTS, gameRule, readRanking, scoring, type Metric, type Settings, type SettingValue,
+    FALLBACK, GOALS, METRICS, WEIGHTS, gameRule, readRanking, scoring, type Metric, type Settings, type SettingValue,
   } from '@uttt/core';
   import { comparisonChoices, winChoices } from './edit';
-  import { params } from '../params.svelte';
-  import SideDetail from '../SideDetail.svelte';
   import Icon from '../Icon.svelte';
-  import { unfold } from '../motion';
 
-  let { settings: s, reading, onchange, showOwnership }: {
-    settings: Settings; reading: boolean; onchange: (changes: Settings) => void; showOwnership: () => void;
+  let { settings: s, reading, missingGoal, errors, onchange, showOwnership }: {
+    settings: Settings; reading: boolean; missingGoal: boolean; errors: Readonly<Record<string, string>>;
+    onchange: (changes: Settings) => void; showOwnership: () => void;
   } = $props();
 
   const prefix = $props.id();
@@ -31,22 +33,49 @@
   const presets = [
     { name: '不计分', localWeight: 0, crossWeight: 0 },
     { name: '仅宫内线', localWeight: 1, crossWeight: 0 },
-    { name: '宫内与跨宫', localWeight: 1, crossWeight: 1 },
+    { name: '宫内与宫间', localWeight: 1, crossWeight: 1 },
   ];
   const wins = $derived([
-    ...s['winMacro'] ? ['大盘连线'] : [], ...s['target'] ? [(s['target'] === -1 ? majority : s['target']) + ' 宫'] : [],
+    ...s['winMacro'] ? ['全盘连宫'] : [], ...s['target'] ? [(s['target'] === -1 ? majority : s['target']) + ' 宫'] : [],
     ...s['goalScore'] ? ['总分 ' + s['goalScore'] + ' 分'] : [], ...s['goalLocal'] ? ['宫内 ' + s['goalLocal'] + ' 线'] : [],
-    ...s['goalCross'] ? ['跨宫 ' + s['goalCross'] + ' 线'] : [],
+    ...s['goalCross'] ? ['宫间 ' + s['goalCross'] + ' 线'] : [],
   ]);
   const finish = $derived([
-    ...s['limit'] ? [s['limit'] + ' 手'] : [], ...s['allOwned'] ? ['各宫有主'] : [],
-    ...order.map(k => METRICS[k]), FALLBACK[s['fallback'] as keyof typeof FALLBACK],
-  ]);
+    s['unavailable'] === 'end' && '目标宫不可用', s['limit'] && '满 ' + s['limit'] + ' 手', s['allOwned'] && '各宫有主',
+  ].filter(Boolean).join(' 或 '));
+  const comparison = $derived([...order.map(k => METRICS[k]), FALLBACK[s['fallback'] as keyof typeof FALLBACK]].join(' → '));
+  const scoreError = $derived(WEIGHTS.some(({ key }) => errors[key]));
+  const winError = $derived(Object.keys(GOALS).some(key => errors[key]) || !!errors['winMacro']);
+  const endError = $derived(!!(errors['ranking'] || errors['fallback'] || errors['limit'] || errors['allOwned']));
   const sections = $derived([
-    { name: 'weights', icon: 'balance', title: '计分方式', summary: score.formula || '不计分' },
-    { name: 'wins', icon: 'trophy', title: '即时获胜', summary: wins.join(' 或 ') || (order.length ? '只在终局比较' : '未启用') },
-    { name: 'settling', icon: 'history', title: '终局判定', summary: wins.length || order.length ? finish.join(' → ') : '待设置' },
+    { name: 'weights', icon: 'balance', title: '计分方式', warning: scoreError, summary: score.formula || '不计分' },
+    { name: 'wins', icon: 'trophy', title: '即时获胜', warning: missingGoal || winError, summary: wins.join(' 或 ') || '未启用' },
+    { name: 'settling', icon: 'history', title: '终局判定', warning: missingGoal || endError,
+      summary: missingGoal ? '待添加比较项' : [finish, comparison].filter(Boolean).join(' · ') },
   ] as const);
+  type Section = typeof sections[number]['name'];
+
+  async function reveal(name: Section, target?: string) {
+    params.showDetail(name);
+    if (!target) return;
+    await tick();
+    if (params.detail?.name !== name) return;
+    const control = document.getElementById(prefix + name)?.querySelector<HTMLElement>(target);
+    control?.focus({ preventScroll: true });
+    control?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function showSettlement() {
+    return reveal('settling', '.add button');
+  }
+
+  export function showIssue() {
+    if (missingGoal) showSettlement();
+    else if (scoreError || winError || endError)
+      reveal(scoreError ? 'weights' : winError ? 'wins' : 'settling', '[aria-invalid=true]');
+    else return false;
+    return true;
+  }
 
   function set(key: string, value: SettingValue) {
     if (!reading) onchange({ [key]: value });
@@ -79,23 +108,26 @@
   {#if reading}
     <strong class="num">{s[key] === -1 ? '过半（' + majority + '）' : disabled ? '关闭' : s[key] + ' ' + unit}</strong>
   {:else if key === 'target'}
-    <select aria-label={title} value={s[key]} {disabled} onchange={e => set(key, Number(e.currentTarget.value))}>
+    <select aria-label={title} value={s[key]} {disabled} aria-invalid={!!errors[key]}
+      aria-describedby={errors[key] ? prefix + key + '-error' : undefined} onchange={e => set(key, Number(e.currentTarget.value))}>
       {#if disabled}<option value={0}>关闭</option>{/if}
       <option value={-1}>过半（{majority}）</option>
       {#each Array(boards) as _, i}<option value={i + 1}>{i + 1} 宫</option>{/each}
     </select>
   {:else}
     <span class="quantity">
-      <input id={prefix + key} type="number" class="num" inputmode="numeric" aria-label={title} {min}
+      <input id={prefix + key} type="number" class="num" inputmode="numeric" aria-label={title} {min} required
+        aria-invalid={!!errors[key]} aria-describedby={errors[key] ? prefix + key + '-error' : undefined}
         max={max[key] ?? gameRule.settings().find(d => d.key === key)?.max} value={disabled ? '' : s[key]} {disabled} placeholder="—"
-      onchange={e => {
-        const field = e.currentTarget;
-        if (!field.value || !field.checkValidity()) { field.reportValidity(); field.value = String(s[key]); return; }
-        set(key, field.valueAsNumber);
-      }} onkeydown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>
+        onchange={e => {
+          const field = e.currentTarget;
+          if (!field.reportValidity()) { field.value = String(s[key]); return; }
+          set(key, field.valueAsNumber);
+        }} onkeydown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>
       {unit}
     </span>
   {/if}
+  {#if errors[key]}<span class="error" id={prefix + key + '-error'} role="alert">{errors[key]}</span>{/if}
 {/snippet}
 
 {#snippet toggle(key: string, label: string)}
@@ -113,17 +145,8 @@
 
 <div class="summaries">
   {#each sections as part (part.name)}
-    <SideDetail name={part.name} title={part.title} icon={part.icon} width={428}>
-      {#snippet trigger(props, pinned)}
-        <button class="summary" {...props} aria-label={(pinned ? '取消固定' : reading ? '查看' : '编辑') + part.title}>
-          <span>{part.title}</span><span class="value" title={part.summary}>{part.summary}</span>
-          <Icon name={pinned ? 'pin' : reading ? 'eye' : 'edit'} size={15}/>
-        </button>
-      {/snippet}
-      <div class="editor">
-        {#if scored || part.name === 'weights'}
-          <div class="formula">{score.formula || '未启用总分'}</div>
-        {/if}
+    <SettingRow {...part}>
+      <div class="editor" id={prefix + part.name}>
         {#if part.name === 'weights'}
           {#if !reading}
             <div class="presets" role="group" aria-label="常用计分方式">
@@ -133,7 +156,7 @@
               {/each}
             </div>
           {/if}
-          <p>按当前棋盘逐条计分。{reading ? '' : '填 0 不计分。'}</p>
+          <p>按当前棋盘计分。{reading ? '' : '填 0 表示不计入总分。'}</p>
           {#each WEIGHTS as { key, label, metric }}
             {#if own || metric === 'local' || metric === 'cross'}
               <div class="row">
@@ -143,41 +166,52 @@
             {/if}
           {/each}
           {#if !own}
-            {@render dependency('判定归属后，还可给归属宫和大盘线计分。', '设置归属', showOwnership)}
+            {@render dependency('判定归属后，还可给归属宫和全盘连宫计分。', '设置归属', showOwnership)}
           {:else}
-            <p class="note">宫易主或失去归属时，归属宫和大盘线的分数随之更新。</p>
+            <p class="note">宫易主或失去归属时，归属宫和全盘连宫的分数随之更新。</p>
           {/if}
-          <p class="note">宫内线完全在同一宫内，跨宫线必须穿过宫界。{own ? '大盘线由归属同一方的宫连成。' : ''}</p>
+          <p class="note">宫内线完全在同一宫内，宫间线必须穿过宫界。{own ? '全盘连宫由归属同一方的宫连成。' : ''}</p>
           {#if s['winMacro'] && s['macroWeight']}
-            {@render dependency('大盘连线即胜时，大盘线得分不影响胜负。', '调整获胜条件', () => params.showDetail('wins'))}
+            {@render dependency('全盘连宫即胜时，连宫得分不影响胜负。', '调整获胜条件', () => reveal('wins'))}
           {/if}
-          {#if scored && !s['goalScore'] && !order.includes('score')}
-            <p class="warn">总分仅作统计。要用它决胜，请在「即时获胜」或「终局判定」里选择总分。</p>
+          {#if scored && !s['goalScore'] && !order.includes('score') && !missingGoal}
+            <div class="usage">
+              <span>总分仅作统计。</span>
+              {#if !reading}
+                <button class="minor" onclick={() => reveal('wins')}>即时获胜<Icon name="chevronRight" size={14}/></button>
+                <button class="minor" onclick={() => reveal('settling')}>终局判定<Icon name="chevronRight" size={14}/></button>
+              {/if}
+            </div>
           {/if}
         {:else if part.name === 'wins'}
-          <p>每次落子后，满足任一项即胜。全部关闭时只在终局分胜负。</p>
-          {#if own}<div class="row">{@render toggle('winMacro', '大盘连成一线')}</div>{/if}
+          <p>落子后满足任一项即胜。全部关闭时只在终局分胜负。</p>
+          {#if own}<div class="row">{@render toggle('winMacro', '全盘连宫')}</div>{/if}
           {#each goalRows as [key, metric] (key)}
             <div class="row">
               {@render toggle(key, METRICS[metric] + '达到')}
               {@render number(key, METRICS[metric], 1, !s[key])}
             </div>
           {/each}
-          {#if !scored}{@render dependency('设置分值后，可按总分获胜。', '设置分值', () => params.showDetail('weights'))}{/if}
-          {#if !own}{@render dependency('占宫或大盘连线获胜需要先判定归属。', '设置归属', showOwnership)}{/if}
+          {#if !scored}{@render dependency('设置分值后，可按总分获胜。', '设置分值', () => reveal('weights'))}
+          {:else if s['goalScore']}{@render dependency(score.formula, '调整分值', () => reveal('weights'))}{/if}
+          {#if !own}{@render dependency('按占宫数或全盘连宫判胜需要先判定归属。', '设置归属', showOwnership)}{/if}
         {:else}
-          <h3>何时结算</h3>
+          <h4>何时结算</h4>
           <p>下一方无处可下时结算。{s['unavailable'] === 'end' ? '目标宫不可用时也直接结算。' : '目标宫不可用时可自由选宫。'}</p>
           <div class="row">
             {@render toggle('limit', '总手数达到')}
             {@render number('limit', '总手数上限', 1, !s['limit'])}
           </div>
           {#if own}<div class="row">{@render toggle('allOwned', '所有宫均有归属')}</div>{/if}
-          <h3>按顺序比较</h3>
-          <p>前一项相同才比较下一项。{reading ? '' : '拖动或用箭头调整顺序。'}</p>
+          <h4>按顺序比较</h4>
+          {#if primary.length}
+            <p>前一项相同才比较下一项。{!reading && primary.length > 1 ? '拖动或用箭头调整顺序。' : ''}</p>
+          {:else if !missingGoal}
+            <p>未添加比较项，无人即时获胜时直接采用下方结果。</p>
+          {/if}
           <ol>
             {#each primary as key, i (key)}
-              <li draggable={!reading} class={{ dragging: drag === key }}
+              <li animate:reorder in:enter draggable={!reading} class={{ dragging: drag === key }}
                 ondragstart={event => { drag = key; event.dataTransfer?.setData('text/plain', key); }}
                 ondragend={() => drag = undefined}
                 ondragover={event => { if (drag) event.preventDefault(); }}
@@ -200,15 +234,16 @@
             {/each}
           </ol>
           {#if !reading}
-            <div class="add">
+            <div class="add" role="group" aria-label="添加终局比较项">
               {#each candidates as key}
-                <button onclick={() => rank([...primary, key])}><Icon name="plus" size={13}/>{METRICS[key]}</button>
+                <button aria-label={'添加' + METRICS[key]} onclick={() => rank([...primary, key])}><Icon name="plus" size={13}/>{METRICS[key]}</button>
               {/each}
             </div>
-            {#if !scored}{@render dependency('设置分值后，可比较总分。', '设置分值', () => params.showDetail('weights'))}{/if}
-            {#if !own}{@render dependency('判定归属后，可比较宫数和大盘线数。', '设置归属', showOwnership)}{/if}
+            {#if !scored}{@render dependency('设置分值后，可比较总分。', '设置分值', () => reveal('weights'))}
+            {:else if order.includes('score')}{@render dependency(score.formula, '调整分值', () => reveal('weights'))}{/if}
+            {#if !own}{@render dependency('判定归属后，可比较宫数和全盘连宫条数。', '设置归属', showOwnership)}{/if}
             {#if score.parts.length > 1}
-              <p class="note">总分按上方算式计算。单项只比数量，例如同分再比宫内线数。</p>
+              <p class="note">单项只比数量，例如同分再比宫内线数。</p>
             {/if}
           {/if}
           <div class="row">
@@ -222,57 +257,70 @@
             {/if}
           </div>
         {/if}
-        {#if !reading && !primary.length && !wins.length}
-          <p class="warn" transition:unfold>请加入一项比较，或开启即时获胜条件。</p>
+        {#if !reading && missingGoal}
+          {#if part.name === 'settling'}
+            {@render dependency('请添加比较项，或开启即时获胜。', '即时获胜', () => reveal('wins'))}
+          {:else}
+            {@render dependency('请开启即时获胜，或添加终局比较项。', '添加比较项', showSettlement)}
+          {/if}
         {/if}
       </div>
-    </SideDetail>
+    </SettingRow>
   {/each}
 </div>
 
 <style>
-  .summaries, .editor { display: grid; min-width: 0; gap: 5px; }
-  .summary {
-    grid-template-columns: auto minmax(0, 1fr) auto; display: grid; text-align: left; align-items: center;
-    min-height: 42px; margin-inline: -5px; padding: 6px 5px; gap: 10px; background: none;
-    color: var(--fg); border: none; font-weight: 500;
-  }
-  .summary :global(svg) { color: var(--accent-strong); }
-  .value { color: var(--fg-2); font-weight: 400; text-align: right; font-size: var(--fs-sm); overflow-wrap: anywhere; }
-  h3 { font-weight: 650; font-size: 15px; margin: 0; }
-  .row + h3 { margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
-  p { color: var(--fg-2); margin: 0 0 4px; line-height: 1.65; }
-  .row, label, .rank, button { display: flex; align-items: center; gap: 8px; }
-  .row { min-height: 40px; justify-content: space-between; }
-  .quantity input, .row select { width: 124px; font-size: inherit; height: 34px; }
+  .summaries, .editor { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  .summaries { border-top: 1px solid var(--line); }
+  .editor { gap: 7px; font-size: var(--fs-sm); }
+  h4 { font-weight: 650; font-size: 14px; margin: 0; }
+  .row + h4 { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+  p { color: var(--fg-2); margin: 0 0 3px; line-height: 1.55; }
+  .row, label, .rank, button { display: flex; align-items: center; gap: 7px; }
+  .row { min-height: 37px; justify-content: space-between; flex-wrap: wrap; }
+  .quantity input, .row select { font-size: inherit; height: var(--control-h); }
+  .row select, .quantity { width: 120px; }
+  label { min-height: 32px; }
+  label input { margin: 0; width: 16px; height: 16px; flex: none; }
   label:has(input:enabled) { cursor: pointer; }
-  .quantity { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; width: 124px; color: var(--fg-2); }
-  .quantity input { min-width: 0; width: 100%; }
-  .formula, .value { word-break: keep-all; overflow-wrap: anywhere; }
-  .formula {
-    padding: 11px 12px; color: var(--accent-strong); background: var(--accent-soft); border-radius: var(--r-sm);
-    line-height: 1.5; margin-bottom: 6px; font-weight: 600; text-wrap: balance;
-  }
-  .presets { display: flex; gap: 6px; margin-bottom: 6px; }
-  .presets button { flex: 1; justify-content: center; padding-inline: 5px; font-size: var(--fs-sm); }
+  .quantity { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; color: var(--fg-2); }
+  .quantity input { min-width: 0; width: 100%; color: var(--fg); }
+  .error, .quantity input:invalid, .row [aria-invalid=true] { color: var(--danger); border-color: var(--danger); }
+  .error { width: 100%; font-size: var(--fs-xs); }
+  .presets { display: flex; gap: 6px; margin-bottom: 3px; }
+  .presets button { flex: 1 0 auto; justify-content: center; padding: 5px; min-height: 32px; font-size: var(--fs-sm); }
   .presets [aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
-  .dependency { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; }
-  .dependency button { flex: none; color: var(--accent-strong); gap: 1px; min-height: 28px; padding-inline: 0; font-size: inherit; }
-  .note, .warn, .earlier, .dependency { font-size: var(--fs-xs); color: var(--fg-2); }
-  .note, .warn { padding-top: 6px; margin: 0; }
-  .warn { color: var(--warn); }
-  .earlier { margin: 4px 4px 4px 30px; }
+  .dependency { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+  .dependency button, .usage button { flex: none; color: var(--accent-strong); gap: 1px; min-height: 28px; padding-inline: 0; font-size: inherit; }
+  .note, .earlier, .dependency { font-size: var(--fs-xs); color: var(--fg-2); }
+  .note { padding-top: 6px; margin: 0; }
+  .usage { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--warn); font-size: var(--fs-xs); }
+  .usage span { margin-right: auto; }
+  .earlier { margin: 2px 0 2px 27px; }
   ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
-  li { border-radius: var(--r-sm); padding: 5px 8px; background: var(--surface-2); }
+  li {
+    border-radius: var(--r-sm); padding: 5px 8px; background: var(--surface-2);
+    transition: opacity var(--quick), background-color var(--dur);
+  }
   li[draggable=true] { cursor: grab; }
-  .dragging { opacity: .52; }
+  .dragging { opacity: .52; background: var(--accent-soft); }
   .rank { gap: 3px; min-height: 26px; }
   .rank span { width: 24px; color: var(--accent-strong); font-weight: 650; }
-  .rank .minor { padding: 5px; }
+  .rank .minor { padding: 7px; }
   .rank button:disabled { opacity: .32; }
   .up { margin-left: auto; transform: rotate(180deg); }
   .add { display: flex; flex-wrap: wrap; gap: 5px; margin-block: 4px; }
   .add button { font-size: var(--fs-xs); padding: 4px 7px; min-height: 30px; gap: 3px; }
   .add button:enabled { color: var(--accent-strong); }
   .quantity input:disabled, .row select:disabled { opacity: .56; cursor: not-allowed; }
+  @container (max-width: 354px) {
+    .row select, .quantity { width: 112px; }
+    .row select { padding-inline: 5px; }
+    .presets button { font-size: var(--fs-xs); }
+  }
+  @media (pointer: coarse) {
+    .quantity input { font-size: 16px; }
+    .rank .minor, .add button, .presets button { min-height: 36px; }
+    .rank .minor { padding-inline: 10px; }
+  }
 </style>

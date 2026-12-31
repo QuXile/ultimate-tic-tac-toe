@@ -1,4 +1,5 @@
 @import './lib/board/grid.css';
+@import './lib/match/moves.css';
 
 :root {
   color-scheme: light;
@@ -30,6 +31,7 @@
   --board-line: #d3dcdf;
   --cell-last-bg: #fff3cc;
   --cell-last-ring: #cb951e;
+  --suggestion-glow: radial-gradient(closest-side, #00a6ee 30%, #00b8ed99 62%, transparent);
   --stone-ghost-opacity: .22;
   --track-bg: var(--surface-3);
   --track-real: var(--accent);
@@ -62,8 +64,10 @@
   --shadow-1: 0 2px 6px #1b384207, 0 5px 16px #1b384203;
   --shadow-2: 0 5px 18px #132f381c;
   --shadow-3: 0 18px 72px #0e28333d;
+  --quick: 100ms;
   --dur: 140ms;
   --reveal: 200ms;
+  --emphasis: 300ms;
   --settle: cubic-bezier(.22, .65, .25, 1);
   --ease: ease-out;
   --scrim: rgb(17 33 40 / 40%);
@@ -178,9 +182,8 @@ button,
   border-radius: var(--r-sm);
   background: var(--surface);
   cursor: pointer;
-  transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
+  transition: background-color var(--dur), color var(--dur), border-color var(--dur),
+    box-shadow var(--dur), opacity var(--dur), scale var(--quick) var(--settle);
 }
 
 button:hover:not(:disabled),
@@ -191,6 +194,13 @@ button:hover:not(:disabled),
 button:disabled {
   opacity: 0.49;
   cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button:is(.primary, .danger):enabled:active, .btn:active, .topbar button:enabled:active {
+    scale: .975;
+    transition-duration: var(--quick);
+  }
 }
 
 button.primary {
@@ -254,8 +264,9 @@ dialog {
   padding: clamp(16px, 3vw, 24px);
   box-shadow: var(--shadow-3);
 }
-dialog[open] { animation: toast-drop var(--dur) var(--ease); }
+dialog[open] { animation: dialog-in var(--reveal) var(--settle); }
 dialog::backdrop { background: var(--scrim); }
+dialog[open]::backdrop { animation: appear var(--dur) var(--ease); }
 dialog h2 { font-size: 19px; font-weight: 650; margin: 0; text-wrap: balance; }
 .block-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 650; color: var(--fg); }
 
@@ -271,6 +282,7 @@ dialog h2 { font-size: 19px; font-weight: 650; margin: 0; text-wrap: balance; }
 }
 
 .tone-warning, .tone-error {
+  animation: appear var(--dur) var(--ease);
   margin: 0;
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-sm);
@@ -299,18 +311,20 @@ dialog h2 { font-size: 19px; font-weight: 650; margin: 0; text-wrap: balance; }
 }
 .minor:hover:not(:disabled) { background: var(--accent-soft); }
 .minor:disabled { color: var(--fg-2); }
-.side-col :where(button, .btn, [role='menuitem'], .segments label span) {
-  transition: background-color var(--dur), color var(--dur), border-color var(--dur),
-    box-shadow var(--dur), opacity var(--dur);
+:where([role='menuitem']:not(button), .segments label span) {
+  transition: background-color var(--dur), color var(--dur), box-shadow var(--dur);
 }
-.side-col :is(select, input:not([type='checkbox'], [type='range']), textarea) {
+:is(.side-col, dialog) :is(select, input:not([type='checkbox'], [type='range']), textarea) {
   transition: border-color var(--dur), box-shadow var(--dur), background-color var(--dur);
 }
+:is(.side-col, dialog) button:enabled:active, .segments input:active + span { filter: brightness(.94); }
+button .action-arrow:last-child { transition: translate var(--dur) var(--settle); }
+button:enabled:focus-visible .action-arrow:last-child { translate: 2px 0; }
 @media (hover: hover) {
-  .side-col :is(select, input[type='number'], input[type='text'], textarea):enabled:not([aria-invalid=true], [readonly]):hover {
+  :is(.side-col, dialog) :is(select, input[type='number'], input[type='text'], textarea):enabled:not([aria-invalid=true], [readonly]):hover {
     border-color: var(--accent);
   }
-  .side-col button:enabled:active, .segments input:active + span { filter: brightness(.94); }
+  button:enabled:hover .action-arrow:last-child { translate: 2px 0; }
 }
 .side-col button[aria-haspopup=dialog][aria-pressed] {
   & > .chevron-left { flex: none; color: var(--fg-3); transition: transform var(--dur) var(--settle), color var(--dur); }
@@ -375,8 +389,10 @@ input.toggle:checked::after { transform: translateX(15px); }
 .field-list > :not(:first-child) { margin-top: var(--field-gap, 14px); }
 .pattern-detail { display: grid; align-content: start; gap: 12px; }
 .side-col :is([role='menu'], .roster) { animation: menu-in var(--dur) var(--settle); }
-.side-col :is(.presets form, .copies .done) { animation: appear var(--dur) var(--ease); }
-.side-col :is(.guide-body, .entries, .chat, .panels:not([inert]), .library) { animation: panel-in var(--dur) var(--ease); }
+.side-col .presets form { animation: appear var(--dur) var(--ease); }
+.side-col :is(.guide-body, .chat), .panels:not([inert]) > :is(.match, .analysis-page) {
+  animation: panel-in var(--dur) var(--settle);
+}
 .section-note { margin: 0; color: var(--fg-2); font-size: var(--fs-sm); }
 .panel-note {
   display: flex; gap: 7px; align-items: start; margin: 0; padding: 9px 11px;
@@ -389,19 +405,6 @@ input.toggle:checked::after { transform: translateX(15px); }
   border-top: 1px solid var(--line);
 }
 .page-actions button { min-height: var(--control-h); padding: 6px 10px; white-space: nowrap; font-size: 13px; }
-.copies, .copies > span, .copies button { display: flex; align-items: center; }
-.copies { font-size: 13px; color: var(--fg-2); animation: panel-in var(--dur) var(--ease); }
-.copies > span { gap: 6px; margin-right: 4px; }
-.copies button { position: relative; flex: 1; justify-content: center; gap: 4px; padding-inline: 3px; font-weight: 550; }
-.copies button:hover:not(:disabled) { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
-.copies button.matched { color: var(--accent-strong); opacity: 1; cursor: default; border-color: var(--line); background: var(--surface-2); }
-.copies .mark { width: 17px; height: 17px; }
-.copies .done { display: flex; }
-@container (max-width: 366px) {
-  .copies > span svg { display: none; }
-  .copies { gap: 6px; }
-  .copies button { font-size: 12px; gap: 2px; }
-}
 .block {
   display: grid;
   gap: var(--sp-3);
@@ -425,7 +428,18 @@ input.toggle:checked::after { transform: translateX(15px); }
   white-space: nowrap;
 }
 
+/* 配色切换只绘制整页淡入，避免棋格和控件同时启动大量颜色过渡。 */
+:root:active-view-transition *,
+:root:active-view-transition *::before,
+:root:active-view-transition *::after { transition: none !important; }
+::view-transition { pointer-events: none; }
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: var(--reveal); animation-timing-function: var(--ease);
+}
+
 @keyframes appear { from { opacity: 0; } }
+@keyframes icon-in { from { opacity: .5; scale: .8; } }
+@keyframes dialog-in { from { opacity: 0; translate: 0 -6px; scale: .985; } }
 @keyframes panel-in { from { opacity: .6; translate: 4px 0; } }
 @keyframes menu-in { from { opacity: .45; translate: 0 var(--enter-from, -4px); } }
 
@@ -455,18 +469,21 @@ input.toggle:checked::after { transform: translateX(15px); }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --quick: 0ms;
     --dur: 0ms;
     --reveal: 0ms;
+    --emphasis: 0ms;
   }
 
   *,
   *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
+  *::after,
+  *::backdrop {
+    /* 保留已结束的动画名，恢复系统动效时不重播现有页面和最后一手。 */
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
-    animation-delay: 0ms !important;
-    transition-delay: 0ms !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { resolveAppSettings } from './appSettings';
+import { normalizeAppSettings, resolveAppSettings } from './appSettings';
 import { gameRule as rule } from './rules';
 import { checkSettings } from './settings';
 
@@ -13,13 +13,29 @@ it('首步限制不合法时保留原文，棋盘尺寸越界时只报尺寸问�
   expect(Object.keys(oversized.errors)).toEqual(['cols']);
 });
 
-it('自动建议区分关闭和立即显示，保留小数秒', () => {
-  expect(resolveAppSettings({}).hintDelayMs).toBeNull();
+it('自动建议按回合分别计时，关闭某一方不覆盖其小数秒延迟', () => {
+  expect(resolveAppSettings({})).toMatchObject({ hintDelayMs: null, aiHintDelayMs: null });
+  expect(resolveAppSettings({ hintTurns: 'both' })).toMatchObject({ hintDelayMs: 5000, aiHintDelayMs: 0 });
+  const human = normalizeAppSettings({ hintTurns: 'human', hintDelaySeconds: 0, aiHintDelaySeconds: 1.25 });
+  expect(resolveAppSettings(human)).toMatchObject({ hintDelayMs: 0, aiHintDelayMs: null });
+  const ai = normalizeAppSettings({ ...human, hintTurns: 'ai' });
+  expect(resolveAppSettings(ai)).toMatchObject({ hintDelayMs: null, aiHintDelayMs: 1250 });
+  expect(resolveAppSettings({ ...ai, hintTurns: 'both' })).toMatchObject({ hintDelayMs: 0, aiHintDelayMs: 1250 });
+});
+
+it('旧共用延迟只在缺少 AI 延迟时复制，保留后来单独设置的 0 秒', () => {
+  const saved = normalizeAppSettings({ hintTurns: 'both', hintDelaySeconds: 1.2 });
+  expect(resolveAppSettings(saved)).toMatchObject({ hintDelayMs: 1200, aiHintDelayMs: 1200 });
+  expect(resolveAppSettings({ ...saved, aiHintDelaySeconds: 0 })).toMatchObject({ hintDelayMs: 1200, aiHintDelayMs: 0 });
+});
+
+it('迁移早期双开关时保留各自的延迟，再次读取沿用新选择', () => {
   expect(resolveAppSettings({ autoAiHint: true })).toMatchObject({ hintDelayMs: null, aiHintDelayMs: 0 });
-  expect(resolveAppSettings({ autoHint: true, autoAiHint: true, aiHintDelaySeconds: 1.5 }))
-    .toMatchObject({ hintDelayMs: 5000, aiHintDelayMs: 1500 });
-  expect(resolveAppSettings({ autoHint: true, hintDelaySeconds: 0 }).hintDelayMs).toBe(0);
-  expect(resolveAppSettings({ autoHint: true, hintDelaySeconds: 1.2 }).hintDelayMs).toBe(1200);
+  const saved = normalizeAppSettings({ autoHint: true, autoAiHint: true, aiHintDelaySeconds: 1.5, hintMarks: 'hover' });
+  expect(saved).toMatchObject({ hintTurns: 'both', hintDelaySeconds: 5, aiHintDelaySeconds: 1.5, hintMarks: 'hover' });
+  expect(normalizeAppSettings({ ...saved, hintMarks: 'off' })['hintMarks']).toBe('off');
+  expect(saved).not.toHaveProperty('autoHint');
+  expect(resolveAppSettings({ ...saved, autoHint: true, hintTurns: 'off' })).toMatchObject({ hintDelayMs: null, aiHintDelayMs: null });
 });
 
 it('公平性与首步热力图独立选择评估方法、搜索预算和目标误差', () => {

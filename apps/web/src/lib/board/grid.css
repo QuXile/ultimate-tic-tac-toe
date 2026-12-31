@@ -1,3 +1,19 @@
+.macro-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  position: relative;
+  --corner: clamp(2px, calc(var(--cell) * .085), 6px);
+  --rim: clamp(1.5px, calc(var(--cell) * .045), 3px);
+  gap: var(--outer);
+  padding: var(--outer);
+  border-radius: calc(var(--corner) + var(--outer));
+  background: var(--board-rail);
+  box-shadow: var(--shadow-1);
+  isolation: isolate;
+  user-select: none;
+}
+
 .board-grid {
   --paper: var(--surface);
   --divider: var(--board-line);

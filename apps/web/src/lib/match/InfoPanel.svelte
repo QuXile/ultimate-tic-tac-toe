@@ -19,8 +19,9 @@
   const review = $derived(game.reviewing);
   const rate = $derived(ratings.rate);
   const pending = $derived(ratings.waiting(game.track.cursor));
-  const manual = $derived(rate?.source === 'missing' && !ratings.issue && !ratings.pending && !pending);
-  const empty = $derived(ratings.issue ? '选择分析方法' : pending ? ratings.paused ? '分析已暂停' : '分析中…' :
+  const manual = $derived((rate?.source === 'missing' || !!rate?.proofOnly) && !ratings.issue && !ratings.pending && !pending);
+  const empty = $derived(rate?.proofOnly ? rate.label :
+    ratings.issue ? '选择分析方法' : pending ? ratings.paused ? '分析已暂停' : '分析中…' :
     manual && ratings.error ? '点击重试' : prefs.rating['auto'] === 'end' && !ratings.ended ? (manual ? '点击提前分析' : '终局后分析') :
     manual ? '点击分析' : rate?.label || '尚未分析');
   const versus = $derived(game.stats);
@@ -31,7 +32,7 @@
 <section class="match" aria-label="对局状态">
   <header>
     <div class="turn">
-      <h2 aria-live="polite" aria-label={status.speech}>
+      <h2 class={{ finished: !!game.projection.displayOutcome && !review }} aria-live="polite" aria-label={status.speech}>
         {status.headline}
         {#if status.player !== null}<span class="stone"><Mark player={status.player}/></span>{/if}
         {status.headlineSuffix}
@@ -56,7 +57,9 @@
     {:else}
       <button class="primary" disabled={!game.canControl} title={room.awaitingSubstitute ? '等待代下请求处理完毕' : undefined}
         onclick={() => game.primary()}>
-        <Icon name={primary.kind === 'pause' ? 'pause' : primary.kind === 'restart' ? 'reset' : 'play'} size={16}/>
+        {#key primary.kind}
+          <Icon name={primary.kind === 'pause' ? 'pause' : primary.kind === 'restart' ? 'reset' : 'play'} size={16}/>
+        {/key}
         {primary.label}
       </button>
     {/if}
@@ -65,7 +68,7 @@
     {const issue = $derived(game.aiBlock)}
     <div class="blocked tone-error">
       <span role="alert">{issue.message}</span>
-      <button class="minor" onclick={() => params.togglePanel(issue.player)}>
+      <button class="minor" onclick={() => params.editAi(issue.player)}>
         {room.guest || !game.seatsEditable ? '查看' : '调整'}{playerName(issue.player)}<Icon name="chevronRight" size={14}/>
       </button>
     </div>
@@ -86,7 +89,7 @@
       <span class="config">设置</span>
     </div>
     {#each game.seats as row (row.player)}
-      <SideDetail name={row.player} title={playerName(row.player) + '详情'} icon="person" width={338} inspect>
+      <SideDetail name={row.player} title={playerName(row.player) + '详情'} icon="person" width={338}>
         {#snippet trigger(preview)}
           <SeatButton {preview} player={row.player} seat={row.seat} current={row.current && !game.projection.displayOutcome}>
             <span>{row.hands}<span class="sr-only">步</span></span>
@@ -106,13 +109,10 @@
           <span>{!rate ? '胜率已关闭' : '开局后显示胜率'}</span>
         </button>
       {:else if rate.source === 'hidden'}
-        <button class="trial-rate" title="后续推演也会显示胜率，可在局面分析中关闭"
-          onclick={() => prefs.setRating({ trialRates: true })}>
-          <Icon name="chart" size={14}/>开启推演胜率
-        </button>
+        <span class="summary">{rate.label}</span>
       {:else}
         <button class="odds num" aria-busy={pending}
-          title={(rate.ready ? rate.title : ratings.issue || ratings.error || rate.label) +
+          title={(rate.ready || rate.proofOnly ? rate.title : ratings.issue || ratings.error || rate.label) +
             (manual ? '\n点击分析当前局面' : ratings.issue ? '\n点击选择分析方法' : '\n点击调整胜率显示')}
           onclick={() => manual ? ratings.start(game.track.cursor || 1) : params.editAi('rating', ratings.issue ? 'method' : 'odds')}>
           <RateBar rate={rate.ready ? rate : null} {empty}/>
@@ -130,6 +130,8 @@
   header, h2, small, button, .details, .details span, .forecast { display: flex; align-items: center; }
   header { justify-content: space-between; gap: 8px; }
   h2 { margin: 0; gap: 5px; font-size: 22px; line-height: 1.35; font-weight: 650; flex-wrap: wrap; }
+  .finished { transform-origin: left center; animation: result-in var(--emphasis) var(--settle); }
+  @keyframes result-in { from { opacity: .7; scale: .94; } }
   .stone { display: flex; flex: none; width: 23px; height: 23px; }
   h2 .stone { width: 1.22em; height: 1.22em; }
   .observer, small { color: var(--accent-strong); font-size: 13px; font-weight: 600; gap: 4px; margin-left: 6px; }
@@ -139,15 +141,16 @@
     --space: clamp(7px, 12cqi - 34px, 14px);
     margin-top: 8px; line-height: 22px; color: var(--fg-2); white-space: nowrap;
   }
-  .details span:first-child { font-weight: 550; }
+  .details span:first-child { font-weight: 550; transition: color var(--dur); }
   .details :global(svg) { margin-right: 5px; }
   .running { color: var(--accent-strong); }
   .details span + span::before { content: ''; width: 1px; height: 13px; margin-inline: var(--space); background: var(--line-strong); }
   button { justify-content: center; }
   .primary { flex: none; gap: 6px; height: 40px; width: 100px; padding-inline: 5px; font-size: 15px; white-space: nowrap; }
+  .primary :global(svg) { animation: icon-in var(--dur) var(--settle); }
   .turn { min-width: 0; flex: 1; }
-  .observer, small { white-space: nowrap; }
-  p, .blocked { margin-top: 10px; }
+  .observer, small { white-space: nowrap; animation: appear var(--dur) var(--ease); }
+  p, .blocked { margin-top: 10px; animation: appear var(--dur) var(--ease); }
   .blocked { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .blocked button { color: inherit; gap: 2px; padding: 3px 0 3px 4px; }
   .blocked button:hover { background: transparent; text-decoration: underline; }
@@ -169,17 +172,16 @@
   .forecast { margin-top: 3px; padding-top: 8px; border-top: 1px solid var(--line); gap: 10px; min-height: 32px; }
   .forecast button { padding: 0; border: 0; background: transparent; min-height: 32px; }
   .adjust { flex: none; width: 30px; color: var(--fg-3); }
-  .summary, .odds, .trial-rate { flex: 1; min-width: 0; }
+  .summary, .odds { flex: 1; min-width: 0; }
   .summary { gap: 7px; color: var(--fg); font-size: 13px; font-weight: 550; }
   .summary :global(svg) { color: var(--accent); }
   .summary span { margin-left: auto; font-size: 12px; color: var(--fg-3); font-weight: 400; }
-  .summary:hover:not(:disabled), .trial-rate:hover:not(:disabled), .forecast:hover .adjust { color: var(--accent-strong); }
+  button.summary:hover:not(:disabled), .forecast:hover .adjust { color: var(--accent-strong); }
   .adjust:hover:not(:disabled) { background: var(--accent-soft); }
   button.odds, button.odds:hover {
     flex-direction: column; justify-content: center; gap: 5px;
     background: transparent; font-weight: 400;
   }
-  .trial-rate { color: var(--accent-strong); gap: 5px; }
   @media (max-height: 760px), (max-width: 1100px) {
     .match { padding-block: 12px 10px; }
     h2 { font-size: 20px; }

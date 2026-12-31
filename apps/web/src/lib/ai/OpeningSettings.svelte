@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { checkSettings, EVALUATIONS, formatMargin, withDefaults, type Settings } from '@uttt/core';
+  import { checkSettings, describeSetting, EVALUATIONS, withDefaults, type Settings } from '@uttt/core';
   import { prefs } from '../prefs.svelte';
   import { params } from '../params.svelte';
-  import SettingRow from '../settings/SettingRow.svelte';
+  import { reveal } from '../motion';
+  import { game } from '../game.svelte';
+  import SettingHelp from '../settings/SettingHelp.svelte';
   import SettingsForm from '../settings/SettingsForm.svelte';
   import PresetPicker from '../settings/PresetPicker.svelte';
   import { activeSettings, describeEvaluation, evaluationPresets } from '../settings/presets';
@@ -18,10 +20,27 @@
   const values = $derived(withDefaults(profile.all, raw));
   const validate = (input: Settings) => checkSettings(profile.all, input);
   const current = $derived(activeSettings(defs, values));
-  const direct = $derived(neural && raw[profile.search] === 'value');
+  const direct = $derived(neural && values[profile.search] === 'value');
   const builtin = $derived(evaluationPresets(defs, target, neural));
-  const goal = $derived(Number(raw[tolerance.key]));
-  const paused = $derived(params.ruleTools.paused[target]);
+  const paused = $derived(params.openingPaused[target]);
+  const group = $derived(direct ? '预测方式' : '采样方式');
+  const samplingHelp = $derived.by(() => {
+    const items = compute.filter(def => def.visibleWhen?.(values) !== false)
+      .map(def => [def.label, describeSetting(def, values)] as [string, string]);
+    if (direct) items.push(['预测结果', '直接预测只运行一次，不计作对弈样本，也不计算抽样误差。']);
+    else if (!neural && values[profile.method] === 'quick')
+      items.push(['如何看待误差', '同一批模拟共用搜索树，样本会相互影响。结果适合观察趋势，实际误差可能更大。']);
+    else items.push(['换边对弈', '每一步重新搜索。只统计下完两局的组，暂停时未完成的组不计入样本。']);
+    if (target === 'heatmap') items.push(['对称落点', '对称性成立时，对称落点共享结果。模型逐手对弈按格统计。']);
+    return items;
+  });
+
+  function viewResults() {
+    // 切回规则页时，编辑器的 target 会立即随当前标签变化。
+    const detail = target === 'fairness' ? 'fairness' : 'opening';
+    params.openPanel('rules');
+    params.showDetail(detail);
+  }
 
   function commit(changes: Settings) {
     const next = validate({ ...values, ...changes });
@@ -29,39 +48,31 @@
   }
 </script>
 
-{#key neural}
-  <PresetPicker group={'ai:' + target + (neural ? ':gnn' : '')} label="评估预设"
-    {builtin} draft={current} describe={describeEvaluation} onapply={commit}/>
-{/key}
-<SettingRow name="parameters" title="采样方式" icon="chart" summary={describeEvaluation(activeSettings(compute, values))}>
-  <SettingsForm defs={compute} {values} {validate} onapply={commit}/>
-  <p class="section-note">{neural ? '直接预测只运行一次，结果不会计为实战样本。'
-    : '快速模拟适合观察趋势。共享搜索树会让样本相互影响，实际误差可能更大。'}</p>
-  <p class="section-note">逐手对弈会在每一步重新搜索。每组换边下两局，只统计完整的组。</p>
-</SettingRow>
+<PresetPicker group={'ai:' + target + (neural ? ':gnn' : '')} label="评估预设"
+  {builtin} draft={current} describe={describeEvaluation} onapply={commit}/>
+<SettingsForm {group} defs={compute} {values} {validate} onapply={commit}
+  icons={{ [profile.method]: 'chart', [profile.search]: 'chart', [target + 'Playouts']: 'branch',
+    [target + 'MovePlayouts']: 'search', [target + 'Visits']: 'search', [target + 'Exploration']: 'trial' }}>
+  {#snippet help()}<SettingHelp title={group} items={samplingHelp}/>{/snippet}
+</SettingsForm>
 {#if !direct}
-  <SettingRow name="target" title="停止条件" icon="balance"
-    summary={goal ? (target === 'heatmap' ? '每格' : '') + '近似 95% 误差 ' + formatMargin(goal) : '持续评估'}>
-    {#snippet quick()}
-      <select aria-label={tolerance.label} value={goal}
-        onchange={event => prefs.setAppSettings({ [tolerance.key]: Number(event.currentTarget.value) })}>
-        {#each tolerance.options! as o}<option value={o.value}>{o.label}</option>{/each}
-      </select>
+  <SettingsForm group="停止条件" defs={[tolerance]} {values} {validate} onapply={commit} icons={{ [tolerance.key]: 'balance' }}>
+    {#snippet help()}
+      <SettingHelp title="停止条件" items={[
+        [tolerance.label, describeSetting(tolerance, values)],
+        ['近似 95% 误差', '只衡量抽样波动，无法反映棋力差异或算法偏差。选择持续评估后，可在规则页手动暂停。'],
+      ]}/>
     {/snippet}
-    <SettingsForm defs={[tolerance]} {values} {validate} onapply={commit}/>
-    <p class="section-note">近似 95% 误差只衡量采样波动。持续评估不会自动停止，可以随时暂停。</p>
-  </SettingRow>
-  <div class="section-head">
-    <span class="tone-note">在规则页查看结果</span>
-    <button class="minor" disabled={!raw[profile.enabled]} onclick={() => params.ruleTools.paused[target] = !paused}>
-      <Icon name={paused ? 'play' : 'pause'} size={14}/>{paused ? '继续评估' : '暂停评估'}
+  </SettingsForm>
+  {#if values[tolerance.key]}
+    <p class="tone-note">胜、和、负的近似 95% 抽样误差和近期波动{target === 'heatmap' ? '逐格' : '均'}达标后停止。</p>
+  {/if}
+{/if}
+{#if raw[profile.enabled] && game.room.ratesAllowed}
+  <div class="section-head" in:reveal>
+    <span class="tone-note">{paused ? '已暂停，可在规则页继续' : direct ? '直接预测，不计样本' : '在规则页评估'}</span>
+    <button class="minor" onclick={viewResults}>
+      {target === 'fairness' ? '查看公平性评估' : '查看首步热力图'}<Icon name="arrow" size={14}/>
     </button>
   </div>
 {/if}
-{#if target === 'heatmap'}
-  <p class="panel-note">对称性成立时，对称落点共享结果。模型逐手对弈按格统计。</p>
-{/if}
-
-<style>
-  select { font-size: var(--fs-sm); padding-inline: 8px; max-width: 42%; }
-</style>

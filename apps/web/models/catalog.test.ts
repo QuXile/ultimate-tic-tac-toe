@@ -8,7 +8,15 @@ import { matchesGraph } from './loader';
 
 it('导入模型只提供图接口能表达的内置玩法', () => {
   expect(BUILTIN_PRESETS.filter(supportsModelPreset).map(p => p.id))
-    .toEqual(['standard-default', 'conquest-default', 'scoring-default', 'scoring-cross-balanced']);
+    .toEqual(['standard-default', 'standard-balanced', 'scoring-default', 'scoring-cross-balanced']);
+});
+
+it('两个标准开局共用模型声明，连线数领先不使用标准模型', () => {
+  const model = { id: 'optimized', name: '双头', verified: ['standard-balanced'], experimental: [] };
+  for (const id of ['standard-default', 'standard-balanced']) {
+    expect(resolveModel(modelsFor(presetSettings(id), [model]))?.id).toBe(model.id);
+  }
+  expect(modelsFor(presetSettings('standard-lead'), [model]).available).toEqual([]);
 });
 
 it('仅调整首步时可用模型、排序与验证状态不变，改变映射或结算条件需另行支持，异机读档保留模型选择', () => {

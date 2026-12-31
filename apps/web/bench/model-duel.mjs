@@ -3,19 +3,20 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { buildSync } from 'esbuild';
-import { modelSource } from './engine.mjs';
+import { build } from 'esbuild';
+import { benchmarkLayouts, modelSource } from './engine.mjs';
 import { searchDefines } from '@uttt/core/wasm';
 import { arenaRules } from '../../../packages/core/training/arena.mjs';
 import { pool, workerCount } from '../../../packages/core/training/reference.mjs';
 
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
-function model(root, key) {
+function model(root, key, layouts) {
   if (key === 'mcts' || key === 'minimax') return { id: key };
-  const { dir, entry } = modelSource(resolve(root, key));
+  const { dir, entry, layout } = modelSource(resolve(root, key));
+  layouts[entry.id] = layout;
   if (entry.heads !== 'dual') throw Error('网页对战需要双头模型');
-  return { dir, verified: [], experimental: [], ...entry };
+  return { dir, verified: [], experimental: [], ...entry, backend: layout?.kernel ?? 'onnxruntime-web' };
 }
 
 function summary(pairs, createRng) {
@@ -48,11 +49,13 @@ if (isMainThread) {
   if (!Array.isArray(starts) || (config.workers != null && (!Number.isInteger(config.workers) || config.workers < 1)) || (!level && (!Number.isInteger(ms) || ms < 1)) || !Number.isInteger(games) ||
       !Number.isInteger(start) || start < 0 || games % 2 || games < 2 || start + games / 2 > starts.length)
     throw Error('请提供有效时限或档位、偶数局数和足够的换边起点');
-  const models = [config.model, config.opponent].map(key => model(root, key));
+  const layouts = {};
+  const models = [config.model, config.opponent].map(key => model(root, key, layouts));
   if (models[0].id === models[1].id && config.model !== config.opponent)
     throw Error('两份不同模型共用了模型标识。请用不同的 identifier 导出，避免误用同一权重。');
   const threads = Math.min(config.workers ?? Math.min(8, workerCount()), games / 2);
-  const source = buildSync({
+  const source = (await build({
+    plugins: benchmarkLayouts(layouts),
     stdin: { resolveDir: import.meta.dirname, contents: `
       import { enableSearch } from '../../../packages/core/src/ai/wasm';
       enableSearch();
@@ -63,7 +66,7 @@ if (isMainThread) {
       export { modelLoader } from '../models/loader';
     ` }, platform: 'node', format: 'esm', bundle: true, write: false,
     define: { ...searchDefines, __UTTT_MODELS__: JSON.stringify(models.filter(m => m.dir)) },
-  }).outputFiles[0].contents;
+  })).outputFiles[0].contents;
   const url = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
   const { createRng, AI_LEVELS } = await import(url);
   const presetLevel = AI_LEVELS.find(l => l.label === level);
@@ -79,7 +82,7 @@ if (isMainThread) {
   });
   if (pairs.length !== games / 2) throw Error('对局不完整');
   pairs.sort((x, y) => x.index - y.index);
-  const report = { threads, elapsed: (performance.now() - started) / 1000, ...summary(pairs, createRng) };
+  const report = { threads, backends: models.map(m => m.backend ?? m.id), elapsed: (performance.now() - started) / 1000, ...summary(pairs, createRng) };
   writeFileSync(resolve(out, 'report.json'), JSON.stringify({ ...report, rows: pairs }));
 } else {
   const { url, models, ms, preset, presetLevel } = workerData;
@@ -92,7 +95,7 @@ if (isMainThread) {
   const neural = api.levelSettings(presetLevel ?? STRONGEST, profile, 'dual');
   const runtime = resolve(import.meta.dirname, '../node_modules/onnxruntime-web/dist/ort.wasm.min.mjs');
   const load = modelLoader(pathToFileURL(runtime), id => readFile(resolve(models.find(m => m.id === id).dir, id + '.onnx')));
-  const players = await Promise.all(models.map(async ({ id, dir }, index) => {
+  const players = await Promise.all(models.map(async ({ id, dir, backend }, index) => {
     // 与两席独立的网页线程一样，每个棋手保留自己的 Wasm 搜索树。
     const { mctsSearch, minimaxSearch, neuralSearch } = index ? await import(url + '#other') : api;
     if (!dir && id === 'minimax') return (s, rng, timeLimitMs, cache) => {
@@ -105,6 +108,7 @@ if (isMainThread) {
     if (!dir && id === 'mcts') return (s, rng, timeLimitMs, cache) =>
       mctsSearch(rule, s, { ...api.MCTS_TUNING_DEFAULTS, ...fixed, moveOnly: true, rng, timeLimitMs, cache });
     const predict = await load(id, rule, settings);
+    if ((predict.kernel ?? 'onnxruntime-web') !== backend) throw Error(id + ' 的推理内核与评测配置不一致');
     return (s, rng, timeLimitMs, cache) =>
       neuralSearch(rule, s, predict, { ...neural, limit: neural.visits, rng, timeLimitMs, cache });
   }));

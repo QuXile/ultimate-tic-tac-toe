@@ -53,6 +53,26 @@ it('玩法变化时不能误用专用内核', () => {
   expect(kernelFor(rule.create({ ...scoring, crossWeight: 1 }))).toBe(2);
 });
 
+it('双方成线禁落的经典模拟与逐手更新威胁的通用路径逐样本一致', () => {
+  const variants: Settings[] = [
+    { rows: 5, cols: 5, k: 3 }, { rows: 4, cols: 5, k: 4, routing: 'flipX' },
+    { rows: 5, cols: 5, k: 2, unavailable: 'end' }, { rows: 4, cols: 4, k: 3, ranking: 'territory' },
+    { ...conquest, rows: 5, cols: 5, k: 0, ownership: 'first', banX: 'line', banO: 'line' },
+  ];
+  for (const settings of variants) {
+    const state = rule.create({ ...rule.defaults(), ...settings });
+    const run = (maxPlies?: number) => {
+      const rng = createRng(7201);
+      const result = estimateWinRateMcts(rule, state.grid, state, {
+        budget: { strategy: 'classic', playouts: 512, timeLimitMs: 0 }, rng, maxPlies,
+      });
+      return { ...result, elapsedMs: 0, seed: rng.snapshot() };
+    };
+    // 设置无法触及的深度上限会保留逐手检查截断的通用实现。
+    expect(run()).toEqual(run(state.cells.length + 1));
+  }
+});
+
 it('连续取消已经开始的搜索后，同一实例还能正常运行', () => {
   const s = rule.create(rule.defaults());
   const flag = searchControl.stop = new Int32Array(new SharedArrayBuffer(4));

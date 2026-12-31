@@ -119,7 +119,7 @@ it('单方禁落同样适用于自由选宫，结算保留目标宫', () => {
   expect(rule.view(end, end.grid, []).endReason).toContain('第 3 宫');
 });
 
-it('跨宫计分不参与禁落判定', () => {
+it('宫间计分不参与禁落判定', () => {
   let s = rule.create({ ...scoring, firstBoards: '*', firstCells: '*', crossWeight: 1, banX: 'line', banO: 'line' });
   for (const move of [mv(0, 2), mv(2, 1), mv(1, 0), mv(0, 1), mv(1, 1)]) s = rule.apply(s, s.grid, move);
   expect(s.scores).toEqual([1, 0]);

@@ -3,6 +3,8 @@ import {
   cellIndex,
   decodeMove,
   isTrial,
+  previewPosition,
+  ruleById,
   type Archive,
   type BoardBan,
   type Grid,
@@ -116,7 +118,7 @@ export function hollowAt(ctx: Ctx, level: number): boolean {
   return ctx.trial && level >= ctx.forkAt;
 }
 
-export function boardCells(snap: Snap, allowInput = true): readonly CellView[] {
+export function boardCells(snap: Snap, allowInput = true, highlight = snap.archive.cursor): readonly CellView[] {
   const ctx = ctxOf(snap);
   const { grid, archive, showAhead } = snap;
   const canPlay = allowInput && !ctx.blocked;
@@ -125,7 +127,8 @@ export function boardCells(snap: Snap, allowInput = true): readonly CellView[] {
   for (let board = 0; board < grid.boards; board++) {
     for (let cell = 0; cell < grid.cells; cell++, index++) {
       const level = ctx.placedAt[index];
-      const visible = level !== undefined && (showAhead || level < archive.cursor);
+      // 分析时光标在实着前一手，后续浅色落子从实着之后开始，黄框内始终留空。
+      const visible = level !== undefined && (level < archive.cursor || showAhead && level >= highlight);
       const available = !!ctx.legalAt[index];
       out[index] = {
         board, cell, index,
@@ -133,7 +136,7 @@ export function boardCells(snap: Snap, allowInput = true): readonly CellView[] {
         step: visible ? level + 1 : null,
         hollow: visible && hollowAt(ctx, level),
         ahead: visible && level >= archive.cursor,
-        last: visible && level === archive.cursor - 1,
+        last: level === highlight - 1,
         available, legal: canPlay && available,
       };
     }
@@ -153,6 +156,28 @@ export function boardsOf(snap: Snap): readonly BoardView[] {
     });
   }
   return out;
+}
+
+// 棋谱预览显示落子后，分析显示落子前。黄框始终指向所选的那一手，两个视图都不改实战光标。
+export function boardAt(base: Snap, step: number, mode: 'preview' | 'analysis') {
+  const before = mode === 'analysis';
+  const position = previewPosition(ruleById(base.archive.config.ruleId), base.archive, before ? Math.max(0, step - 1) : step);
+  const snap: Snap = {
+    ...base,
+    archive: position.archive,
+    current: position.current,
+    view: position.view,
+    legal: position.legal,
+    displayOutcome: position.outcome,
+  };
+  return {
+    step,
+    trial: isTrial(snap.archive),
+    current: snap.current,
+    view: snap.view,
+    cells: boardCells(snap, false, step),
+    boards: boardsOf(snap),
+  };
 }
 
 export function reasonFor(snap: Snap, board: number, cell: number): ReturnType<typeof reasonIn> {

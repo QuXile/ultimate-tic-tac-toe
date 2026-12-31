@@ -6,12 +6,15 @@
   import { playerName, saveResultLabel } from '../settings/format';
   import { params } from '../params.svelte';
   import { saves } from './saves.svelte';
+  import { reviewExample } from './reviewExample';
   import SidePanel from '../SidePanel.svelte';
   const count = $derived(saves.metas.length);
   const playing = $derived(saves.metas.filter((meta) => meta.outcomeKind === 'playing').length);
   let search = $state('');
   let searchBox = $state<HTMLInputElement>();
   let result = $state('all');
+  let exampleId = $state('');
+  const example = $derived(saves.metas.find(row => row.id === exampleId));
   let selected = $state.raw(new Set<string>());
   const query = $derived(search.trim().toLowerCase().replace(/x/g, '×'));
   const visible = $derived(saves.metas.filter(meta =>
@@ -29,6 +32,25 @@
     selected = new Set(allSelected ? [] : visible.map(meta => meta.id));
   }
   function clearSelection() { selected = new Set(); }
+
+  function addExample() {
+    try {
+      const id = saves.importGames([reviewExample()]);
+      if (!id) return;
+      exampleId = id;
+      search = '';
+      result = 'all';
+      clearSelection();
+    } catch (error) {
+      params.error('无法导入复盘示例。', String(error));
+    }
+  }
+
+  function openExample() {
+    if (!example || game.shared) return;
+    game.loadSave(example.id);
+    if (saves.activeId === exampleId) params.openPanel('analysis');
+  }
 
   async function onImport(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
@@ -135,7 +157,8 @@
               aria-label={current ? '选择当前对局' : `选择 ${date} 开始的一局`}
               onchange={() => toggleSelect(meta.id)}/>
             <strong>{meta.ruleName}</strong>
-            {#if current}<span class="active">当前</span>{/if}
+            {#if current}<span class="active">当前</span>
+            {:else if meta.id === exampleId}<span class="active">复盘示例</span>{/if}
             <span class="result num">
               {#if meta.outcomeKind === 'win' && meta.winner !== null}
                 <span class="stone"><Mark player={meta.winner}/></span>
@@ -177,11 +200,20 @@
   {/if}
 
   {#snippet actions()}
-    {#if game.shared || count}
+    {#if game.shared}
       <footer class="page-actions tone-note">
-        <Icon name={game.shared ? 'seats' : 'info'} size={16}/>
-        {game.shared ? '仅房主保存。读档会载入副本，全部分支和备注对房间成员可见。共享期间保留当前存档。'
-          : '读档后暂停，继续落子会更新原存档。'}
+        <Icon name="seats" size={16}/>
+        仅房主保存。读档会载入副本，全部分支和备注对房间成员可见。共享期间保留当前存档。
+      </footer>
+    {:else}
+      <footer class="page-actions tone-note example">
+        {#if example && example.id !== saves.activeId}
+          <span>第 41 步，哪一格能保和？<br/>读档后可比较两条分支。</span>
+          <button onclick={openExample} disabled={!!saves.writeError}>读档并分析</button>
+        {:else}
+          <span>{count ? '读档会暂停未结束的对局。继续落子会更新原存档。' : '比较两条分支，找出唯一能保和的落点。'}</span>
+          <button onclick={addExample} title="新增一份标准规则棋谱，保留当前对局">导入复盘示例</button>
+        {/if}
       </footer>
     {/if}
   {/snippet}
@@ -220,6 +252,8 @@
     background: var(--surface-2); border-block: 1px solid var(--line); color: var(--fg-2);
   }
   .selection.picking { background: var(--accent-soft); color: var(--accent-strong); }
+  .selection > :is(button, span), .empty { animation: appear var(--dur) var(--ease); }
+  .search button, .active { animation: icon-in var(--dur) var(--settle); }
   .selection label { margin-right: auto; min-height: 32px; }
   .selection label, .meta { cursor: pointer; }
   input[type='checkbox'] { margin: 0; width: 16px; height: 16px; }
@@ -269,6 +303,8 @@
   .empty button { padding-inline: 12px; background: var(--accent-soft); color: var(--accent-strong); }
   footer { align-items: flex-start; color: var(--fg-2); }
   footer :global(svg) { margin-top: 1px; color: var(--fg-3); }
+  .example { align-items: center; justify-content: space-between; }
+  .example button { background: var(--accent-soft); color: var(--accent-strong); min-height: var(--control-h); padding-inline: 10px; }
   @container (max-width: 386px) {
     time :global(svg), .ops .read :global(svg) { display: none; }
     .ops { gap: 2px; }

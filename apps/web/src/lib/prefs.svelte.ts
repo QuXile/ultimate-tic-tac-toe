@@ -4,7 +4,7 @@ import {
   type AIFactory, type AISeat, type AnyRule, type NamedPreset, type Player, type Seat, type Seats, type Settings,
 } from '@uttt/core';
 import { params } from './params.svelte';
-import { checkedRating, ratingDefaults } from './ai/ratingSettings';
+import { checkedRating, ratingDefaults, savedRating } from './ai/ratingSettings';
 import { readPresets } from './settings/presets';
 import { browserStorage, readValues, record } from './storage';
 
@@ -32,7 +32,8 @@ class Prefs {
   settings = $state.raw<Settings>(gameRule.defaults());
   seats = $state.raw<Seats>(readSeats(gameRule, null));
   presets = $state.raw<Record<string, readonly NamedPreset[]>>({});
-  rating = $state.raw<Settings>(ratingDefaults);
+  // 显示偏好只刷新实际读取它的组件，切换图标无需重新投影全分支的候选表。
+  readonly rating = $state<Settings>({ ...ratingDefaults });
   appSettings = $state.raw<Settings>(appSettingDefaults());
   options = $derived(resolveAppSettings(this.appSettings));
   readonly draft = $derived(validateConfig(gameRule, this.settings, this.seats));
@@ -55,8 +56,8 @@ class Prefs {
     }
     this.settings = this.#validSettings = withDefaults(gameRule.settings(), readValues(saved['settings']));
     this.seats = readSeats(gameRule, saved['seats']);
-    const rating = checkedRating(readValues(saved['rating']));
-    if (rating.ok) this.rating = rating.values;
+    const rating = savedRating(readValues(saved['rating']));
+    if (rating.ok) Object.assign(this.rating, rating.values);
     this.appSettings = normalizeAppSettings(saved as Settings);
     this.dark = saved['dark'] === true;
     this.colorBlind = saved['colorBlind'] === true;
@@ -70,7 +71,7 @@ class Prefs {
   setRating(changes: Settings): void {
     const next = checkedRating({ ...this.rating, ...changes });
     if (!next.ok) return;
-    this.rating = next.values;
+    Object.assign(this.rating, next.values);
     this.save();
   }
 

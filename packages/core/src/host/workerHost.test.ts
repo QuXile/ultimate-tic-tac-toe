@@ -4,6 +4,7 @@ import { scoring } from '../test/game';
 import { refineAnalysis } from '../review';
 import { WorkerAIHost, WorkerEstimateHost, WorkerRatingHost, type WorkerChannel } from './workerHost';
 import { runSearchWorker, type WorkerScope } from './worker';
+import { AIWorkerPool } from './aiWorkerPool';
 
 const ruleId = rule.meta.id;
 const settings = scoring;
@@ -30,6 +31,58 @@ function local(load?: Parameters<typeof runSearchWorker>[1]) {
   };
   return { ruleId, createChannel, channels };
 }
+
+it('房间换用同一线程时隔离棋手搜索树，关闭旧房间不影响新用户', async () => {
+  const env = local();
+  const pool = new AIWorkerPool(1, env.createChannel);
+  const one = pool.host(ruleId), two = pool.host(ruleId);
+  const options = { ...search, aiId: 'mcts', settings: { budget: 'work', iterations: 16384, noteInfo: true } };
+  const reply = (s: typeof state, m: typeof moves[number]) => {
+    const other = rule.apply(s, s.grid, m);
+    return rule.apply(other, s.grid, rule.legal(other, s.grid)[0]!);
+  };
+  const after = reply(state, (await one.request(options).result)!);
+  const next = two.request({ ...options, state: after });
+  one.dispose();
+  expect(env.channels).toHaveLength(1);
+  const moved = await next.result;
+  expect(next.note).not.toContain('沿用');
+  const same = two.request({ ...options, state: reply(after, moved!) });
+  await same.result;
+  expect(same.note).toContain('沿用');
+  two.dispose();
+  expect(env.channels).toHaveLength(0);
+});
+
+it('串行初评即使先解出全部结果，AI 仍完成自己的估算', async () => {
+  const env = local();
+  const config = { ...settings, limit: 2, rows: 2, cols: 2 };
+  const host = new WorkerRatingHost(env, config);
+  try {
+    const initial = rule.create(config);
+    const result = await host.analyze(initial, {
+      method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
+      proofNodes: 10_000, share: 1, stepMs: 0, totalMs: 0,
+    }, 0);
+    expect(result.proved).toBe(result.choices.length);
+    expect(result.units).toBeGreaterThan(0);
+    expect(result.choices.every(c => c.second !== undefined)).toBe(true);
+  } finally { host.dispose(); }
+});
+
+it('等候线程时被取消的房间不会收到别人的回包，也不会堵住后续房间', async () => {
+  const env = local();
+  const pool = new AIWorkerPool(1, env.createChannel);
+  const hosts = Array.from({ length: 3 }, () => pool.host(ruleId));
+  const [a, b, c] = hosts.map(h => h.request({ ...search, aiId: 'mcts' }));
+  b!.cancel();
+  expect(await b!.result).toBeNull();
+  expect(moves).toContainEqual(await a!.result);
+  expect(moves).toContainEqual(await c!.result);
+  expect(env.channels).toHaveLength(1);
+  hosts.forEach(h => h.dispose());
+  expect(env.channels).toHaveLength(0);
+});
 
 it('混合决策同时发出两次搜索，单引擎沿用通道，备注随对应的走法返回', async () => {
   const env = local();
@@ -71,7 +124,10 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
     proofNodes: 1_000, share: 0, stepMs: 0, totalMs: 0,
   } as const;
   await host.prepare(options, true);
-  const proof = await host.analyze(state, options, 0, true);
+  const activity: boolean[] = [];
+  const onEstimating = (active: boolean) => activity.push(active);
+  const proof = await host.analyze(state, options, 0, true, onEstimating);
+  expect(activity).toEqual([]);
   expect(env.channels).toHaveLength(1);
   expect(proof.nodes).toBeGreaterThan(0);
   expect(proof.units).toBe(0);
@@ -84,7 +140,8 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
   expect(env.channels).toHaveLength(2);
   expect(a.choices.map(c => c.id).sort()).toEqual(moves.map(m => m.board * state.grid.cells + m.cell).sort());
   expect(a.choices.every(c => c.weak !== undefined && c.estimate !== undefined && !c.exact)).toBe(true);
-  const b = await host.analyze(state, { ...options, share: .5 }, 0);
+  const b = await host.analyze(state, { ...options, share: .5 }, 0, false, onEstimating);
+  expect(activity.splice(0)).toEqual([true, false]);
   expect(b.choices.map(c => c.id).sort()).toEqual(a.choices.map(c => c.id).sort());
   for (const c of b.choices) expect(c.rates?.reduce((sum, p) => sum + p, 0)).toBeCloseTo(1, 12);
   // 只有一手时不比较损失，但仍需给走完这手后的棋盘提供胜和负。
@@ -92,9 +149,10 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
   const only = await host.analyze(forced, { ...options, proofNodes: 0 }, 0);
   expect(only.choices).toHaveLength(1);
   expect(only.choices[0]!.rates).toHaveLength(3);
-  const task = host.analyze(state, options, 0);
+  const task = host.analyze(state, options, 0, false, onEstimating);
   host.dispose();
   await expect(task).rejects.toThrow('已取消');
+  expect(activity).toEqual([true, false]);
   expect(env.channels).toHaveLength(0);
 });
 
@@ -126,6 +184,36 @@ it('评级仅在通道冷启动时预热，空闲回收后在下一手计时前�
   } finally {
     host.dispose();
     vi.useRealTimers();
+  }
+});
+
+it.each([true, false])('暂停后沿用已保存的求解路径，取消的串行初评不再启动估算，共享内存 %s', async shared => {
+  vi.stubGlobal('crossOriginIsolated', shared);
+  const env = local(), host = new WorkerRatingHost(env, settings);
+  const options = {
+    method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
+    proofNodes: 1_000, share: .5, stepMs: 50, totalMs: 0,
+  } as const;
+  try {
+    const seed = { id: moves[0]!.board * state.grid.cells + moves[0]!.cell, low: 0, high: 1 };
+    await host.extend(state, seed, 'steps', 5);
+    const solver = env.channels[0];
+    const old = host.analyze(state, options, 50);
+    host.cancel();
+    await expect(old).rejects.toThrow('已取消');
+    await host.prepare(options, true);
+    expect(env.channels).toHaveLength(1);
+    expect(env.channels[0] === solver).toBe(shared);
+    const send = vi.spyOn(env.channels[0]!, 'send');
+    await host.extend(state, seed, 'steps', 5);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ request: { candidate: { trail: expect.any(Uint8Array) } } });
+    const result = await host.analyze(state, options, 0);
+    expect(result.proofStop).toBe('nodes');
+    expect(result.estimateMs).toBeGreaterThanOrEqual(0);
+    expect(result.proofMs).toBeGreaterThanOrEqual(0);
+  } finally {
+    host.dispose();
+    vi.unstubAllGlobals();
   }
 });
 

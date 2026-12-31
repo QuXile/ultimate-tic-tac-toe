@@ -100,6 +100,11 @@ def export(job, data, net, details):
                  architecture=f'{spec["arch"]} · {spec["depth"]} 层 · {spec["width"]} 维',
                  training=f'{cfg["model"]} 第 {details["epoch"]} 轮', calibration=info,
                  parameters=sum(p.numel() for p in net.parameters()))
+    # 候选换边测试使用与随包版本相同的内核。网页导入外部模型仍只读取 ONNX。
+    index = layouts(dest, [entry])
+    if index:
+        write(path / "layout.json", index)
+        result["layoutSha256"] = sha(path / "layout.json")
     write(dest / "manifest.json", {"graph": 1, "models": [entry]})
     write(path / "metrics.json", dict(details, **result))
     return dict(result, model=model, sha256=entry["sha256"])

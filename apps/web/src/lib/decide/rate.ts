@@ -1,12 +1,15 @@
 import {
-  type Assessment, type RatingCandidate, type Settings, type Probabilities, type Outcome,
-  asBoardId, asCellId, describeMove, drawRateOf, emptyTally, fairnessRates, formatCount, formatElapsed, formatMargin, formatPercent1, percent1, winRateOf,
+  afterMove, mergeDistance, optimalDistance, type Assessment, type RatingCandidate, type RatedStep, type Settings, type Probabilities, type Outcome,
+  byEstimate, describeMove, drawRateOf, emptyTally, fairnessRates, formatCount, formatElapsed, formatMargin, formatPercent1, percent1, winRateOf,
   type FairnessTally, type ModelPrediction, type Player, type WinRateBudget,
 } from '@uttt/core';
 import type { AnalysisSnapshot } from '../ai/fairness';
-import { distanceLabel, distanceNote, separateLength } from './distance';
+import { tempoMark } from '../match/marks';
+import { MIN_OPENING_SAMPLES } from './opening';
+import { distanceCode, distanceLabel, distanceNote, separateLength } from './distance';
 import { playerName } from '../settings/format';
-import { ctxOf, hollowAt, type Snap } from './snap';
+import { hasSteps } from '../ai/ratingSettings';
+import { ctxOf, type Snap } from './snap';
 
 export function percentages(estimate: FairnessTally | ModelPrediction) {
   return {
@@ -30,14 +33,21 @@ export interface WinRateView {
   p0: number;
   p1: number;
   draws: number;
-  alternateProof?: boolean;
-  source: 'estimate' | 'proved' | 'end' | 'missing' | 'hidden';
+  proof?: string;
+  source: 'estimate' | 'adjusted' | 'proved' | 'bound' | 'end' | 'missing' | 'hidden';
+  /** 和棋平分时，两方按百分制展示，draws 不再单列。 */
+  split?: boolean;
+  /** 局面的确切剩余步数。胜方列用 W，和棋列用 D，长列表留给详情。 */
+  ending?: { winner: Player | null; code: string; label: string };
+  verdict?: string;
+  /** 无可显示的胜率时，按先、后手保留已证结果或界限，不给图表填概率。 */
+  proofOnly?: readonly [string, string];
   label: string;
   title: string;
 }
 
 export function rateUnderline(view: Partial<WinRateView> | null) {
-  if (view?.alternateProof) return 'rate-alternate';
+  if (view?.ready && view.proof) return 'rate-alternate';
   return view?.source === 'proved' || view?.source === 'end' ? 'rate-certain' : '';
 }
 
@@ -49,7 +59,19 @@ function read([x, draw, o]: Probabilities) {
   return { p0: percent1(x), draws: percent1(draw), p1: percent1(o) };
 }
 
-function describe(rates: Probabilities) {
+// 折算和棋后，按落子方的已证得分范围修正。单列和棋时保留原始概率。
+function displayed(rates: Probabilities, split: boolean, player: Player, low = 0, high = 1) {
+  if (!split) return { ...read(rates), adjusted: false };
+  const score = rates[player * 2]! + rates[1] / 2;
+  const bounded = Math.max(low, Math.min(high, score));
+  const adjusted = Math.abs(bounded - score) > 1e-10;
+  // 未修正时始终从先手原始分量舍入，避免反向相减使边界值相差 0.1 个百分点。
+  const firstScore = adjusted ? (player === 0 ? bounded : 1 - bounded) : rates[0] + rates[1] / 2;
+  const first = Math.round(firstScore * 1000);
+  return { p0: first / 10, p1: (1000 - first) / 10, draws: 0, adjusted };
+}
+
+export function probabilityText(rates: Probabilities) {
   const { p0, draws, p1 } = read(rates);
   return `先手胜 ${p0.toFixed(1)}% · 和 ${draws.toFixed(1)}% · 后手胜 ${p1.toFixed(1)}%`;
 }
@@ -64,67 +86,167 @@ function empty(label: string, hidden = true): WinRateView {
   return { ready: false, p0: 0, p1: 0, draws: 0, source: hidden ? 'hidden' : 'missing', label, title: label };
 }
 
-function reading(c: RatingCandidate | undefined, player: Player, preferProof: boolean, opening?: string): WinRateView {
+export function candidateRate(c: RatingCandidate | undefined, player: Player, settings: Settings, opening?: string): WinRateView {
+  if (settings['rates'] === false) return empty('胜率已关闭');
   if (!c) return empty('尚未分析', false);
-  const proof = c.exact ? certain(c.low, player) : undefined;
-  const useProof = proof && (preferProof || !c.rates);
-  const rates = useProof ? proof : c.rates;
-  const bound = !proof && (c.low === .5 || c.high === .5)
-    ? (c.propagated ? '反推已证' : '已证') + (opening ? ' · 开局' : ' · 此着') + (player ? '后手' : '先手') + (c.low === .5 ? '至少和' : '至多和') : '';
-  if (!rates) return empty(bound || '未完成一轮估算', false);
-  const played = Number(!opening);
-  const distance = distanceLabel(c.steps, played);
-  const proven = proof && (c.propagated ? '反推已证' : '已证') + ' · ' +
-    (proof[1] ? '必和' : proof[0] ? '先手必胜' : '后手必胜') + (distance ? ' · ' + (separateLength(c.steps) ? distance : '还需 ' + distance) : '');
-  const estimate = c.rawRates ? '已校准' : c.first !== undefined && c.second === undefined ? '一次复查' : c.estimate === undefined && c.weak !== undefined ? '仅初看' : 'AI 估计';
-  const label = useProof ? proven! : estimate + (proof ? ' · 另有证明' : '');
-  const title = [
-    opening && '开局首选 · ' + opening, proven, proof && distanceNote(c.steps, played),
-    c.rates && estimate + ' · ' + describe(c.rates),
-    c.rawRates && '原始模拟 · ' + describe(c.rawRates),
-    bound && bound + '，胜率仍为估计。',
-  ].filter(Boolean).join('\n');
-  return { ready: true, source: useProof ? 'proved' : 'estimate', alternateProof: !!proof && !useProof, label, title, ...read(rates) };
+  const distances = hasSteps(settings);
+  const split = settings['splitDraw'] !== false;
+  const precise = settings['exactRates'] !== false;
+  const proof = c.exact && c.low === c.high ? certain(c.low, player) : undefined;
+  // 搜索开始时的基准只用于识别妙手，不能显示为最新估算。
+  const ai = c.estimate === undefined && c.weak !== undefined ? undefined : c.rates;
+  const verdict = proof ? proof[1] ? '必和' : proof[0] ? '先手必胜' : '后手必胜'
+    : c.low === .5 || c.high === .5 ? (player ? '后手' : '先手') + (c.low === .5 ? '至少和' : '至多和') : undefined;
+  const bound = !proof && verdict
+    ? (c.propagated ? '反推已证' : '已证') + (opening === undefined ? ' · 此着' : opening ? ' · 开局' : ' · ') + verdict : '';
+  if (!ai && bound) {
+    const firstSafe = (c.low === .5) === (player === 0);
+    return { ...empty(bound), source: 'bound', verdict, proofOnly: firstSafe ? ['至少和', '至多和'] : ['至多和', '至少和'] };
+  }
+  const played = Number(opening === undefined);
+  const distance = distances && (typeof c.steps !== 'number' || c.steps > played) && distanceLabel(c.steps, played);
+  const winner: Player | null = !proof || proof[1] ? null : proof[0] ? 0 : 1;
+  const code = proof && distance ? distanceCode(proof[1] ? .5 : 1, c.steps, played) : '';
+  // 仍有上下界时，保留胜率数字和详细说明。不能把区间标成唯一剩余步数。
+  const ending = code && distance && code.length <= 6 && (winner === null || typeof c.steps === 'number')
+    ? { winner, code, label: distance } : undefined;
+  const proven = proof && (c.propagated ? '反推已证' : '已证') + ' · ' + verdict +
+    (code ? ' ' + code : '') + (distance && (!code || typeof c.steps !== 'number')
+      ? ' · ' + (separateLength(c.steps) ? distance : '还需 ' + distance) : '');
+  const label = c.rawRates ? 'AI 估计（已校准）' : 'AI 估计';
+  const prediction = ai && [opening, label + ' · ' + probabilityText(ai)].filter(Boolean).join('\n');
+  const evidence = [proven || bound, proof && distances && distanceNote(c.steps, played)].filter(Boolean).join('\n');
+  if (precise && proof && proven) {
+    const { p0, p1, draws } = displayed(proof, split, player);
+    return { ready: true, source: 'proved', label: proven, title: [evidence, prediction].filter(Boolean).join('\n'), p0, p1, draws, split, ending, verdict };
+  }
+  if (!ai) {
+    if (!proof || !proven) return empty('未完成一轮估算', false);
+    return { ...empty(proven), source: 'proved', title: evidence, verdict,
+      proofOnly: proof[1] ? ['必和', '必和'] : proof[0] ? ['必胜', '必负'] : ['必负', '必胜'] };
+  }
+  const { p0, p1, draws, adjusted } = displayed(ai, split, player, precise ? c.low : 0, precise ? c.high : 1);
+  const summary = adjusted ? '按已证界限修正' : label;
+  const title = [split && (adjusted ? summary + ' · ' : '') + '和棋平分 · 先手 ' + p0.toFixed(1) + '% · 后手 ' + p1.toFixed(1) + '%',
+    prediction, evidence].filter(Boolean).join('\n');
+  return { ready: true, source: adjusted ? 'adjusted' : 'estimate', proof: proven || bound || undefined,
+    label: summary, title, p0, p1, draws, split, verdict };
 }
 
 export function recommendation(choices?: readonly Assessment[]) {
   const first = choices?.[0];
-  return choices?.find(c => c.tempo || c.grade === 'best') ?? (first?.reason === 'incomplete' ? undefined : first);
+  if (!first) return;
+  const proved = choices?.find(c => c.tempo) ?? choices?.find(c => c.grade === 'best');
+  if (proved) return proved;
+  if (first.reason === 'incomplete') return;
+  if (!first.ai?.unstable) return first;
+  // 仅在受证明约束的排序完全并列时，优先复核更稳定的同分候选。
+  return choices?.find(c => c.ai && !c.ai.unstable && ties(c, first)) ?? first;
+}
+
+function ties(a: Assessment, b: Assessment) {
+  return a.actual.score === b.actual.score && a.actual.low === b.actual.low && a.actual.high === b.actual.high &&
+    a.actual.estimate === b.actual.estimate;
+}
+
+// 确切并列、同轮估分相同、最快胜或最长抵抗各自比较。暂选只指当前推荐的那一着。
+export function sharesPick(choice: Assessment, pick?: Assessment) {
+  if (!pick) return false;
+  if (pick.tempo) return choice.tempo === pick.tempo;
+  if (pick.grade === 'best' || pick.grade === 'equal')
+    return choice.grade === pick.grade && choice.exact === pick.exact;
+  return choice.actual.id === pick.actual.id || !!pick.ai && !!choice.ai && !choice.ai.unstable && ties(choice, pick);
+}
+
+export function pickLabel(pick: Assessment, settings?: Settings) {
+  if (tempoMark(pick, settings))
+    return pick.tempo === 'fastest' ? '最快胜' : '最长抵抗';
+  if (pick.grade === 'forced') return '唯一合法着';
+  if (pick.grade === 'equal') return pick.reason === 'symmetric' ? '对称等价' : '同结果';
+  return pick.exact ? '最佳' : pick.ai && !pick.ai.unstable ? '推荐' : '暂选';
+}
+
+// 当前局面的 AI 估分取本轮首选，证明则覆盖所有候选。单一胜着就能证胜，证负必须排除所有应手。
+function aggregate(choices: readonly Assessment[]) {
+  const best = choices.reduce((a, b) => byEstimate(a, b) <= 0 ? a : b).actual;
+  const moves = choices.map(row => row.actual);
+  const low = Math.max(...moves.map(c => c.low));
+  const high = Math.max(...moves.map(c => c.high));
+  const steps = low === high ? optimalDistance(moves, low) : undefined;
+  const propagated = low > 0 && !moves.some(c => c.low === low && !c.propagated) ||
+    high < 1 && moves.some(c => c.propagated) ||
+    steps !== undefined && moves.some(c => c.propagated && c.high >= low);
+  return { ...best, low, high, exact: low === high, steps, propagated };
+}
+
+export function positionRate(choices: readonly Assessment[], player: Player, settings: Settings): WinRateView {
+  return candidateRate(choices.length ? aggregate(choices) : undefined, player, settings, '');
+}
+
+// 同一个局面既是上一步的实着之后，也是下一步的全部候选之前。只合并可见的直接读数，不写回评级。
+function playedRate(previous: RatingCandidate | undefined, player: Player, replies: readonly Assessment[] | undefined, settings: Settings) {
+  if (!replies?.length) return candidateRate(previous, player, settings);
+  if (!previous) return positionRate(replies, player === 0 ? 1 : 0, settings);
+  const next = aggregate(replies);
+  const low = Math.max(previous.low, 1 - next.high);
+  const high = Math.min(previous.high, 1 - next.low);
+  if (low > high) return candidateRate(previous, player, settings);
+  const steps = mergeDistance(previous.steps, afterMove(next.steps));
+  const amended = low > previous.low || high < previous.high || steps !== previous.steps;
+  const fallback = !previous.rates || previous.estimate === undefined && previous.weak !== undefined;
+  const base = fallback ? next : previous;
+  return candidateRate({ ...base, low, high, exact: low === high, steps,
+    propagated: previous.propagated || amended && next.propagated }, player, settings);
 }
 
 export function rateSeries(snap: Snap, moves: readonly (RatingCandidate | undefined)[], opening: readonly Assessment[] | undefined,
-    outcome: Outcome | null, settings: Settings): WinRateView[] {
+    outcome: Outcome | null, settings: Settings, through = Infinity, entries?: readonly (RatedStep | undefined)[]): WinRateView[] {
+  if (settings['rates'] === false) return [];
   const ctx = ctxOf(snap);
-  const prefer = !!settings['preferProof'];
   return Array.from({ length: ctx.branchLength + 1 }, (_, step) => {
     if (snap.run === 'idle') return empty('开局后显示');
-    if (!settings['trialRates'] && hollowAt(ctx, step - 1)) return empty('推演胜率已隐藏');
+    if (step > through) return empty('联机实战只显示回看位置及之前的胜率');
     if (step === ctx.branchLength && outcome && outcome.kind !== 'aborted') {
       const rates = certain(outcome.kind === 'draw' ? .5 : 1, outcome.kind === 'win' ? outcome.winner : 0);
-      const label = '终局 · ' + (rates[1] ? '和棋' : rates[0] ? '先手胜' : '后手胜');
-      return { ready: true, source: 'end', ...read(rates), label, title: label };
+      const verdict = rates[1] ? '和棋' : rates[0] ? '先手胜' : '后手胜';
+      const label = '终局 · ' + verdict;
+      const split = settings['splitDraw'] !== false;
+      const { p0, p1, draws } = displayed(rates, split, 0);
+      return { ready: true, source: 'end', split, p0, p1, draws, label, title: label, verdict };
     }
-    if (step) return reading(moves[step - 1], ctx.path[step - 1]!.player, prefer);
-    const best = recommendation(opening)?.actual;
-    if (!best || !opening) return empty('尚未分析', false);
-    const low = Math.max(...opening.map(c => c.actual.low));
-    const high = Math.max(...opening.map(c => c.actual.high));
-    const cells = snap.grid.cells;
-    const move = describeMove({ board: asBoardId(Math.floor(best.id / cells)), cell: asCellId(best.id % cells) });
-    // 开局胜率属于整个局面。最佳着法已证时，胜负和仍可能未知。
-    const root = low === best.low && high === best.high ? best : { ...best, low, high, exact: low === high, steps: undefined };
-    return reading(root, 0, prefer, move);
+    if (step) return playedRate(moves[step - 1], ctx.path[step - 1]!.player, step < through ? entries?.[step]?.choices : undefined, settings);
+    if (!opening?.length) return empty('尚未分析', false);
+    // 房间可单独开放胜率。开局读数不能在悬浮提示中透露推荐落点。
+    return candidateRate(aggregate(opening), 0, settings, '开局预测');
   });
 }
 
+/** 同一分支只有光标变化时，各手的胜率、悬浮说明和隐藏状态不变。 */
+export function branchRates() {
+  let cached: WinRateView[] = [];
+  let previous: readonly unknown[] = [];
+  return (...args: Parameters<typeof rateSeries>) => {
+    const [snap, moves, opening, outcome, settings, through, entries] = args;
+    const { path, trial, forkAt } = ctxOf(snap);
+    const key = [path, trial, forkAt, snap.run === 'idle', moves, opening, through,
+      outcome?.kind, outcome?.kind === 'win' && outcome.winner,
+      entries, settings['rates'], settings['exactRates'], settings['splitDraw'], hasSteps(settings)];
+    if (key.some((value, i) => value !== previous[i])) {
+      cached = rateSeries(...args);
+      previous = key;
+    }
+    return cached;
+  };
+}
+
 export function precision(n: number, halfWidth: number) {
-  if (n < 30) return '样本较少，结果可能大幅变化';
+  if (n < MIN_OPENING_SAMPLES) return '样本较少，结果可能大幅变化';
   return '近似 95% 抽样误差 ' + formatMargin(halfWidth);
 }
 
 function comparison({ wins, playouts }: FairnessTally) {
   const difference = wins[0] - wins[1];
-  if (playouts < 30) return { text: '样本较少，暂不比较双方。' };
+  if (playouts < MIN_OPENING_SAMPLES) return { text: '样本较少，暂不比较双方。' };
   if (!difference) return { text: '双方胜率持平。' };
   const gap = percent1(Math.abs(difference) / playouts);
   if (gap === 0) return { text: '双方胜率相差不到 0.1 个百分点。' };

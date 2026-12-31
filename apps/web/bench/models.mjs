@@ -4,14 +4,14 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { Worker } from 'node:worker_threads';
-import { buildSync } from 'esbuild';
-import { modelSource } from './engine.mjs';
+import { build } from 'esbuild';
+import { benchmarkLayouts, modelSource } from './engine.mjs';
 import { searchDefines } from '@uttt/core/wasm';
 
 if (!process.argv[2]) throw Error('请指定模型评估输出目录，例如 pnpm bench:model data/standard/models/candidate-001');
 const dir = resolve(process.argv[2]);
 const output = process.argv[3] && resolve(process.argv[3], 'report.json');
-const { asset, builtin, dir: modelRoot } = modelSource(dir);
+const { asset, builtin, layout, dir: modelRoot } = modelSource(dir);
 process.chdir(resolve(import.meta.dirname, '..'));
 process.env.UTTT_MODELS_DIR = modelRoot;
 const { modelDir, define } = await import('../models/build.ts');
@@ -24,15 +24,16 @@ const own = resolve(dir, 'parity.json');
 const path = !existsSync(own) && asset.config.checkpoint ? resolve(dir, '../../..', asset.config.checkpoint, 'parity.json') : own;
 const cases = JSON.parse(readFileSync(path, 'utf8'));
 
-function bundle(platform, entry) {
+async function bundle(platform, entry) {
   const contents = 'import { measure } from "./measure.mjs";\n' + entry;
-  return buildSync({
+  return (await build({
+    plugins: benchmarkLayouts({ [model]: layout }),
     stdin: { contents, resolveDir: import.meta.dirname }, platform, bundle: true, write: false,
     format: 'esm', minify: true, define: { ...searchDefines, ...define, 'import.meta.env.DEV': 'false' },
-  }).outputFiles[0].text;
+  })).outputFiles[0].text;
 }
 
-const source = bundle('node', `
+const source = await bundle('node', `
   import { readFile } from 'node:fs/promises';
   import { resolve } from 'node:path';
   import { pathToFileURL } from 'node:url';
@@ -50,7 +51,7 @@ const [room] = await once(worker, 'message');
 await worker.terminate();
 console.log('房间线程', room);
 
-const web = bundle('browser', `
+const web = await bundle('browser', `
   import { loadModel } from '../src/workers/models';
   const { model, cases } = await (await fetch('/positions')).json();
   try { postMessage(await measure(loadModel, model, cases)); }
@@ -81,7 +82,10 @@ const server = createServer(async (req, res) => {
       userAgent: req.headers['user-agent'], room, browser };
     console.log(JSON.stringify(report));
     const mismatch = p => Math.max(p.originalMax, p.rotatedMax, p.d4Difference) > 1e-4;
-    if (cases.length && [room, browser].some(({ parity: p }) => mismatch(p) || p.policy && mismatch(p.policy))) {
+    if ([room, browser].some(r => r.backend !== (layout?.kernel ?? 'onnxruntime-web'))) {
+      console.error('推理内核与评测配置不一致');
+      process.exitCode = 1;
+    } else if (cases.length && [room, browser].some(({ parity: p }) => mismatch(p) || p.policy && mismatch(p.policy))) {
       process.exitCode = 1;
     } else if (output) writeFileSync(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   } else res.writeHead(404).end();

@@ -115,7 +115,7 @@ class Game {
           params.clearNoteBanner();
         }
         if (!this.room.ratesAllowed) {
-          if (params.detail?.name === 'fairness') params.detail = null;
+          params.forgetDetail('fairness');
           params.ruleTools.mapRequested = false;
         }
         const text = requestNotice(previous, view, this.room.id, Date.now());
@@ -310,8 +310,12 @@ class Game {
   get projection() { return this.#model.projection; }
   get cells() { return this.#model.cells; }
   get boards() { return this.#model.boards; }
+  get previewStep() { return this.#model.previewStep; }
   get previewBoard() { return this.#model.previewBoard; }
-  showBoardPreview(step: number): void { this.#model.showBoardPreview(step); }
+  get dragStep() { return this.#model.dragStep; }
+  set dragStep(step: number | null) { this.#model.dragStep = step; }
+  hoverStep(step: number | null): void { this.#model.hoverStep(step); }
+  previewMatch(step: number | null): void { this.#model.locatorStep = step; }
   clearBoardPreview(): void { this.#model.clearBoardPreview(); }
 
   readonly rows = $derived(historyRows(this.projection));
@@ -327,7 +331,8 @@ class Game {
 
 
   readonly clock = $derived(clockView(this.snap));
-  get liveArchive(): Archive { return this.#model.frame!.live; }
+  get live(): SessionProgress { return this.#model.frame!.live; }
+  get liveArchive(): Archive { return this.live.archive; }
   get liveTrial(): boolean { return isTrial(this.liveArchive); }
   get speculating(): boolean { return isTrial(this.archive); }
 
@@ -351,7 +356,7 @@ class Game {
 
 
   play(board: number, cell: number): void {
-    if (this.room.locked || this.previewBoard || params.confirm) return;
+    if (params.analyzing || this.room.locked || this.previewStep !== null || params.confirm) return;
     const reason = reasonFor(this.projection, board, cell);
     if (reason.kind !== 'ok') return params.notice(reason.message, reason.detail);
     const player = this.projection.current;
@@ -401,6 +406,35 @@ class Game {
       confirmLabel: vote ? '申请分支落子' : '新建分支并落子', run: () => {
         if (!this.reviewing || before !== this.turnKey) return params.warn('棋局已变化，请重新选择。');
         this.#edit(edit);
+      },
+    });
+  }
+
+  askTrialMove(step: number, id: number, onEntered: () => void): void {
+    const branch = this.branchName, cells = this.projection.grid.cells;
+    const board = Math.floor(id / cells), cell = id % cells;
+    const edit = { action: 'trialMove', branch, at: step - 1, board, cell } as const;
+    const decision = this.#decision(edit);
+    if (typeof decision === 'string') return params.warn(decision);
+    const before = this.turnKey, revision = this.room.view?.revision, save = saves.activeId;
+    const line = branchMoves(this.archive).slice(0, step);
+    const vote = decision.voters.length > 0;
+    params.ask({
+      player: this.rows[step - 1]!.player, title: '试走这一步？', severity: 'notice',
+      message: `分支 ${branch} · 第 ${step} 步改走第 ${board + 1} 宫第 ${cell + 1} 格。\n` +
+        '在临时分支继续试走，退出推演时删除，原棋谱保留。' +
+        (this.shared ? '推演全员可见。' : '') + (vote ? '须经相关成员同意。' : ''),
+      confirmLabel: vote ? '申请推演' : '进入推演', run: () => {
+        const moves = branchMoves(this.archive);
+        if (before !== this.turnKey || save !== saves.activeId || revision !== this.room.view?.revision ||
+            line.some((move, i) => moves[i] !== move) || !this.canSpeculate || this.liveTrial)
+          return params.warn('棋局已变化，请重新选择。');
+        void this.#act(edit).then(ok => {
+          if (!ok) return;
+          params.clearNoteBanner();
+          params.closePanel();
+          if (!this.shared && this.liveTrial) onEntered();
+        });
       },
     });
   }
@@ -529,6 +563,7 @@ class Game {
   #view(name: string, step: number): void {
     const length = branchLength(this.liveArchive, name);
     if (!Number.isInteger(step) || step < 0 || step > length) return;
+    this.clearBoardPreview();
     this.#review = reviewAt(this.liveArchive, name, step);
     const session = this.#session;
     if (session && !this.#review.branch && step !== this.liveArchive.cursor) {
@@ -539,15 +574,22 @@ class Game {
     }
   }
 
+  #reselected = $state(0);
+  get reselected() { return this.#reselected; }
+
   setPosition(k: number): void {
-    this.#view(this.branchName, k);
+    // 再点当前手是确认实着。只清除临时预览和候选对照，无需重建棋局投影或重排分析。
+    if (k === this.track.cursor) {
+      this.clearBoardPreview();
+      this.#reselected++;
+    } else this.#view(this.branchName, k);
     this.#showNoteForStep(this.track.cursor);
   }
 
   #showNoteForStep(step: number): void {
-    const row = prefs.options.showNoteBanner && step > 0 ? this.rows.find(item => item.step === step) : null;
+    const row = prefs.options.showNoteBanner && step > 0 ? this.rows[step - 1] : null;
     if (row?.note) params.noteBanner(this.branchName, row.step, row.player, row.note);
-    else params.clearNoteBanner();
+    else if (params.banner?.step) params.dismiss();
   }
 
   #showNoteForNewMove(previous: Archive, archive: Archive): void {
@@ -565,16 +607,20 @@ class Game {
     return this.otherBranch || this.track.cursor < this.track.max;
   }
 
+  get liveLabel(): string {
+    if (!this.otherBranch) return '回到最新一步';
+    return this.liveTrial ? '回到推演末尾' : '回到实战末尾';
+  }
+
   goLive(): void {
     if (this.otherBranch) this.viewBranch(this.liveArchive.branch);
     else this.setPosition(this.track.max);
   }
 
-  viewBranch(name: string): void {
+  viewBranch(name: string, step = branchLength(this.liveArchive, name)): void {
     if (name === this.branchName) return;
-    this.clearBoardPreview();
-    params.clearNoteBanner();
-    this.#view(name, branchLength(this.liveArchive, name));
+    this.#view(name, step);
+    this.#showNoteForStep(this.track.cursor);
   }
 
   #fork(trial: boolean): HistoryCommand {
@@ -640,7 +686,7 @@ class Game {
     return this.rule.ais.find(ai => ai.id === id)?.name ?? 'AI';
   }
 
-  setSeat(target: Player, seat: Seat): void {
+  setSeat(target: Player, seat: Seat, onApplied?: () => void): void | Promise<boolean> {
     if (!this.seatsEditable) {
       params.warn('请先退出推演或回到最新一步，再修改座位。');
       return;
@@ -648,8 +694,13 @@ class Game {
     if (this.seatAccess.disabled) return;
     const issue = seatIssue(seat, this.seatModels);
     if (issue) return params.warn(issue + '。');
+    const apply = async (replace?: number) => {
+      const ok = await this.#act({ action: 'seat', player: target, seat, ...(replace === undefined ? {} : { replace }) });
+      if (ok) onApplied?.();
+      return ok;
+    };
     const holder = this.room.occupant(target);
-    if (!holder) return void this.#act({ action: 'seat', player: target, seat });
+    if (!holder) return apply();
     if (seat.kind !== 'ai') return;
     const who = holder.id === this.room.id ? '你' : `「${holder.name}」`;
     params.ask({
@@ -657,14 +708,12 @@ class Game {
       title: `由 ${this.seatLabel(target, seat)} 接手这个座位？`,
       message: `${who}将转到观战席。对局会暂停，棋盘和棋谱保留。`,
       confirmLabel: '切换为 AI',
-      run: () => void this.#act({ action: 'seat', player: target, seat, replace: holder.id }),
+      run: () => void apply(holder.id),
     });
   }
 
   async setNote(step: number, text: string): Promise<boolean> {
-    if (this.room.guest || !await this.#act({ action: 'note', branch: this.branchName, step, text })) return false;
-    if (params.banner?.step === step) this.#showNoteForStep(step);
-    return true;
+    return !this.room.guest && this.#act({ action: 'note', branch: this.branchName, step, text });
   }
 
   resetBoard(): void {
@@ -761,7 +810,8 @@ class Game {
 
     const moves = activeOf(result.archive);
     const name = ruleName(result.archive.config.settings);
-    params.notice(`已载入「${name}」，共 ${moves} 步。对局已暂停，继续落子会更新这份存档。`);
+    const status = this.live.outcome ? '对局已结束，可回看棋谱。' : '对局已暂停，继续落子会更新这份存档。';
+    params.notice(`已载入「${name}」，共 ${moves} 步。${status}`);
   }
 
   deleteSelected(ids: readonly string[]): void {
@@ -868,11 +918,8 @@ class Game {
     const frame = tableFrame(current, this.#review.cursor, this.#review.branch);
     const previous = reset ? null : this.#model.frame?.base.archive;
     const archive = frame.base.archive;
-    const tip = params.banner;
-    if (tip?.step && (!prefs.options.showNoteBanner || tip.branch !== archive.branch || tip.step > activeOf(archive))) {
-      params.clearNoteBanner();
-    }
     this.#model.publish(frame, this.shared ? this.#receivedAt : Date.now());
+    if (params.banner?.step || params.reading?.step) params.syncNotes(archive.branch, this.rows);
     if (previous) this.#showNoteForNewMove(previous, archive);
   }
 

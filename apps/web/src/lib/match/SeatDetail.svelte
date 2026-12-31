@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { GRADE_NAMES, METRICS, metricCounts, scoring, resourcesFor, formatElapsed, type Player, type Seat } from '@uttt/core';
+  import { METRICS, metricCounts, scoring, resourcesFor, formatElapsed, type Player, type Seat } from '@uttt/core';
   import { choiceSummary } from '../ai/library';
   import { game } from '../game.svelte';
+  import { prefs } from '../prefs.svelte';
+  import { params } from '../params.svelte';
   import { ratings } from '../ai/ratings.svelte';
-  import RatingMark from './RatingMark.svelte';
+  import RatingStats from './RatingStats.svelte';
   import Icon from '../Icon.svelte';
   import SeatBadge from './SeatBadge.svelte';
   import { activeSettings, describeAi } from '../settings/presets';
@@ -43,6 +45,7 @@
   <Mark {player} inline/>
   <strong>{game.seatLabel(player, seat)}</strong>
   <SeatBadge {seat} {holder} detail/>
+  <button class="minor" onclick={() => params.editAi(player)}>座位设置<Icon name="adjust" size={14}/></button>
 </div>
 {#if ai}
   <p>{ai.description}</p>
@@ -58,7 +61,7 @@
     <b>{moves.length}{game.reviewing ? ' / ' + hands : ''} 步</b>
   </div>
   <div><small>累计用时</small><b>{times.length ? formatElapsed(total) : '—'}</b></div>
-  <div><small>平均每步</small><b>{times.length ? formatElapsed(total / times.length) : '—'}</b></div>
+  <div><small>{times.length && times.length < moves.length ? '平均（' + times.length + ' 步）' : '平均每步'}</small><b>{times.length ? formatElapsed(total / times.length) : '—'}</b></div>
 </div>
 <dl>
   {#if parts.length}
@@ -68,10 +71,10 @@
       <dt>{METRICS[metric]}</dt><dd>{count} × {current.goals[key]} 分 = {count * current.goals[key]} 分</dd>
     {/each}
   {/if}
-  {#if !game.goals.localWeight}<dt>宫内线数</dt><dd>{current.local[player]} 条</dd>{/if}
-  {#if game.goals.crossK && !game.goals.crossWeight}<dt>跨宫线数</dt><dd>{current.spanning[player]} 条</dd>{/if}
+  {#if !game.goals.localWeight}<dt>{METRICS.local}</dt><dd>{current.local[player]} 条</dd>{/if}
+  {#if game.goals.crossK && !game.goals.crossWeight}<dt>{METRICS.cross}</dt><dd>{current.spanning[player]} 条</dd>{/if}
   {#if !game.goals.macroWeight && game.goals.ranking.includes('macro')}
-    <dt>大盘线数</dt><dd>{metricCounts(current, 'macro')[player]} 条</dd>
+    <dt>{METRICS.macro}</dt><dd>{metricCounts(current, 'macro')[player]} 条</dd>
   {/if}
   {#if game.goals.ownership !== 'none'}<dt>归属宫</dt><dd>{owned.length ? '第 ' + owned.join('、') + ' 宫' : '暂无'}</dd>{/if}
   {#if limited}<dt>不得落子</dt><dd>{limited} 宫 · 不含满宫</dd>{/if}
@@ -86,32 +89,13 @@
       {/if}
     </div>
     {#if ratings.hidden}
-      <p class="note">{ratings.permission || '对局中已隐藏，终局后可查看。'}</p>
+      <p class="note">{ratings.permission || (prefs.rating['visibility'] === 'off'
+        ? '评级已关闭，可在「分析」页为本局开启。' : '对局中已隐藏，终局后可查看。')}</p>
     {:else if !stats.analyzed}
-      <p class="note">{ratings.pending ? '分析中，等待本方结果。' : '暂无评级，可在棋谱的「着法分析」中分析。'}</p>
+      <p class="note">{ratings.pending ? '分析中，等待本方结果。' : '暂无评级，可在「分析」页分析棋谱。'}</p>
     {:else}
-      <div class="line"><span>已分析 {stats.analyzed} / {moves.length} 步</span><span>评级已证 {stats.exact} 步 · 妙手 {stats.brilliant} · 皇冠 {stats.tempo}</span></div>
-      <div class="grades">
-        {#each stats.grades as { grade, count, exact }}
-          <div title={'共 ' + count + ' 步，已证 ' + exact + ' 步'}>
-            <RatingMark {grade} exact={exact === count} size={17}/>{GRADE_NAMES[grade]}<b>{count}</b>
-          </div>
-        {/each}
-      </div>
-      <dl>
-        <dt>平均损失</dt><dd>{stats.count ? stats.average + ' 分 · 计入 ' + stats.count + ' 步' : '暂无可计分的步骤'}</dd>
-        {#if stats.count}
-          <dt>最大损失</dt><dd>
-            {#if stats.turn}
-              <button class="minor" onclick={() => ratings.inspect(stats.turn)}>
-                第 {stats.turn} 步 · {stats.highest} 分<Icon name="arrow" size={14}/>
-              </button>
-            {:else}
-              {stats.highest} 分
-            {/if}
-          </dd>
-        {/if}
-      </dl>
+      <p class="note">已分析 {stats.analyzed} / {moves.length} 步</p>
+      <RatingStats {stats} onselect={step => ratings.inspect(step)}/>
     {/if}
   </section>
 {/if}
@@ -121,6 +105,7 @@
 
 <style>
   .identity { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--fg); font-size: 16px; }
+  .identity button { margin-left: auto; }
   strong { overflow-wrap: anywhere; }
   p { color: var(--fg-2); margin: 8px 0 0; line-height: 1.65; }
   .search { color: var(--accent-strong); }
@@ -135,12 +120,6 @@
   dt { color: var(--fg-2); }
   dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
   .ratings { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; }
-  .ratings dl { align-items: center; }
-  .line { display: flex; justify-content: space-between; gap: 5px; flex-wrap: wrap; color: var(--fg-2);
-    font-size: var(--fs-xs); margin-top: 5px; }
-  .grades { margin: 10px 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px; }
-  .grades > div { background: var(--surface-2); padding: 5px 8px; border-radius: var(--r-sm); display: flex; align-items: center; gap: 7px; }
-  .grades b, .minor { margin-left: auto; }
-  .minor { margin-right: -5px; font-size: inherit; }
+  .minor { margin-left: auto; margin-right: -5px; font-size: inherit; }
   .total { font-weight: 650; color: var(--accent-strong); }
 </style>

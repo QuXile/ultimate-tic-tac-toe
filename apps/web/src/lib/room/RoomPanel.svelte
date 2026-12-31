@@ -197,12 +197,12 @@
                 <button class="primary wide" disabled={room.networkBusy} onclick={() => room.network(adapter?.ip)}>
                   <Icon name="seats" size={18}/>{room.networkBusy ? '正在连接…' : '开启局域网'}
                 </button>
-                <details class="https">
-                  <summary>{room.https ? '已检测到 HTTPS 配置 · 开启时校验证书' : '当前使用 HTTP · 手机如何开麦？'}</summary>
-                  <p>手机开麦需要受信任的 HTTPS 链接。将证书链 <code>cert.pem</code> 和私钥 <code>key.pem</code> 放到以下目录，再开启局域网。</p>
+                <div class="https">
+                  <strong>{room.https ? '已检测到 HTTPS 配置，开启时校验证书' : '当前使用 HTTP，手机只能收听'}</strong>
+                  <p>手机开麦需要受信任的 HTTPS 链接。开启局域网前，将证书链 <code>cert.pem</code> 和私钥 <code>key.pem</code> 放入此目录。</p>
                   <code>%LOCALAPPDATA%\UltimateTicTacToe\https</code>
                   <p>证书需包含 {adapter.ip}。也可在同目录的 <code>host.txt</code> 填写域名，使用对应的域名证书，并让手机能通过此域名访问这台电脑。请勿分享私钥。</p>
-                </details>
+                </div>
               {:else if room.networkBusy}
                 <p role="status">正在查找可用网络…</p>
               {:else}
@@ -297,6 +297,7 @@
   .dismiss { margin-left: auto; border: 0; padding: 6px; }
   .segments { flex: none; }
   .body, .entry { animation: panel-in var(--dur) var(--ease); }
+  .notice, .destination, .network { animation: appear var(--dur) var(--ease); }
   form input.pin { padding: 10px; }
   form input.digits { text-align: center; padding: 10px; display: block; width: 100%; margin-top: 6px; letter-spacing: 4px; font-size: 19px; }
   label { display: block; margin-top: 18px; }
@@ -315,8 +316,7 @@
   .network { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; }
   .network strong { color: var(--accent-strong); }
   .network small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
-  .https { margin-top: 12px; font-size: 13px; }
-  .https summary { cursor: pointer; color: var(--accent-strong); padding-block: 4px; }
+  .https { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
   .https p { margin: 6px 0; line-height: 1.65; }
   .https code { user-select: all; overflow-wrap: anywhere; }
   .network button { font-size: 13px; }

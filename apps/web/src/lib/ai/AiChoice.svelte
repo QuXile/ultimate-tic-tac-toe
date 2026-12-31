@@ -3,7 +3,9 @@
   import { resourcesFor, type AiPurpose, type MatchConfig, type Resource, type Settings, type SettingValue } from '@uttt/core';
   import type { ModelSet } from '../../../models/catalog';
   import Icon from '../Icon.svelte';
-  import AiLibrary from './AiLibrary.svelte';
+  import PanelError from '../PanelError.svelte';
+  import SidePage from '../SidePage.svelte';
+  import { reveal } from '../motion';
   import { initialChoice, choiceSummary, recommended, type LibraryKind } from './library';
 
   let { label, role, purpose = 'seat', choices, active, models, config, remote = false,
@@ -24,8 +26,8 @@
   } = $props();
 
   const titles = { gnn: '神经网络模型', mcts: 'MCTS 模拟策略', minimax: 'Minimax 评估策略' };
+  const libraries = { gnn: '神经网络模型库', mcts: 'MCTS 策略库', minimax: 'Minimax 策略库' };
   const kinds = ['mcts', 'minimax', 'gnn'] as const;
-  let open = $state<LibraryKind | null>(null);
   let draft = $state.raw<Settings>({});
   const selected = $derived(pending ?? active);
   const fields = $derived(resourcesFor(selected));
@@ -49,7 +51,6 @@
 
   // 混合决策的两个选择一起提交，避免中途把未配置完的 AI 放上座位。
   function apply(id: string, keys: Settings) {
-    open = null;
     if (resourcesFor(id).some(f => !keys[f.key] || choiceSummary(f.kind, models, String(keys[f.key]), purpose).issue)) {
       draft = keys;
       pending = id;
@@ -61,6 +62,36 @@
 
   onDestroy(() => { pending = null; });
 </script>
+
+{#snippet library(kind: LibraryKind, id?: string)}
+  {const title = $derived(libraries[kind])}
+  {const topic = $derived(kind === 'gnn' ? '模型库' : '策略库')}
+  {const summary = $derived(id === undefined ? undefined : choiceSummary(kind, models, id, purpose))}
+  <SidePage {title} icon={kind === 'gnn' ? 'board' : 'branch'} width={kind === 'gnn' ? 760 : 680} library>
+    {#snippet trigger(props)}
+      {#if summary}
+        <button class="current" {...props} aria-label={'打开' + topic + '，' + titles[kind] + '，' + summary.name + '，' + summary.detail}>
+          <span>
+            {#key id}<strong in:reveal>{config ? summary.name : '请先修正规则'}</strong>{/key}
+            <small class={{ 'tone-warning': summary.warning }}>{config ? summary.detail : '可以浏览，暂时无法选用'}</small>
+          </span>
+          <span class="browse">{topic}<Icon name="chevronLeft" size={16}/></span>
+        </button>
+      {:else}
+        <button class="minor" {...props}>{kind === 'gnn' ? '模型库' : title}<Icon name="chevronLeft" size={14}/></button>
+      {/if}
+    {/snippet}
+    {#snippet children(close)}
+      {#await import('./AiLibrary.svelte') then { default: AiLibrary }}
+        <AiLibrary {title} {kind} {purpose} {models} {config} {role} {remote} {reading} {disabled}
+          active={id ?? ''} pending={!!pending} {close} choose={key => { choose(kind, key); close(); }}/>
+      {:catch error}
+        <PanelError name={title} {error}/>
+      {/await}
+    {/snippet}
+  </SidePage>
+  {#if summary?.issue}<p class="tone-error" role="alert">{summary.issue}。</p>{/if}
+{/snippet}
 
 {#if !reading}
   <div class={['choice segments', { five: choices.length === 5, two: choices.length === 2 }]} role="group" aria-label={label}
@@ -79,8 +110,7 @@
   {const id = $derived(value(field))}
   {const auto = $derived(id === 'auto')}
   {const match = $derived(recommended(kind, models, purpose))}
-  {const summary = $derived(choiceSummary(kind, models, id, purpose))}
-  <section class="resource">
+  <section class="resource" in:reveal>
     <div class="section-head">
       <strong>{titles[kind]}</strong>
       {#if reading}
@@ -96,15 +126,7 @@
         </div>
       {/if}
     </div>
-    <button class="current" aria-haspopup="dialog" aria-label={'打开' + topic + '，' + titles[kind] + '，' + summary.name + '，' + summary.detail}
-      onclick={() => open = kind}>
-      <span>
-        <strong>{config ? summary.name : '请先修正规则'}</strong>
-        <small class={{ 'tone-warning': summary.warning }}>{config ? summary.detail : '可以浏览，暂时无法选用'}</small>
-      </span>
-      <span class="browse">{topic}<Icon name="chevronRight" size={16}/></span>
-    </button>
-    {#if summary.issue}<p class="tone-error" role="alert">{summary.issue}。</p>{/if}
+    {@render library(kind, id)}
   </section>
 {/each}
 {#if pending}
@@ -116,15 +138,10 @@
 {/if}
 {#if reading}
   <div class="browse-all">
-    {#each kinds.filter(k => !fields.some(f => f.kind === k)) as k}
-      <button class="minor" aria-haspopup="dialog" onclick={() => open = k}>{k === 'gnn' ? '模型库' : k === 'minimax' ? 'Minimax 策略' : 'MCTS 策略'}<Icon name="chevronRight" size={14}/></button>
+    {#each kinds.filter(k => !fields.some(f => f.kind === k)) as k (k)}
+      {@render library(k)}
     {/each}
   </div>
-{/if}
-{#if open}
-  {const current = $derived(fields.find(f => f.kind === open))}
-  <AiLibrary kind={open} {purpose} {models} {config} {role} {remote} {reading} {disabled} active={current ? value(current) : ''}
-    close={() => open = null} choose={key => choose(open!, key)}/>
 {/if}
 
 <style>
@@ -141,6 +158,11 @@
   .current span:first-child { min-width: 0; }
   .current strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { margin-top: 3px; color: var(--fg-2); font-weight: 400; }
-  .current:hover { border-color: var(--accent); background: var(--accent-soft); }
-  .browse { display: flex; align-items: center; flex: none; color: var(--accent-strong); gap: 4px; }
+  .current:is(:hover, :focus-visible, [aria-expanded=true]) { border-color: var(--accent); background: var(--accent-soft); }
+  .browse { display: flex; align-items: center; flex: none; color: var(--accent-strong); gap: 7px; }
+  .browse :global(svg) { transition: translate var(--dur) var(--settle); }
+  .current:is(:focus-visible, [aria-expanded=true]) .browse :global(svg) { translate: -3px 0; }
+  @media (hover: hover) {
+    .current:hover .browse :global(svg) { translate: -3px 0; }
+  }
 </style>

@@ -68,5 +68,5 @@ export function builtinPredictor(bytes: Uint8Array, layout: Layout, dual: boolea
     const wdl = result.slice(0, 3);
     return policy ? { wdl, policy: result.slice(3) } : { wdl };
   };
-  return Object.assign(predict, { symmetric: true });
+  return Object.assign(predict, { symmetric: true, kernel: layout.kernel });
 }

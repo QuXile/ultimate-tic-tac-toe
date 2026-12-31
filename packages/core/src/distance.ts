@@ -55,8 +55,9 @@ export function afterMove(d?: Distance) {
   return interval(earliest(d) + 1, d.upper ? d.upper + 1 : 0);
 }
 
-// 从应手方看，胜取最短，负取最长。可能同样最优的未解应手只能提供保守界限。
-export function replyDistance(replies: RatingCandidate[], target: number) {
+// 从行棋方看，胜取最短，负取最长。可能同样最优的未解应手只能提供保守界限。
+// 直接读取当前局面时不再把上一手算进步数，反推时才加回。
+function combined(replies: readonly RatingCandidate[], target: number, previous: 0 | 1) {
   const relevant = replies.filter(c => c.high >= target);
   if (!relevant.length) return;
   if (target === .5) {
@@ -68,10 +69,19 @@ export function replyDistance(replies: RatingCandidate[], target: number) {
       lengths.push(...d.draws);
       complete &&= d.complete;
     }
-    return afterMove(drawLengths(unique(lengths), complete));
+    const draws = drawLengths(unique(lengths), complete);
+    return previous ? afterMove(draws) : draws;
   }
   const choose = target ? Math.min : Math.max;
   const lower = choose(...relevant.map(c => earliest(c.steps)));
   const upper = choose(...relevant.map(c => latest(c.steps)));
-  return interval(lower + 1, upper === Infinity ? 0 : upper + 1);
+  return interval(lower + previous, upper === Infinity ? 0 : upper + previous);
+}
+
+export function optimalDistance(choices: readonly RatingCandidate[], target: number) {
+  return combined(choices, target, 0);
+}
+
+export function replyDistance(replies: RatingCandidate[], target: number) {
+  return combined(replies, target, 1);
 }

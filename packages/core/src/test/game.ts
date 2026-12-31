@@ -1,12 +1,13 @@
-import { BUILTIN_PRESETS, presetSettings } from '../presets';
+import { presetSettings } from '../presets';
 import { createArchive, type Archive, type MatchConfig } from '../archive';
 import { play, type EditResult } from '../edit';
 import { branchEndPosition } from '../fold';
 import { gameRule as rule } from '../rules';
 import type { Seats } from '../types';
 
-export const preset = (id: string) => presetSettings(BUILTIN_PRESETS.find(p => p.id === id)!);
-export const scoring = preset('scoring-default');
+export const preset = (id: string) => presetSettings(id);
+// 跨尺寸对照和旧棋谱使用同一组可缩放的首步条件。正式预设的逐宫限制由 presets.test.ts 单独核对。
+export const scoring = { ...preset('scoring-default'), firstBoards: 'center', firstCells: 'side' };
 export const conquest = preset('conquest-default');
 
 export const human = { kind: 'human' } as const;

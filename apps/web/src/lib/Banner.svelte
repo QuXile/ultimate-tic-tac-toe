@@ -3,8 +3,8 @@
   import { params } from './params.svelte';
   import Mark from './Mark.svelte';
 
-  let reading = $state.raw<typeof params.banner>(null);
-  const close = () => reading = null;
+  const reading = $derived(params.reading);
+  const close = () => params.reading = null;
 </script>
 
 {#if params.banner}
@@ -12,7 +12,7 @@
   <div class="banners">
     {#key banner}
       <div class="banner {banner.kind}" role={banner.kind === 'error' ? 'alert' : 'status'}>
-        <button class="message" aria-haspopup="dialog" title="查看完整内容" onclick={() => reading = banner}>
+        <button class="message" aria-haspopup="dialog" title="查看完整内容" onclick={() => params.reading = banner}>
           {#if banner.step && banner.player !== undefined}
             <span class="mark"><Mark player={banner.player} /></span>
             第 {banner.step} 步 ·

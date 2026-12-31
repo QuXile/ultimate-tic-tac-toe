@@ -16,8 +16,8 @@
 
   let page: HTMLElement;
   const parent = $derived(params.editorParent === 'rules' ? '规则' : params.editorParent === 'settings' ? '设置'
-    : params.editorParent === 'rating' ? '着法分析' : null);
-  const exitLabel = $derived(parent ? '返回' + parent : panel === 'seat' ? '返回棋谱' : '关闭');
+    : params.editorParent === 'analysis' ? '分析' : params.editorParent === 'saves' ? '存档' : null);
+  const exitLabel = $derived(parent ? '返回' + parent : panel === 'seat' ? '返回对局' : '关闭');
   const remember = $derived(panel === 'rules' || panel === 'settings');
   onMount(() => {
     if (!page.contains(document.activeElement)) page.focus({ preventScroll: true });
@@ -38,7 +38,7 @@
 </script>
 
 <svelte:window {onkeydown} />
-<button class="backdrop" tabindex="-1" aria-label="返回棋盘" onclick={() => params.closePanel()}></button>
+<button class="backdrop" tabindex="-1" aria-label={parent ? '收起设置，' + exitLabel : '返回棋盘'} onclick={() => params.back()}></button>
 <section class={['drawer', { seat: panel === 'seat', rules: panel === 'rules' || params.editorParent === 'rules' }]} bind:this={page} tabindex="-1" aria-label={title}>
   <header>
     {#if panel === 'seat'}<AiTabs />{:else}<h2>{title}</h2>{/if}
@@ -61,6 +61,7 @@
     container-type: inline-size;
     background: var(--surface); border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px);
     z-index: var(--z-drawer);
+    animation: panel-in var(--reveal) var(--settle);
   }
   header, .backdrop { display: none; }
   header { flex: none; align-items: center; justify-content: space-between; padding: 8px var(--panel-x); border-bottom: 1px solid var(--line); }
@@ -76,6 +77,7 @@
     header { display: flex; }
     .drawer {
       position: fixed; inset: var(--topbar-h) 0 0; width: min(100%, 620px); margin: auto;
+      animation: appear var(--dur) var(--ease);
       border-radius: 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: var(--shadow-2);
     }
   }
@@ -83,14 +85,12 @@
     .drawer.rules { width: min(52vw, 580px); margin-right: max(0px, (100vw - 1040px) / 2); }
   }
   @media (min-width: 741px) and (max-height: 560px) {
-    .backdrop, .backdrop:hover:not(:disabled) { inset: 0; }
-    .drawer { inset: 0 0 0 auto; width: min(55vw, 460px); }
+    .drawer { left: auto; width: min(55vw, 460px); }
   }
   @media (max-height: 480px) {
-    .drawer, .backdrop, .backdrop:hover:not(:disabled) { top: 0; }
     header { padding-block: 4px; }
   }
-  @media (max-height: 360px) {
+  @media (max-height: 400px) {
     .drawer { overflow-y: auto; overscroll-behavior: contain; }
   }
 </style>

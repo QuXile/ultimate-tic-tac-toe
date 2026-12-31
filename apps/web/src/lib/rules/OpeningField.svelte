@@ -184,7 +184,7 @@
   .workspace { display: grid; gap: 14px; align-items: start; }
   .pattern-detail { min-width: 0; container-type: inline-size; }
   .tools, .sym { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-  .tools strong { color: var(--fg); font-size: var(--fs-sm); }
+  .tools strong { color: var(--fg); font-size: var(--fs-sm); transition: color var(--dur); }
   .tools strong.empty { color: var(--danger); }
   .tools { font-size: var(--fs-xs); color: var(--fg-3); }
   .sym { cursor: pointer; min-height: 24px; color: var(--accent-strong); }

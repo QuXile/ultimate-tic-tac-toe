@@ -32,7 +32,7 @@ export function configureBatch(plan, { games, seed, budget, minimaxChance = plan
   }
   if (minimaxChance !== plan.minimaxChance) {
     assert(plan.strategy === 'cross' && Number.isFinite(minimaxChance) && minimaxChance >= 0 && minimaxChance <= 1,
-      '只有跨宫采集可自定 Minimax 比例，范围 0 至 1');
+      '只有宫间采集可自定 Minimax 比例，范围 0 至 1');
   }
   return { ...plan, version: 2, seed, goals, minimaxChance, budget: budget ?? plan.budget };
 }

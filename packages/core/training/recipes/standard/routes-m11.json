@@ -1,0 +1,36 @@
+{
+  "task": "train",
+  "title": "标准 M11 指引网络，逐着求解与同局面难例配对",
+  "arch": "standard-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "dataset": "standard/datasets/dense-002",
+  "played": "standard/labels/played-dense-002",
+  "seed": 191287700,
+  "epochs": 24,
+  "patience": 7,
+  "batch": 384,
+  "weight": 0.45,
+  "valueWeight": 1.35,
+  "rates": [
+    0.0014,
+    0.0014
+  ],
+  "solved": [
+    "standard/labels/exact-main-001",
+    "standard/labels/exact-deep-001",
+    "standard/labels/routes-deep-001",
+    "standard/labels/routes-middle-001",
+    "standard/labels/routes-middle-rest-001",
+    "standard/labels/routes-branches-001"
+  ],
+  "branches": 240000,
+  "optimalWeight": 0.75,
+  "emaDecay": 0.9995,
+  "successors": "standard/labels/routes-successors-002",
+  "successorSamples": 220000,
+  "successorWeight": 0.85,
+  "siblingWeight": 1,
+  "siblingReference": "standard/runs/routes-main-001"
+}

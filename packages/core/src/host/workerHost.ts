@@ -1,6 +1,6 @@
 import { MARKS, REQUEST_WORDS, writePosition, type Position } from '../engine';
 import { representativeOf } from '../mechanics/symmetry';
-import { immediateProof, ratingIds, type RatingRequest, type SolverReply } from '../ai/review';
+import { ratingIds, type RatingRequest, type SolverReply } from '../ai/review';
 import { combineRatings, refineAnalysis, retainProofs, type RatingAnalysis, type RatingOptions, type Proof, type Estimates, type ProofGoal, type ProofSeed } from '../review';
 import type { Move, Settings, WinRateEstimate } from '../types';
 import type { AIHost, SearchHandle, SearchRequest } from '../aiHost';
@@ -44,7 +44,7 @@ class Lane<Request, Result> {
   constructor(private readonly options: Options) {}
 
   get pendingCount() { return this.#queue.length; }
-  get connected() { return !!this.#channel; }
+  get connected() { return !!this.#channel && !this.#draining; }
 
   send(request: Request) {
     let job!: Job<Request, Result>;
@@ -252,6 +252,7 @@ export class WorkerRatingHost {
   #trailBytes = 0;
   readonly #estimator: Lane<RatingRequest, Estimates | true>;
   #model?: string;
+  #epoch = 0;
 
   constructor(options: Options, readonly settings: Settings) {
     this.#solver = new Lane(options);
@@ -259,6 +260,7 @@ export class WorkerRatingHost {
   }
 
   async prepare({ method, proofNodes }: RatingOptions, proofOnly = false) {
+    const epoch = this.#epoch;
     const model = method.engine === 'gnn' ? method.model : undefined;
     const estimate = !proofOnly && (!this.#estimator.connected || model !== this.#model);
     const prove = proofNodes && !this.#solver.connected;
@@ -268,11 +270,13 @@ export class WorkerRatingHost {
       estimate && this.#estimator.send({ ...ready, model }).result,
       prove && this.#solver.send(ready).result,
     ]);
+    if (epoch !== this.#epoch) throw Error('分析已取消。');
     if (estimate) this.#model = model;
   }
 
   // 线程长时间空闲会释放。只在本机保留约 8 MiB 的未完成路径，按完整规则、局面和落点恢复。
   async extend(state: Position, { id, low, high, steps }: ProofSeed, goal: ProofGoal, ms: number): Promise<Proof | null> {
+    const epoch = this.#epoch;
     const input = new Int32Array(REQUEST_WORDS);
     writePosition(input, state);
     // 与原生根搜索一致，前三手旋转或镜像等价的候选共用进度。
@@ -280,7 +284,7 @@ export class WorkerRatingHost {
     const key = root + '/' + input.subarray(0, MARKS + state.cells.length).join();
     const candidate = { id, low, high, steps, trail: this.#trails.get(key) };
     const result = await this.#solver.send({ rating: 'extend', state, candidate, goal, ms }).result;
-    if (!result || result === true) return null;
+    if (epoch !== this.#epoch || !result || result === true) return null;
     const { trail, ...proof } = result;
     this.#forget(key);
     if (trail) {
@@ -299,13 +303,14 @@ export class WorkerRatingHost {
   }
 
   recheck(state: Position, { method, goal }: RatingOptions, previous: RatingAnalysis, units: number, ms: number) {
+    const epoch = this.#epoch;
     const distances = goal !== 'outcome';
     const task = this.#estimator.send({
       rating: 'estimate', state, method, distances, settings: this.settings, recheck: units,
       until: performance.timeOrigin + performance.now() + ms,
     });
     const result = task.result.then(next => {
-      if (!next || next === true) return null;
+      if (epoch !== this.#epoch || !next || next === true) return null;
       // 只接受整轮同强度的复查。超时仍能留下引导搜索新发现的直接证明。
       if (next.units !== units || previous.choices.some(c => next.values[c.id]?.second === undefined)) {
         return refineAnalysis(previous, {
@@ -322,36 +327,55 @@ export class WorkerRatingHost {
     return { result, cancel: task.cancel };
   }
 
-  async analyze(state: Position, { method, proofNodes, share, goal }: RatingOptions, ms: number, proofOnly = false) {
+  async analyze(state: Position, { method, proofNodes, share, goal }: RatingOptions, ms: number, proofOnly = false,
+    onEstimating?: (active: boolean) => void) {
+    const epoch = this.#epoch;
     const distances = goal !== 'outcome';
     const start = performance.now(), origin = performance.timeOrigin + start;
     const ids = ratingIds(state);
     const solve = async () => {
-      if (!proofNodes) return immediateProof(state);
+      if (!proofNodes) return;
       const result = await this.#solver.send({
-        rating: 'prove', state, nodes: proofNodes, goal, until: ms ? origin + ms * (share || 1) : 0,
+        rating: 'prove', state, nodes: proofNodes, goal, until: ms ? origin + ms * (proofOnly ? 1 : share || 1) : 0,
       }).result;
       if (!result || result === true) throw Error('分析已取消。');
       return result;
     };
-    const estimate = async (proof?: Proof): Promise<Estimates> => {
+    const estimate = async (): Promise<Estimates> => {
+      if (epoch !== this.#epoch) throw Error('分析已取消。');
       if (proofOnly) return { values: [], units: 0, weakUnits: 0 };
-      const weakOnly = proof && ids.every(id => {
-        const bound = proof.bounds[id];
-        return bound && bound[0] === bound[1];
-      });
-      const result = await this.#estimator.send({
-        rating: 'estimate', state, method, distances, settings: this.settings, until: ms ? origin + ms : 0, weakOnly,
-      }).result;
-      if (!result || result === true) throw Error('分析已取消。');
-      return result;
+      // 串行只分配时间。求解完成也要提供独立、同一轮的 AI 估分。
+      onEstimating?.(true);
+      try {
+        const result = await this.#estimator.send({
+          rating: 'estimate', state, method, distances, settings: this.settings, until: ms ? origin + ms : 0,
+        }).result;
+        if (!result || result === true) throw Error('分析已取消。');
+        return result;
+      } finally {
+        onEstimating?.(false);
+      }
     };
     const proof = solve();
     const [bounds, estimates] = await Promise.all([proof, share ? proof.then(estimate) : estimate()]);
-    return combineRatings(ids, bounds, estimates, performance.now() - start, distances);
+    if (epoch !== this.#epoch) throw Error('分析已取消。');
+    const result = combineRatings(ids, bounds, estimates, performance.now() - start, distances);
+    if (bounds?.timedOut && share && !proofOnly) {
+      result.proofStop = 'share';
+      result.timedOut = estimates.stop === 'time';
+    } else if (bounds && !bounds.timedOut && bounds.nodes >= proofNodes) result.proofStop = 'nodes';
+    return result;
+  }
+
+  // 暂停或让前台插队只中止当前请求。已有路径与可复用的线程留到本局结束。
+  cancel() {
+    this.#epoch++;
+    this.#solver.cancelAll();
+    this.#estimator.cancelAll();
   }
 
   dispose() {
+    this.#epoch++;
     this.#solver.dispose();
     this.#estimator.dispose();
     this.#trails.clear();

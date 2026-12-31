@@ -4,10 +4,11 @@ from time import perf_counter
 import numpy as np
 import torch
 from torch.nn.functional import cross_entropy
+from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from data import Dataset, allowed, predict
 from networks import checkpoint, create
-from targets import training_set
+from targets import policy_loss, sibling_loss, training_set
 from workspace import atomic_file, folder, sha, write
 
 
@@ -108,7 +109,8 @@ def train(job):
     job["runtime"] = dict(device=torch.cuda.get_device_name() if device == "cuda" else "cpu",
                           torch=str(torch.__version__), cuda=torch.version.cuda, parameters=params)
     batch, epochs = cfg["batch"], cfg["epochs"]
-    values, policies, wv, wp, order, size = training_set(data, cfg)
+    targets = training_set(data, cfg)
+    size = targets.size
     measure = validation(data, cfg.get("selectionValue", 2))
     steps = math.ceil(size / batch)
     groups = [dict(params=[p for name, p in net.named_parameters() if not name.startswith("policy.")])]
@@ -117,6 +119,10 @@ def train(job):
     opt = torch.optim.AdamW(groups, weight_decay=1e-4, fused=device == "cuda")
     schedule = torch.optim.lr_scheduler.OneCycleLR(opt, cfg["rates"], pct_start=.1 if epochs*steps != 10 else .2,
                                                    cycle_momentum=False, total_steps=epochs*steps)
+    # 验证、导出和迁移统一使用 model。恢复优化器时另取同一时刻的原始参数。
+    decay = cfg.get("emaDecay", 0)
+    ema = AveragedModel(net, multi_avg_fn=get_ema_multi_avg_fn(decay)) if decay else None
+    selected = ema.module if ema else net
     history = []
     if job.get("checkpoints"):
         ref = job["checkpoints"]["last"]
@@ -126,7 +132,10 @@ def train(job):
         state = torch.load(file, map_location="cpu", weights_only=True)
         if state["config"] != cfg or state["digest"] != data.digest:
             raise ValueError("训练数据或参数已改变")
-        net.load_state_dict(state["model"])
+        selected.load_state_dict(state["model"])
+        if ema:
+            net.load_state_dict(state["trainModel"])
+            ema.n_averaged.fill_(state["averaged"])
         opt.load_state_dict(state["optimizer"])
         schedule.load_state_dict(state["schedule"])
         history = state["history"]
@@ -142,37 +151,50 @@ def train(job):
                 wdl, policy = net(nodes, data.edges, data.cells)
             else:
                 wdl = net(nodes, data.edges)
-        loss = cross_entropy(wdl.float(), values[ids], reduction="none") * wv[ids]
+        logits = wdl.float()
+        loss = cross_entropy(logits, targets.values[ids], reduction="none") * targets.value_weight[ids]
         if dual:
-            loss = loss + cross_entropy(allowed(policy, nodes), policies[ids], reduction="none") * wp[ids]
-        loss.mean().backward()
+            bonus = targets.optimal_weight[ids] if targets.optimal_weight is not None else None
+            loss = loss + policy_loss(allowed(policy, nodes), targets.policies[ids], bonus) * targets.policy_weight[ids]
+        if targets.sibling_start is not None and cfg["siblingWeight"]:
+            pairs = sibling_loss(logits, ids, targets.sibling_start)
+            loss = loss.sum() + cfg["siblingWeight"] * pairs
+            (loss / len(ids)).backward()
+        else:
+            loss.mean().backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.)
         return loss.detach().sum()
 
     print(spec, job["runtime"], "每轮", size, "个局面")
     (path / "checkpoints").mkdir(exist_ok=True)
     net.train()
-    backward = batched(compute, values, batch, device == "cuda" and cfg.get("capture", True))
+    backward = batched(compute, targets.values, batch, device == "cuda" and cfg.get("capture", True))
     for epoch in range(len(history)+1, epochs+1):
         if (path / "pause").exists():
             raise InterruptedError
         start = perf_counter()
         total = torch.zeros((), device=device)
         net.train()
-        for ids in torch.as_tensor(order(epoch), device=device).split(batch):
+        for ids in torch.as_tensor(targets.order(epoch), device=device).split(batch):
             total += backward(ids)
             opt.step()
+            if ema:
+                ema.update_parameters(net)
             schedule.step()
         loss = total.item() / size
         seconds = perf_counter()-start
-        row = dict(epoch=epoch, loss=loss, seconds=seconds, **measure(net))
+        row = dict(epoch=epoch, loss=loss, seconds=seconds, **measure(selected))
+        if ema:
+            row["unaveraged"] = measure(net)
         if not math.isfinite(row["score"]+loss):
             raise ValueError("非有限损失")
         history.append(row)
         best = min(history, key=lambda r: r["score"])["epoch"]
-        state = dict(model=net.state_dict(), config=cfg, epoch=epoch, history=history, digest=data.digest,
+        state = dict(model=selected.state_dict(), config=cfg, epoch=epoch, history=history, digest=data.digest,
                      optimizer=opt.state_dict(), schedule=schedule.state_dict(), best=best,
                      rng=torch.get_rng_state(), gpuRng=torch.cuda.get_rng_state() if device == "cuda" else None)
+        if ema:
+            state.update(trainModel=net.state_dict(), averaged=ema.n_averaged.item())
         record(job, state)
         write(path / "progress.json", dict(epoch=epoch, epochs=epochs, seconds=seconds, best=best,
                                            remainingSeconds=(epochs-epoch)*seconds))

@@ -1,194 +1,225 @@
 <script lang="ts">
-  import {
-    HINT_SETTINGS, LOSS_LIMITS, CALIBRATION_MIN, CALIBRATION_MAX, calibrationFor, formatCount, proofFeatures, withDefaults,
-    type Settings,
-  } from '@uttt/core';
+  import type { ComponentProps, Snippet } from 'svelte';
+  import { CANDIDATE_MARKS, describeSetting, formatCount, HINT_SETTINGS, withDefaults, type SettingDef, type Settings } from '@uttt/core';
   import { game } from '../game.svelte';
-  import { params } from '../params.svelte';
-  import Icon from '../Icon.svelte';
+  import { stamp } from '../motion';
+  import { params, type Detail } from '../params.svelte';
   import { prefs } from '../prefs.svelte';
-  import {
-    checkedRating, engineFields, gradingFields, idleAI, idleGoal, idleGoals, idleFields, idlePreference,
-    initialFields, markFields, preferences, proofGoal, proofGoals, proofFields, propagate, rateFields, ratingTime, solverInfo, timeLabel,
-  } from './ratingSettings';
-  import IdleStatus from './IdleStatus.svelte';
-  import AppFields from '../settings/AppFields.svelte';
+  import InlineSetting from '../settings/InlineSetting.svelte';
+  import RatingMark from '../match/RatingMark.svelte';
+  import ResultMark from '../match/ResultMark.svelte';
+  import SettingBar from '../settings/SettingBar.svelte';
+  import SettingHelp from '../settings/SettingHelp.svelte';
+  import SettingAccess from '../settings/SettingAccess.svelte';
   import PresetPicker from '../settings/PresetPicker.svelte';
+  import { currentPreset } from '../settings/presets';
   import SettingsForm from '../settings/SettingsForm.svelte';
   import SettingRow from '../settings/SettingRow.svelte';
-  import SettingHelp from '../settings/SettingHelp.svelte';
+  import { reviewImpact } from './initialAnalysis';
+  import { ratings } from './ratings.svelte';
+  import {
+    analysisFields, automatic, automation, board, boardCurrent, boardHover, bothMarks, budgetFields, budgetPreview, checkedRating, displayFields, engineFields,
+    exact, odds, oddsMode, oddsPatch, ratingOptions, ratingTime, solver, timeLabel, visibility,
+  } from './ratingSettings';
 
-  let { engine }: { engine: 'mcts' | 'gnn' } = $props();
-  const raw = $derived(prefs.rating);
-  const neural = $derived(engine === 'gnn');
-  const direct = $derived(neural && raw['mode'] === 'value');
-  const calibration = $derived(calibrationFor(game.config, String(raw['mcts'])));
+  let { engine, method }: { engine: 'mcts' | 'gnn'; method: Snippet } = $props();
+  type Glyph = ComponentProps<typeof SettingRow>['icon'];
+  const raw = $derived({ ...prefs.rating });
+  const displays = $derived<Settings>({ ...raw, odds: oddsMode(raw), hintMarks: prefs.appSettings['hintMarks']! });
+  const budget = $derived([...budgetFields, ...engineFields[engine]]);
+  const budgetHelp = $derived(budget.filter(field => field.visibleWhen?.(raw) !== false)
+    .map(field => [field.label, describeSetting(field, raw)] as const).filter(([, note]) => note));
+  const describe = (field: SettingDef) => [field.label, describeSetting(field, {})] as const;
+  const analysisHelp = [
+    describe(automatic),
+    ['分析强度', '预设只调整初评用时和求解节点数。选自定义可调整追加用时和搜索参数。'],
+    ['分析方法', 'MCTS 模拟后续对局，神经网络可直接预测或引导搜索。切换方法后重新估算，已有证明保留。'],
+    describe(solver),
+    ['求解目标', '默认查最快胜、最长抵抗和保和步数是否唯一。完整求解还会列全保和步数，耗时更长。'],
+    describe(automation),
+  ] as const;
+  const displayGroup = [...displayFields, CANDIDATE_MARKS];
+  const displayHelp = [odds, exact, visibility, bothMarks, board, boardCurrent, boardHover, CANDIDATE_MARKS].map(describe);
+  const hintHelp = [
+    ...HINT_SETTINGS.map(describe),
+    ['与棋谱共用分析', '蓝色光晕标出推荐位置，格子中央的标记与分析页一致。无论实际选哪一着，棋谱都沿用这次分析。'],
+    ['何时提示', '两种回合分别保存延迟，切换自动建议范围会保留已填的时间。若到时还没算完，算好后才显示。'],
+  ] as const;
   const hintBlock = $derived(game.room.hintBlock(game.aiTurn));
-  const options = $derived(prefs.options);
-  const parameters = $derived(engineFields[engine]);
-  const marks = $derived(direct ? markFields : [...markFields, ...gradingFields]);
+  const temporary = $derived(ratings.liveVisible && raw['visibility'] !== 'always');
   const builtin = [
     { id: 'quick', name: '快速', stepMs: 120, proofNodes: 250_000 },
     { id: 'normal', name: '常规', stepMs: 500, proofNodes: 2_000_000 },
     { id: 'deep', name: '深入', stepMs: 2000, proofNodes: 12_000_000 },
   ].map(({ id, name, ...values }) => ({ id, name, settings: withDefaults(ratingTime, values) }));
+  const presets = $derived([...builtin, ...(prefs.presets['rating-time'] ?? [])]);
+  const time = $derived(withDefaults(ratingTime, raw));
+  const active = $derived(currentPreset(presets, time));
 
-  function commit(changes: Settings) { prefs.setRating(changes); }
+  function commit({ hintMarks, ...changes }: Settings) {
+    if (hintMarks !== undefined) prefs.setAppSettings({ hintMarks });
+    if (!Object.keys(changes).length) return;
+    if ('visibility' in changes) ratings.hideForGame();
+    prefs.setRating('odds' in changes ? oddsPatch(String(changes['odds'])) : changes);
+  }
 
-  const delay = (ms: number | null) => ms === null ? '手动' : !ms ? '立即' : ms / 1000 + ' 秒';
-  const goal = $derived(proofGoals[proofGoal(raw)]);
-  const features = $derived(solverInfo(proofFeatures(game.position, Number(raw['proofNodes']))));
-  const canRun = $derived(raw['idleProof'] || idleAI(raw));
-  const idleSummary = $derived(!canRun ? '未选任务' : raw['idleProof'] && idleAI(raw)
-    ? '估算与求解 · ' + preferences[idlePreference(raw)] : raw['idleProof'] ? '仅精确求解' : '仅 AI 深入搜索');
-  const solving = $derived.by(() => {
-    if (!raw['prove'] && !raw['idleProof']) return '未启用';
-    const extra = idleGoals[idleGoal(raw)];
-    if (!raw['prove']) return '仅续算 · ' + extra;
-    if (!raw['idleProof']) return '仅初评 · ' + goal;
-    return goal === extra ? goal + ' · 初评 ' + formatCount(Number(raw['proofNodes'])) + ' 节点' : '初评 ' + goal + ' · 续算 ' + extra;
-  });
-  const algorithm = $derived(neural ? direct ? '直接预测' : '引导搜索 · 每个落点 ' + raw['visits'] + ' 次访问'
-    : '每个落点 ' + formatCount(Number(raw['iterations'])) + ' 次' + (raw['calibrate'] && calibration ? ' · 开启校准' : ' · 原始比例'));
+  function strength(select: HTMLSelectElement) {
+    const chosen = presets.find(preset => preset.id === select.value);
+    if (chosen) commit(withDefaults(ratingTime, chosen.settings));
+    else {
+      select.value = active?.id ?? '';
+      params.editAi('rating', 'budget');
+    }
+  }
+
+  const records = $derived(Array.from({ length: ratings.limit }, (_, i) => ratings.record(i + 1)));
+  function impact(values: Settings) {
+    if (!records.length || ratings.issue) return '';
+    const { kept, estimate, proof, both } = reviewImpact(records, ratingOptions(values, game.analysisModels));
+    return [
+      kept && kept + ' 步沿用', estimate && estimate + ' 步只重估', proof && proof + ' 步只补求解',
+      both && both + ' 步重估并求解',
+    ].filter(Boolean).join('，');
+  }
+
+  function presetSummary(preset: Settings) {
+    const values = { ...raw, ...withDefaults(ratingTime, preset) };
+    const n = Number(values['proofNodes']);
+    const nodes = n % 10_000 ? formatCount(n) + ' 节点' : n / 10_000 + ' 万节点';
+    return [timeLabel(values), values['goal'] !== 'off' ? nodes : '初评不求解', impact(values)].filter(Boolean).join(' · ');
+  }
+
+  function preview(field: SettingDef, values: Settings) {
+    const key = field.key, time = budgetPreview(key, values, game.track.max);
+    if (values[key] === raw[key] || !['stepMs', 'totalSec', 'proofNodes', 'iterations', 'visits', 'exploration'].includes(key))
+      return time;
+    const checked = checkedRating(values);
+    const result = checked.ok && impact(checked.values);
+    return result ? time + '本分支已有分析中，' + result + '。' : time;
+  }
+
+  // 从棋盘或分析页跳来时，直接定位到对应控件。离开后只清理自己的定位请求。
+  function locate(name?: Detail) {
+    return (control: HTMLElement) => {
+      const target = params.detail;
+      if (!target?.pinned || target.name !== name) return;
+      const frame = requestAnimationFrame(() => {
+        if (params.detail !== target) return;
+        control.focus({ preventScroll: true });
+        control.scrollIntoView({ block: 'center', inline: 'nearest' });
+      });
+      const release = () => { if (params.detail === target) params.detail = null; };
+      control.addEventListener('blur', release);
+      return () => {
+        cancelAnimationFrame(frame);
+        control.removeEventListener('blur', release);
+      };
+    };
+  }
 </script>
 
-<div class="group">
-  <h3 class="block-title">计算设置</h3>
-  <PresetPicker group="rating-time" label="用时预设" {builtin} draft={withDefaults(ratingTime, raw)}
-    describe={timeLabel} onapply={settings => commit(withDefaults(ratingTime, settings))}/>
-  <SettingRow name="budget" title="初评设置" icon="clock" summary={timeLabel(raw)}>
-    {#snippet quick()}
-      <select aria-label="自动初评" value={raw['auto']} onchange={event => commit({ auto: event.currentTarget.value })}>
-        {#each initialFields[0]!.options! as option}<option value={option.value}>{option.label}</option>{/each}
-      </select>
+{#snippet header(title: string, fields: readonly SettingDef[], items: readonly (readonly [string, string])[])}
+  <SettingBar group={title} disabled={fields.every(field => field.default === displays[field.key])}
+    onreset={() => commit(withDefaults(fields, {}))}>
+    {#snippet help()}
+      <SettingHelp {title} {items}/>
+      {#if fields === analysisFields && game.shared}<SettingAccess label="仅本机"/>{/if}
     {/snippet}
-    <SettingsForm defs={initialFields} values={raw} validate={checkedRating} onapply={commit}/>
-    <p class="section-note">初评结束后统一显示结果。用时预设只调整初评用时和求解节点数。选用固定计算量时，耗时因设备和局面而异。</p>
-  </SettingRow>
-  <SettingRow name="parameters" title="AI 估算" icon="chart" summary={algorithm}>
-    <SettingsForm defs={parameters} values={raw} validate={checkedRating} onapply={commit}>
-      {#snippet help()}
-        {#if !neural}<SettingHelp title="概率校准" items={[
-          ['为什么需要校准', '快速模拟常低估和棋。校准用强 AI 实战结果修正胜、和、负的比例，使同类局面的预测更接近实际结果。'],
-          ['如何生效', '分别校准两轮完整复查，再取平均。只对支持的规则、策略和模拟次数生效。超出范围使用原始比例。'],
-          ['影响哪些结果', '落点排序、建议、评级、胜率与导出同步更新。切换时不重新搜索，不改变棋手选点、终局证明或开局统计。'],
-        ]}/>{/if}
-      {/snippet}
-    </SettingsForm>
-    {#if !neural}
-      <p class="section-note">{!calibration ? '当前规则或策略不适用，使用原始模拟比例。'
-        : (calibration === 'scoring' ? '宫内连线从第 7 手开始，' : '') + '每轮实际模拟 ' +
-        formatCount(CALIBRATION_MIN) + ' 至 ' + formatCount(CALIBRATION_MAX) + ' 次时可校准。'}</p>
-    {:else}
-      <p class="section-note">模型自带的校准随模型加载，独立于 MCTS 校准。模型预测不计作完整对局。</p>
+  </SettingBar>
+{/snippet}
+
+{#snippet item(field: SettingDef, icon: Glyph, name?: Detail)}
+  <InlineSetting {field} values={displays} {icon} locate={locate(name)}
+    onchange={value => commit({ [field.key]: value })}>
+    {#if field === bothMarks}
+      {#key displays[field.key]}
+        <span class="sample" in:stamp aria-hidden="true">
+          {#if displays[field.key]}<RatingMark grade="best" size={18}/>{/if}
+          <ResultMark result="draw" size={18}/>
+        </span>
+      {/key}
     {/if}
-  </SettingRow>
-  <SettingRow name="solver" title="精确求解" icon="balance" summary={solving}>
-    <SettingsForm defs={proofFields} values={raw} validate={checkedRating} onapply={commit}
-      headings={{ prove: '初评', idleProof: '空闲与手动深入' }}>
-      {#snippet help()}
-        <SettingHelp title="证明目标" items={[
-          ['评级优先', '续算到实着评级与最优结果均已确定。没有实着时，只求最优结果。'],
-          ['仅胜负和', '确定所有候选的胜、和、负。'],
-          ['胜负和与步数', '再求最快胜、最长抵抗，并判断保和长度是否唯一。'],
-          ['完整求解', '进一步列全保和长度，可能明显更慢。'],
-        ]}/>
-      {/snippet}
-    </SettingsForm>
-    {#if raw['idleProof']}
-      <p class="section-note">续算目标为「{idleGoals[idleGoal(raw)]}」。{raw['idle'] === 'off' ? '已关闭自动续算，可手动深入。' : '达到目标即停止求解。'}</p>
-    {/if}
-    {#if raw['prove']}
-      <details class="proof">
-        <summary>求解器优化<span>初评启用 {features.filter(f => f.active).length} 项</span></summary>
-        <p>所有规则都使用终局搜索和 α–β 剪枝。开局自动合并对称落点。额外优化按规则和节点上限匹配，独立于估算策略。空闲续算单独计时，实际启用项见「本步计算」。</p>
-        {#each features as feature}
-          <div><b>{feature.name}</b><span class={{ active: feature.active }}>{feature.active ? '启用' : '条件不符'}</span></div>
-          <p>{feature.description}</p>
-        {/each}
-      </details>
-    {/if}
-    <p class="section-note">所有规则都使用终局搜索。达到上限后保留已有证明。自动续算范围和时机可在「空闲续算」中调整。</p>
-  </SettingRow>
-  <SettingRow name="automation" title="空闲续算" icon="history" summary={idleSummary} warning={!canRun}>
-    {#snippet quick()}
-      <select aria-label="自动续算范围" value={raw['idle']} onchange={event => commit({ idle: event.currentTarget.value })}>
-        {#each idleFields[0]!.options! as option}<option value={option.value}>{option.label}</option>{/each}
-      </select>
-    {/snippet}
-    <SettingsForm defs={idleFields} values={raw} validate={checkedRating} onapply={commit}
-      headings={{ idle: '调度', idleAI: '估算' }}/>
-    {#if direct}<p class="section-note">直接预测每次得出相同估分。使用引导搜索或 MCTS 可开启 AI 深入搜索。</p>{/if}
-    <div class="link">
-      <button class="minor" onclick={() => params.editAi('rating', 'solver')}>
-        <Icon name="chevronLeft" size={15}/>
-        <span>精确求解<small>{raw['idleProof'] ? idleGoals[idleGoal(raw)] + ' · ' + (raw['idleSec'] ? raw['idleSec'] + ' 秒' : '不限时') : '续算时关闭'}</small></span>
-      </button>
-      <input class="toggle" type="checkbox" aria-label="续算时求解" checked={!!raw['idleProof']}
-        onchange={event => commit({ idleProof: event.currentTarget.checked })}/>
-    </div>
-    {#if !canRun}<p class="tone-warning">请选择至少一项续算任务。</p>{/if}
-    <IdleStatus/>
-    <p class="section-note">选中一步可优先算，悬停预览不改变顺序。整条分支会从未解出的残局往前求证，AI 优先检查分歧和评级临界点。棋手思考、初评、评估开局或离开页面时暂停。进度只存在本机内存中。</p>
-  </SettingRow>
-</div>
+  </InlineSetting>
+{/snippet}
 
 <div class="group">
-  <h3 class="block-title">结果处理</h3>
-  <SettingRow name="propagate" title="反向更新" icon="undo" summary={raw['propagate'] ? '沿本分支反推实着' : '只用直接证明'}>
+  {@render header('分析', analysisFields, analysisHelp)}
+  {@render item(automatic, 'clock', 'automatic')}
+  <SettingRow name="budget" title="分析强度" icon="chart" summary={timeLabel(raw)}>
     {#snippet quick()}
-      <input class="toggle" type="checkbox" aria-label="反向更新证明结果" checked={!!raw['propagate']}
-        onchange={event => commit({ propagate: event.currentTarget.checked })}/>
+      <select aria-label="分析强度" value={active?.id ?? ''} onchange={event => strength(event.currentTarget)}>
+        {#if !active}<option value="" disabled>自定义</option>{/if}
+        {#each presets as preset}<option value={preset.id} title={timeLabel(preset.settings)}>{preset.name}</option>{/each}
+        <option value="custom">{active ? '自定义…' : '编辑自定义…'}</option>
+      </select>
     {/snippet}
-    <SettingsForm defs={[propagate]} values={raw} onapply={commit}/>
-    <p class="section-note">若下一方存在已证必胜着，便可证明上一手实着必负。反推只影响当前分支，不修改原始搜索结果，也不使用实战胜负代替证明。</p>
+    <PresetPicker group="rating-time" label="用时预设" {builtin} draft={time}
+      describe={presetSummary} onapply={settings => commit(withDefaults(ratingTime, settings))}/>
+    <p class="section-note">预设只调整初评用时和求解节点数。保留已有证明，逐步更新估分。</p>
+    <SettingsForm defs={budget} values={raw} validate={checkedRating} onapply={commit} extraFor={preview}
+      icons={{ limit: 'adjust', stepMs: 'clock', totalSec: 'clock', hintMs: 'hint', proofNodes: 'balance',
+        idleSec: 'balance', idleAISeconds: 'search', iterations: 'branch', visits: 'search', exploration: 'trial' }}
+      headings={{ limit: '初评', [raw['goal'] === 'off' ? 'idleAISeconds' : 'idleSec']: '追加用时',
+        mode: '神经网络', iterations: 'MCTS' }}>
+      {#snippet help()}<SettingHelp title="分析强度" items={budgetHelp}/>{/snippet}
+    </SettingsForm>
   </SettingRow>
-  <SettingRow name="marks" title="着法评级" icon="rating" summary={(raw['live'] ? '对局中可见' : '终局后可见') +
-    (raw['history'] ? ' · 棋谱标记' : '') + (raw['brilliant'] && !direct ? ' · 识别妙手' : '')}>
-    {#snippet quick()}
-      <input class="toggle" type="checkbox" aria-label="对局中显示评级" title="对局中显示评级" checked={!!raw['live']}
-        onchange={event => prefs.setRating({ live: event.currentTarget.checked })}/>
-    {/snippet}
-    <SettingsForm defs={marks} values={raw} validate={checkedRating} onapply={commit} headings={{ brilliant: '判定标准' }}/>
-    {#if direct}<p class="section-note">直接预测只提供一次估分，不识别妙手，也无需复核容差。</p>{/if}
-    <p class="tone-note">胜 100 分，和 50 分，负 0 分。损失达到 {LOSS_LIMITS.join('、')} 分时依次为良好、不精确、失误和严重失误。</p>
-    <p class="section-note">实底表示评级已证。例如已有保和着，必负着至少损失 50 分，可以确定是严重失误。虚线表示估计或未定，估计只比较同一轮的 AI 得分。</p>
-  </SettingRow>
-</div>
-
-<div class="group">
-  <h3 class="block-title">显示与提示</h3>
-  <SettingRow name="odds" title="胜率显示" icon="balance"
-    summary={(raw['preferProof'] ? '证明优先' : '估计优先') + (raw['trialRates'] ? ' · 含推演' : ' · 隐藏推演')}>
-    {#snippet quick()}
-      <input class="toggle" type="checkbox" aria-label="显示胜率" checked={!!raw['rates']}
-        onchange={event => prefs.setRating({ rates: event.currentTarget.checked })}/>
-    {/snippet}
-    <SettingsForm defs={rateFields} values={raw} validate={checkedRating} onapply={commit}/>
-    <p class="section-note">胜率取自实着。实线下划线表示已证或终局，点线表示有证明但显示估计值。落点是否最佳还取决于其他走法。</p>
-  </SettingRow>
-  <SettingRow name="suggestions" title="落子建议" icon="hint"
-    summary={'人类 ' + delay(options.hintDelayMs) + ' · AI ' + delay(options.aiHintDelayMs)}>
-    <AppFields title="落子建议" defs={HINT_SETTINGS}/>
-    {#if hintBlock}<p class="tone-warning">{hintBlock}</p>{/if}
-  </SettingRow>
-  {#if game.room.view && !game.room.view.options.allowHints && game.room.ratesAllowed}
-    <p class="tone-note">房间已关闭建议，实战结束后可查看评级。</p>
+  {@render method()}
+  {@render item(solver, 'balance', 'solver')}
+  {@render item(automation, 'search', 'automation')}
+  {#if !ratings.canDeepen}
+    <p class="tone-note">直接预测无需复查。开启精确求解后可深入。</p>
+  {:else if raw['autoDeepen'] !== 'off' && raw['visibility'] === 'off' && !temporary}
+    <p class="tone-note">评级已关闭，自动深入会等到显示评级后开始。</p>
   {/if}
 </div>
 
+<div class="group">
+  {@render header('显示', displayGroup, displayHelp)}
+  {@render item(odds, 'chart', 'odds')}
+  {@render item(exact, 'check', 'exact')}
+  {@render item(visibility, 'eye', 'visibility')}
+  {#if !game.notStarted}
+    {#if ratings.permission}
+      <p class="tone-warning">{ratings.permission}</p>
+    {:else if temporary || ratings.hidden}
+      <button class="minor temporary" onclick={() => temporary ? ratings.hideForGame() : ratings.revealForGame()}>
+        {temporary ? '结束本局临时查看' : '仅本局显示'}
+      </button>
+    {/if}
+  {/if}
+  {@render item(bothMarks, 'rating')}
+  <h4>棋盘标记<small>对局与分析共用</small></h4>
+  {@render item(board, 'history', 'marks')}
+  {@render item(boardCurrent, 'hint')}
+  {@render item(boardHover, 'eye')}
+  {@render item(CANDIDATE_MARKS, 'board', 'hintContent')}
+</div>
+
+<div class="group">
+  <SettingsForm group="落子建议" defs={HINT_SETTINGS} values={prefs.appSettings} onapply={changes => prefs.setAppSettings(changes)}
+    icons={{ hintTurns: 'hint', hintDelaySeconds: 'clock', aiHintDelaySeconds: 'clock' }}
+    controls={{ hintTurns: locate('suggestions') }}>
+    {#snippet help()}<SettingHelp title="落子建议" items={hintHelp}/>{/snippet}
+  </SettingsForm>
+  {#if hintBlock}<p class="tone-warning">{hintBlock}</p>{/if}
+</div>
+
 <style>
-  .proof { padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
-  .proof summary { cursor: pointer; font-weight: 600; }
-  .proof summary span { float: right; }
-  .proof div { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
-  .proof span, .proof p { color: var(--fg-2); font-weight: 400; font-size: var(--fs-xs); }
-  .proof p { margin: 4px 0 0; }
-  .proof .active, .proof summary span { color: var(--accent-strong); }
-  .link, .link button { display: flex; align-items: center; gap: 8px; }
-  .link { border-block: 1px solid var(--line); padding-block: 8px; }
-  .link button { flex: 1; text-align: left; justify-content: flex-start; }
-  .link small { display: block; color: var(--fg-2); font-weight: 400; }
-  .group { display: grid; min-width: 0; gap: 5px; border-top: 1px solid var(--line); padding-top: 14px; }
-  select { font-size: var(--fs-sm); padding-inline: 8px; max-width: 44%; }
+  .group { display: grid; min-width: 0; gap: 3px; }
+  .group + .group { border-top: 1px solid var(--line); padding-top: 10px; }
+  h4 { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 0; font-size: var(--fs-sm); }
+  h4 small { font-size: var(--fs-xs); font-weight: 400; color: var(--fg-2); }
+  .sample { display: flex; align-items: center; gap: 2px; transform-origin: left center; }
+  select {
+    flex: none; width: min(46%, var(--value-w)); min-width: 0; min-height: 32px;
+    font-size: var(--fs-sm); font-weight: 400; padding-inline: 8px;
+  }
+  .temporary { justify-self: end; padding: 3px 0 5px; font-size: var(--fs-sm); }
+  @container (max-width: 350px) {
+    select { padding-inline: 5px; }
+  }
+  @media (pointer: coarse) {
+    select { min-height: var(--control-h); }
+  }
 </style>

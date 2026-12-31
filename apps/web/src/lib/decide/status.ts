@@ -1,6 +1,6 @@
 import { atBranchEnd, isTrial, seatsAt, type Player, type Seat } from '@uttt/core';
 import { notStarted } from './clock';
-import { boardName, playerName } from '../settings/format';
+import { boardName, playerName, targetText } from '../settings/format';
 import type { Snap } from './snap';
 
 type PrimaryKind = 'start' | 'pause' | 'resume' | 'restart';
@@ -61,12 +61,7 @@ export function statusLine(snap: Snap): StatusLine {
                 : 'paused';
 
   const selectable = snap.view.selectable;
-  const placement =
-    selectable.length === 0
-      ? ''
-      : selectable.length === 1
-        ? `在第 ${selectable[0]! + 1} 宫落子`
-        : selectable.length === snap.grid.boards ? '可选任意宫' : `可选 ${selectable.length} 个宫`;
+  const { placement } = targetText(selectable, snap.grid.boards);
 
   const stage =
     phase === 'stopped' || snap.outcome?.kind === 'aborted' ? '已中止'
@@ -120,7 +115,7 @@ export function statusLine(snap: Snap): StatusLine {
     headlineSuffix: aiState === null ? '方' : `方 AI ${aiState}`,
     player: snap.current,
     placement,
-    placementTitle: `可选 ${selectable.map((board) => boardName(board)).join('、')}`,
+    placementTitle: placement && `可选 ${selectable.map(boardName).join('、')}`,
     speech:
       aiState === null
         ? `轮到 ${playerName(snap.current)}${seatKind === null ? '' : `（${seatKind === 'ai' ? 'AI' : '人类'}）`}${placement}。`

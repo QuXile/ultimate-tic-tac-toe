@@ -20,6 +20,7 @@ export interface Sample {
 
 export interface AnalysisSnapshot {
   state: 'idle' | 'running' | 'paused' | 'complete' | 'failed';
+  waiting?: string;
   points: readonly Sample[];
   symmetry: readonly (readonly number[])[];
   groups: readonly (readonly number[])[];
@@ -105,6 +106,7 @@ class Analysis {
   #timer?: ReturnType<typeof setTimeout>;
   #started?: number;
   #lastUpdate = 0;
+  #waiting = '';
   #ruleId?: string;
   #run?: Progress;
   #goal = 0;
@@ -114,7 +116,8 @@ class Analysis {
 
   constructor(private readonly kind: 'fairness' | 'heatmap') {}
 
-  watch(rule: AnyRule, draft: Settings, budget: WinRateBudget, goal: number, active = true): void {
+  watch(rule: AnyRule, draft: Settings, budget: WinRateBudget, goal: number, active = true,
+      waitFor?: (elapsed: number) => string): void {
     const map = this.kind === 'heatmap';
     const settings = map ? { ...draft, ...ANY_OPENING } : draft;
     const values = rule.settings().map(d => d.visibleWhen?.(settings) === false ? d.default : settings[d.key] ?? d.default);
@@ -132,9 +135,22 @@ class Analysis {
     this.#cache.set(key, run);
     if (this.#cache.size > 4) this.#cache.delete(this.#cache.keys().next().value!);
 
+    let waitingSince = 0;
     const sample = async () => {
       const next = nextGroup(run, goal);
       if (!next) return this.stop();
+      // 只在完整批次之间让路。逐手验证一旦开始，先算完换边的两局。
+      const reason = waitFor?.(waitingSince ? Date.now() - waitingSince : 0) ?? '';
+      if (this.#waiting !== reason) {
+        this.#waiting = reason;
+        this.#emit();
+      }
+      if (reason) {
+        waitingSince ||= Date.now();
+        this.#timer = setTimeout(sample, 80);
+        return;
+      }
+      waitingSince = 0;
       const { group, index } = next;
       const predict = budget.neural && !group.sample.prediction;
       const batch: WinRateBudget = predict ? {
@@ -170,6 +186,7 @@ class Analysis {
 
   #halt(): void {
     clearTimeout(this.#timer);
+    this.#waiting = '';
     if (this.#started !== undefined) this.#run!.elapsed += Date.now() - this.#started;
     this.#started = undefined;
     this.#pending?.cancel();
@@ -204,7 +221,7 @@ class Analysis {
     }
     return {
       points, symmetry: run?.symmetry ?? [], groups: run?.groupCells ?? [],
-      covered, settled: done, error: this.#error,
+      covered, settled: done, error: this.#error, waiting: this.#waiting,
       state: !run ? 'idle' : this.#error ? 'failed' : done === points.length ? 'complete'
         : this.#started === undefined ? 'paused' : 'running',
       elapsedMs: (run?.elapsed ?? 0) + (this.#started === undefined ? 0 : Date.now() - this.#started),

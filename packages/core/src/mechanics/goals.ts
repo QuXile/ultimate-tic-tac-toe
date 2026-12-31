@@ -12,8 +12,8 @@ export type Ownership = keyof typeof OWNERSHIP;
 
 // 顺序对应 native/game.hpp 的 Metric。存档保留可读的名称。
 export const METRICS = {
-  score: '总分', territory: '归属宫数', local: '宫内线数', cross: '跨宫线数',
-  fewer: '用子更少', earlier: '先达到相同宫数', macro: '大盘线数',
+  score: '总分', territory: '归属宫数', local: '宫内线数', cross: '宫间线数',
+  fewer: '用子更少', earlier: '先达到相同宫数', macro: '全盘连宫条数',
 } as const;
 export type Metric = keyof typeof METRICS;
 export const METRIC_KEYS = Object.keys(METRICS) as Metric[];
@@ -21,9 +21,9 @@ export const FALLBACK = { draw: '和棋', first: '先手胜', second: '后手胜
 
 export const WEIGHTS = [
   { key: 'localWeight', metric: 'local', label: '每条宫内线' },
-  { key: 'crossWeight', metric: 'cross', label: '每条跨宫线' },
+  { key: 'crossWeight', metric: 'cross', label: '每条宫间线' },
   { key: 'boardWeight', metric: 'territory', label: '每个归属宫' },
-  { key: 'macroWeight', metric: 'macro', label: '每条大盘线' },
+  { key: 'macroWeight', metric: 'macro', label: '每条全盘连宫' },
 ] as const;
 export const GOALS = { goalScore: 'score', target: 'territory', goalLocal: 'local', goalCross: 'cross' } as const;
 
@@ -48,10 +48,10 @@ export const GOAL_SETTINGS: readonly SettingDef[] = [
         ? '当前首次连线后双方均不得落子，归属不会再改变。' : '');
     },
   },
-  number('macroK', '大盘连宫长度', MAX_SIDE),
-  number('crossK', '跨宫连子长度', MAX_SIDE),
+  number('macroK', '全盘连宫长度', MAX_SIDE),
+  number('crossK', '宫间连子长度', MAX_SIDE),
   ...WEIGHTS.map(({ key, label }) => number(key, label, MAX_WEIGHT)),
-  { key: 'winMacro', type: 'bool', label: '大盘连线即胜', default: true },
+  { key: 'winMacro', type: 'bool', label: '全盘连宫即胜', default: true },
   number('target', METRICS[GOALS.target], MAX_CELLS, -1),
   number('goalScore', METRICS[GOALS.goalScore], MAX_SCORE),
   number('goalLocal', METRICS[GOALS.goalLocal], MAX_MOVES * 4),
@@ -80,8 +80,8 @@ export function goalsOf(s: Settings, grid: Grid) {
   const fallback = (s['fallback'] ?? 'draw') as keyof typeof FALLBACK;
   const macro = num('macroK') || grid.k, cross = num('crossK') || grid.k;
   const short = Math.min(grid.cols, grid.rows);
-  if (macro < 2 || macro > short) throw Error('大盘连宫长度须在 2 和棋盘短边之间。');
-  if (cross < 2 || cross > Math.min(MAX_SIDE, short ** 2)) throw Error('跨宫连子长度超出可选范围。');
+  if (macro < 2 || macro > short) throw Error('全盘连宫长度须在 2 和棋盘短边之间。');
+  if (cross < 2 || cross > Math.min(MAX_SIDE, short ** 2)) throw Error('宫间连子长度超出可选范围。');
   const macroK = winMacro || macroWeight || ranking.includes('macro') ? macro : grid.k;
   const crossK = crossWeight || goalCross || ranking.includes('cross') ? cross : 0;
   if (target > grid.boards) throw Error('获胜宫数不能超过总宫数。');
@@ -93,7 +93,7 @@ export function goalsOf(s: Settings, grid: Grid) {
     throw Error('按先后决胜需要固定首次归属，并紧跟在归属宫数之后。');
   if (ownership === 'none') {
     if (winMacro || target || allOwned || boardWeight || macroWeight || ranking.includes('territory') || ranking.includes('macro'))
-      throw Error('要比较归属宫或大盘连线，请先启用归属判定。');
+      throw Error('要比较归属宫或全盘连宫，请先启用归属判定。');
     if ([s['banX'], s['banO']].some(ownershipBan))
       throw Error('按归属限制落子需要先启用归属判定。');
   }
@@ -109,11 +109,11 @@ export type Goals = ReturnType<typeof goalsOf>;
 
 export function victoryLabels(g: Goals) {
   const items: string[] = [];
-  if (g.winMacro) items.push('大盘连 ' + g.macroK + ' 宫');
+  if (g.winMacro) items.push('全盘连 ' + g.macroK + ' 宫');
   if (g.target) items.push('拥有 ' + g.target + ' 宫');
   if (g.goalScore) items.push('总分达 ' + g.goalScore + ' 分');
   if (g.goalLocal) items.push('宫内线达 ' + g.goalLocal + ' 条');
-  if (g.goalCross) items.push('跨宫线达 ' + g.goalCross + ' 条');
+  if (g.goalCross) items.push('宫间线达 ' + g.goalCross + ' 条');
   return items;
 }
 
@@ -128,8 +128,8 @@ export function goalsSummary(g: Goals) {
   const { formula } = scoring(g);
   return [
     g.ownership === 'none' ? '不判归属' : '归属按' + OWNERSHIP[g.ownership][0] + '判定',
-    ...(g.crossK ? ['跨宫连 ' + g.crossK + ' 子'] : []),
-    ...(!g.winMacro && (g.macroWeight || g.ranking.includes('macro')) ? ['大盘连 ' + g.macroK + ' 宫'] : []),
+    ...(g.crossK ? ['宫间连 ' + g.crossK + ' 子'] : []),
+    ...(!g.winMacro && (g.macroWeight || g.ranking.includes('macro')) ? ['全盘连 ' + g.macroK + ' 宫'] : []),
     ...(formula ? [formula] : []),
     ...(items.length ? [items.join('或') + '即胜'] : []),
     ...(g.limit ? ['下满 ' + g.limit + ' 手结算'] : []),

@@ -252,6 +252,31 @@ it('终局后自动换边与手动互换只执行一次', () => {
   game.dispose();
 });
 
+it('复盘试走和首手同时生效，退出后保留实战棋谱、暂停状态和已用时间', () => {
+  const { game } = table([human, human]);
+  game.start();
+  game.play(mv(0, 0));
+  game.play(mv(0, 1));
+  tick(180);
+  game.pause();
+  const before = game.state;
+  expect(game.forkMove(mv(1, 0), '1', 1, true).ok).toBe(false);
+  expect(game.state).toBe(before);
+  expect(game.forkMove(mv(0, 2), '1', 1, true).ok).toBe(true);
+  expect(game.snapshot()).toMatchObject({ trial: true, run: 'playing', stepThinkingMs: null });
+  expect(branchMoves(game.state.archive)).toEqual(['0-0', '0-2']);
+  expect(game.forkMove(mv(0, 3), '1', 1, true).ok).toBe(false);
+  tick(1000);
+  expect(game.play(mv(2, 1)).ok).toBe(true);
+  game.deleteBranch(game.state.archive.branch);
+  tick(1000);
+  expect(game.state.run).toBe('paused');
+  expect(game.clockMs()).toBe(180);
+  expect(branchMoves(game.state.archive)).toEqual(['0-0', '0-1']);
+  expect(game.state.archive.branches).toEqual(before.archive.branches);
+  game.dispose();
+});
+
 it('推演耗时不计入原回合，退出后恢复原有计时', () => {
   const { game } = table([human, human]);
   game.start();

@@ -176,6 +176,21 @@ API int advance_tree(Tree *trees, int slot, int move, int reuse) {
   return trees[slot].play(move, reuse);
 }
 
+// 局面分析的直接预测比较所有落子后的价值。第 0 帧供调用端核对重放位置，
+// 第 m+1 帧仅在 m 合法且没有终局时有效，不改变原棋局。
+API void candidate_frames(Tree *tree, unsigned char *frames, int *outcomes) {
+  const Board &parent = tree->board;
+  parent.pack(frames);
+  std::fill_n(outcomes, 81, -1);
+  int moves[81], count = parent.legal(moves);
+  for (int i = 0; i < count; ++i) {
+    const int m = moves[i];
+    Board child = parent;
+    outcomes[m] = child.play(m);
+    if (!outcomes[m]) child.pack(frames + (m+1)*200);
+  }
+}
+
 // 每盘至多挂起一个叶子。原地收紧待评估队列，GPU 结果按上一批的顺序回填。
 API int search_batch(Tree *trees, int *slots, int n, int pending, int limit, float exploration, int tactics,
                      float noise, unsigned char *inputs,
