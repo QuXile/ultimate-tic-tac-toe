@@ -197,7 +197,9 @@ struct Turn {
   template<Kernel Mode = General, bool Complete = false>
   [[gnu::always_inline]] int advance(const Local &l, int b, int c, int made, int spans = 0, int *decision = nullptr) {
     int won = 0;
-    if constexpr (Mode == Standard) {
+    if constexpr (Mode == LeadRollout) {
+      if (made && claim(l, b)) return side + 1;
+    } else if constexpr (Mode == Standard) {
       if (made && take(side, b)) return side + 1;
     } else if constexpr (Mode == Scoring) {
       ++ply;
@@ -222,7 +224,7 @@ struct Turn {
         }
       }
     }
-    const int bit = 1 << b, mask = Mode == Scoring ? (l.empty() ? 0 : 3) : restricted(l, bit, made);
+    const int bit = 1 << b, mask = Mode == Scoring || Mode == LeadRollout ? (l.empty() ? 0 : 3) : restricted(l, bit, made);
     open[0] = (open[0] | bit) & ~((mask & 1) << b);
     open[1] = (open[1] | bit) & ~((mask >> 1) << b);
     side ^= 1;

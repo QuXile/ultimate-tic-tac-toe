@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from 'svelte';
-  import { budgetIsOff, evaluationIssue, resolveEvaluation, formatMargin, ruleById, type WinRateBudget } from '@uttt/core';
+  import { formatMargin, ruleById, type WinRateBudget } from '@uttt/core';
+  import { openingEvaluation } from '../ai/evaluationTarget.svelte';
   import { fairness, heatmap, type AnalysisSnapshot } from '../ai/fairness';
   import { ratings } from '../ai/ratings.svelte';
   import { openingWait } from '../ai/pageSchedule';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
-  import { prefs } from '../prefs.svelte';
   import Icon from '../Icon.svelte';
 
   let { target, children }: {
@@ -17,14 +17,7 @@
   const map = $derived(target === 'heatmap');
   const analysis = $derived(map ? heatmap : fairness);
   const title = $derived(map ? '首步热力图' : '公平性评估');
-  const config = $derived(map ? game.heatmapConfig : game.fairnessConfig);
-  const models = $derived(map ? game.heatmapModels : game.fairnessModels);
-  const budget = $derived(resolveEvaluation(map ? prefs.options.heatmapBudget : prefs.options.fairnessBudget, models, target));
-  const goal = $derived(map ? prefs.options.heatmapTolerance : prefs.options.fairnessTolerance);
-  const allowed = $derived(game.room.ratesAllowed);
-  const blocked = $derived(!allowed ? '房间已关闭评估' : budgetIsOff(budget) ? '已关闭'
-    : !config ? '请先修正规则设置'
-    : evaluationIssue(budget, models));
+  const { config, budget, goal, allowed, blocked } = $derived(openingEvaluation(target));
   const direct = $derived(budget.neural?.mode === 'value');
   const method = $derived(direct ? '模型直接预测' : budget.neural ? '模型逐手对弈'
     : budget.movePlayouts ? 'MCTS 逐手对弈' : 'MCTS 快速模拟');
@@ -48,7 +41,7 @@
 {#snippet status()}
   <div class="analysis-body num">
     <div class="status">
-      <strong class="truncate">{map ? title : method}</strong>
+      <strong class="truncate">{map || blocked ? title : method}</strong>
       {#if !blocked && budget.neural && !map}
         <span class="muted truncate">{game.modelName(budget.neural.model)}</span>
       {/if}
@@ -59,7 +52,7 @@
       {/if}
       <span class="spacer"></span>
       {#if !blocked && done}
-        <span class="complete">{#if direct}预测完成{:else}已达标<span> · 已停止</span>{/if}</span>
+        <span class="complete">{direct ? '预测完成' : '已达标'}</span>
       {:else if !blocked && !report.error}
         <button class="minor" aria-label={paused ? '继续评估' : '暂停评估'} onclick={() => params.openingPaused[target] = !paused}>
           <Icon name={paused ? 'play' : 'pause'} size={13}/>{paused ? '继续' : '暂停'}
@@ -72,7 +65,7 @@
       {/if}
     </div>
     {#if blocked}
-      <p class="section-note">{blocked === '已关闭' ? title + '已关闭，可在设置中开启。' : blocked}</p>
+      <p class="section-note">{blocked === '已关闭' ? '已关闭，可在设置中开启。' : blocked}</p>
     {:else if report.error}
       <p class="tone-error" role="alert">{report.error}
         <button class="minor" onclick={watch}>重试</button>
@@ -94,7 +87,6 @@
     .minor { padding-inline: 3px; }
   }
   @container (max-width: 255px) {
-    .complete span { display: none; }
     .status { gap: 2px; }
   }
 </style>

@@ -288,6 +288,30 @@
       "version": "第 8 轮",
       "symmetric": true,
       "validation": "4,890 局各取一帧，胜和负命中 84.6%，对数损失 0.3836。网页高级档各 512 局换边，对 Minimax 得分率 83.6%，对 MCTS 为 80.3%。"
+    },
+    {
+      "id": "line-lead-candidate-001",
+      "name": "连线数领先指引网络",
+      "heads": "dual",
+      "network": {
+        "encoding": "graph-v1",
+        "arch": "lead-routes-v1",
+        "width": 64,
+        "depth": 5
+      },
+      "verified": [
+        "standard-lead"
+      ],
+      "asset": "line-lead/models/candidate-001",
+      "sha256": "4cd1141647d85db0807a1b1065ca68423a04af2fe1714433def34f96bdd869fb",
+      "description": "判断追平、夺宫和指引对全盘连宫的影响。适用于 3×3 连线数领先，可自定首步限制。",
+      "architecture": "5 层 · 64 维 · 64 项特征 · 价值头与策略头",
+      "training": "用 10 万局教师对弈中的训练分区和已解残局训练，采用第 11 轮的指数移动平均权重。",
+      "calibration": "价值温度 1.0230 · 策略温度 1.0091",
+      "parameters": 208707,
+      "version": "首版 · 第 11 轮",
+      "symmetric": true,
+      "validation": "7,036 局各取一帧，胜和负命中 74.36%。12,591 个关键残局直接选点最优率 95.05%。每手限时 20 毫秒，各换边 1,024 局，对连宫攻防得分率 87.60%，对连宫评估为 78.37%。"
     }
   ]
 }

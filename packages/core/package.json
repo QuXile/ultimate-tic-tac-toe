@@ -6,6 +6,7 @@
   "description": "终极井字棋的规则、AI 搜索、对局和棋谱引擎",
   "exports": {
     ".": "./src/index.ts",
+    "./graph.json": "./training/graph.json",
     "./wasm": "./native/bundle.js"
   },
   "types": "./src/index.ts"

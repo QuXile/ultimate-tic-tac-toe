@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "encoding": "graph-v1",
+  "width": 40,
+  "rules": {
+    "standard": { "name": "标准规则", "preset": "standard-default", "corpus": "standard-default", "nodes": 171, "edges": 822 },
+    "line-lead": { "name": "连线数领先", "preset": "standard-lead", "corpus": "standard-lead", "nodes": 171, "edges": 822 },
+    "local-lines": { "name": "宫内连线", "preset": "scoring-default", "corpus": "scoring-uttt", "nodes": 163, "edges": 774 },
+    "cross-lines": { "name": "宫间连线", "preset": "scoring-cross-balanced", "corpus": "scoring-cross-balanced", "nodes": 315, "edges": 1686 }
+  },
+  "heads": {
+    "value": { "inputs": ["nodes", "edges"], "optionalInputs": ["cells"], "outputs": ["wdl"] },
+    "dual": { "inputs": ["nodes", "edges", "cells"], "optionalInputs": [], "outputs": ["wdl", "policy"] }
+  },
+  "architectures": {
+    "graph-v1": { "rules": ["standard", "line-lead", "local-lines", "cross-lines"], "heads": ["value", "dual"], "messageHeads": 4 },
+    "lead-routes-v1": { "rules": ["line-lead"], "heads": ["dual"] },
+    "standard-routes-v1": { "rules": ["standard"], "heads": ["dual"] },
+    "local-routes-v1": { "rules": ["local-lines"], "heads": ["dual"] },
+    "cross-routes-v1": { "rules": ["cross-lines"], "heads": ["dual"] }
+  },
+  "symmetry": { "group": "D4", "transforms": 8, "samples": 512, "builtinOnly": true }
+}

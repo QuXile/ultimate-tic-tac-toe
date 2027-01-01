@@ -34,8 +34,8 @@ export function decidedRate(outcome: Outcome, engine: 'mcts' | 'random' = 'mcts'
   return engine === 'random' ? rate : { ...rate, nodes: 0, q: winner === null ? [0.5, 0.5] : wins };
 }
 
-function estimate<S>(
-  rule: Rule<S>, grid: Grid, state: S, options: EstimateOptions, engine: 'mcts' | 'random',
+function estimate(
+  rule: Rule, grid: Grid, state: Position, options: EstimateOptions, engine: 'mcts' | 'random',
 ): SimulationEstimate {
   const wins: [number, number] = [0, 0];
   let draws = 0;
@@ -76,7 +76,7 @@ function estimate<S>(
   const mcts = engine === 'mcts';
   const work = Math.min(limit, mcts ? MAX_PLAYOUTS : 0x7fff_ffff);
   const cap = options.maxPlies === undefined ? 0 : Math.max(1, options.maxPlies);
-  const data = search(state as Position, mcts ? 'estimate' : 'random', work, options.rng,
+  const data = search(state, mcts ? 'estimate' : 'random', work, options.rng,
     0, MCTS_TUNING_DEFAULTS.exploration, timeLimitMs ? start + timeLimitMs : 0, now, cap, undefined, budget.strategy);
   playouts = data[Reply.Visits]!;
   wins[0] = data[Reply.X]!;
@@ -90,11 +90,11 @@ function estimate<S>(
   return { ...tally, nodes: data[Reply.Nodes]!, q: [(wins[0] + draws / 2) / playouts, (wins[1] + draws / 2) / playouts] };
 }
 
-export function estimateWinRate<S>(rule: Rule<S>, grid: Grid, state: S, options: EstimateOptions) {
+export function estimateWinRate(rule: Rule, grid: Grid, state: Position, options: EstimateOptions) {
   return estimate(rule, grid, state, options, 'random');
 }
 
-export function estimateWinRateMcts<S>(rule: Rule<S>, grid: Grid, state: S, options: EstimateOptions) {
+export function estimateWinRateMcts(rule: Rule, grid: Grid, state: Position, options: EstimateOptions) {
   return estimate(rule, grid, state, options, 'mcts');
 }
 

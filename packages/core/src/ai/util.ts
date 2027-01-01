@@ -1,4 +1,5 @@
-import { MAX_MOVES, type Grid } from '../grid';
+import type { Position } from '../engine';
+import { MAX_MOVES } from '../grid';
 import type { AIFactory, Rule } from '../rule';
 import { checkSettings } from '../settings';
 import type { SearchProfile } from './strategy';
@@ -13,11 +14,7 @@ export const searchControl = {
   },
 };
 
-export function gridOf(state: unknown): Grid {
-  return (state as { grid: Grid }).grid;
-}
-
-export function requireCurrent<S>(rule: Rule<S>, state: S, player: Player): void {
+export function requireCurrent(rule: Rule, state: Position, player: Player): void {
   const current = rule.current(state);
   if (current !== player) throw new Error(`轮到的是玩家 ${current}，无法替玩家 ${player} 落子。`);
 }

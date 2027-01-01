@@ -61,7 +61,7 @@
     .segments button { font-size: 12px; gap: 2px; padding: 0; }
     span { width: 16px; height: 16px; }
   }
-  @container (max-width: 410px) {
+  @container (max-width: 191px) {
     .segments .player b { display: none; }
   }
   @container (max-width: 380px) {

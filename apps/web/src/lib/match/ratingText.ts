@@ -2,10 +2,9 @@ import {
   CALIBRATION_MAX, CALIBRATION_MIN, formatCount, LOSS_LIMITS,
   type Assessment, type Settings, type RatingAnalysis, type RatingCandidate, type calibrationFor,
 } from '@uttt/core';
-import { hasSteps } from '../ai/ratingSettings';
-import { distanceCode, distanceLabel, drawSummary, separateLength } from '../decide/distance';
+import { distanceCode, distanceLabel, drawSummary, readDistance, separateLength } from '../decide/distance';
 import type { RatedStep } from '../ai/ratings.svelte';
-import { aiLabel, aiMark, aiSymbol, tempoMark, solved, resultNames } from './marks';
+import { aiLabel, aiMark, aiSymbol, lossBounds, tempoMark, solved, stepReading, resultNames } from './marks';
 import type { GradeChange } from '../ai/gradeHistory';
 
 export function points(score?: number) {
@@ -31,8 +30,22 @@ export function lossText(loss: number) {
 }
 
 export function assessmentLoss(entry: Pick<Assessment, 'loss'>) {
-  if (entry.loss === null) return '—';
-  return typeof entry.loss === 'object' ? '≥' + entry.loss.low * 100 : lossText(entry.loss);
+  return lossRangeText(lossBounds(entry.loss));
+}
+
+// 两路有差异时保留零值，避免把 AI 首选误读成求解最优。
+export function lossSummary(entry: Assessment, both: boolean) {
+  const { ai, loss } = entry;
+  if (entry.grade === 'forced' || entry.aiReason === 'symmetric') return '';
+  if (both && ai && loss !== null && (ai.loss || loss))
+    return 'AI 损失 ' + lossText(ai.loss) + ' · 求解损失 ' + assessmentLoss(entry);
+  if (loss !== null) return loss ? '已证损失 ' + assessmentLoss(entry) + ' 分' : '';
+  return ai?.loss ? 'AI 损失 ' + lossText(ai.loss) + ' 分' : '';
+}
+
+export function lossRangeText(bounds: ReturnType<typeof lossBounds>) {
+  if (!bounds) return '—';
+  return bounds.low === bounds.high ? lossText(bounds.low) : '≥' + bounds.low * 100;
 }
 
 const changedAfter = {
@@ -79,24 +92,31 @@ export function consequence(entry: Assessment, analysis: RatingAnalysis): string
   return actual.low === 1 ? '保持胜势' : '守住和棋';
 }
 
-export function outcome(c: RatingCandidate) {
-  if (!c.exact) return c.low === .5 ? '至少和' : c.high === .5 ? '至多和' : '—';
-  return c.low === 1 ? '胜' : c.low === 0 ? '负' : '和';
+export function resultReading(c: RatingCandidate, compact = false, distances = true) {
+  const result = solved(c);
+  const distance = c.exact && distances ? readDistance(c.steps) : undefined;
+  // 问号只修饰步数。胜率条和图表的剩余步数仍只使用可证明的 distanceCode。
+  if (compact && (result === 'win' || result === 'draw' || result === 'loss')) {
+    const letter = result === 'win' ? 'W' : result === 'loss' ? 'L' : 'D';
+    let code = distanceCode(c.low, distance);
+    if (!distances) code = letter;
+    else if (!code && distance?.kind === 'draws' && distance.draws.length > 1)
+      code = distance.complete ? 'D·' + distance.draws.length + '种' : 'D·多种';
+    else if (!code) code = letter + '?';
+    return { result, distance, code, text: code };
+  }
+  const label = result ? resultNames[result] : '—';
+  const suffix = result === 'win' ? '胜' : result === 'loss' ? '负' : '和';
+  const length = distanceLabel(distance);
+  const text = !length ? label : separateLength(distance) ? '必和 · ' + length : length + suffix;
+  return { result, distance, code: '', text };
 }
 
 export function resultText(c: RatingCandidate, compact = false, distances = true) {
-  const label = outcome(c);
-  if (!c.exact) return label;
-  if (!distances) return '必' + label;
-  const code = compact && distanceCode(c.low, c.steps);
-  if (code) return code;
-  const length = distanceLabel(c.steps, 0, compact);
-  if (!length) return '必' + label;
-  if (separateLength(c.steps)) return compact ? length : '必和 · ' + length;
-  return length + label;
+  return resultReading(c, compact, distances).text;
 }
 
-export function tempoLabel(entry: Assessment) {
+export function tempoLabel(entry: Pick<Assessment, 'tempo'>) {
   return entry.tempo === 'fastest' ? '最快胜' : entry.tempo === 'longest' ? '最长抵抗' : '';
 }
 
@@ -110,12 +130,9 @@ export function checkText(entry: Assessment) {
 
 export function gradeText(entry: Assessment, settings?: Settings) {
   const { actual, ai } = entry;
-  const symbol = aiSymbol(entry);
-  const result = solved(actual);
-  const distances = !settings || hasSteps(settings);
-  const steps = distances && actual.steps;
-  const code = steps && actual.exact && distanceCode(actual.low, steps);
-  const length = steps && (typeof steps === 'object' && 'draws' in steps ? drawSummary(steps) : distanceLabel(steps));
+  const { symbol, result, distance, tempo, proofLoss } = stepReading(entry, settings);
+  const code = distanceCode(actual.low, distance);
+  const length = distance?.kind === 'draws' ? drawSummary(distance) : distanceLabel(distance);
   const label = symbol === 'missing' ? 'AI 估分未完成' :
     symbol === 'forced' || symbol === 'symmetric' ? aiLabel(symbol) : symbol && 'AI ' + aiLabel(symbol);
   return [
@@ -124,23 +141,23 @@ export function gradeText(entry: Assessment, settings?: Settings) {
     ai && 'AI 损失 ' + lossText(ai.loss) + ' 分', ai?.unstable && '估分有波动',
     result && '求解' + resultNames[result] + (code ? ' ' + code + '（含本手）' : ''),
     result && actual.propagated && '含反推', !code && length,
-    tempoMark(entry, settings) && tempoLabel(entry),
+    tempo && tempoLabel(entry),
     typeof entry.loss === 'number' && (entry.loss ? lostOutcome(entry) : '已证最优'),
-    entry.loss !== null && '求解损失 ' + assessmentLoss(entry) + ' 分',
+    proofLoss && '求解损失 ' + lossRangeText(proofLoss) + ' 分',
   ].filter(Boolean).join(' · ');
 }
 
 export function stepEvidence(c: RatingCandidate, distances: boolean, solving: boolean) {
   if (!distances) return '当前目标不追查步数。';
-  const d = c.steps;
+  const d = readDistance(c.steps);
   if (d === undefined) {
     if (!solving) return '精确求解已关闭，暂无步数证明。';
     if (!c.exact) return '尚未确定终局步数。';
     return c.low === .5 ? '尚未确定保和需要多少步，也未判明步数是否唯一。' : '胜负已定，尚未确定需要多少步。';
   }
-  if (typeof d === 'object' && 'draws' in d) return drawSummary(d);
-  if (c.low === .5) return '从此着保和共需 ' + d + ' 步，含本手。';
-  const length = typeof d === 'number' ? '恰好 ' + d : !d.upper ? '至少 ' + d.lower
+  if (d.kind === 'draws') return drawSummary(d);
+  if (c.low === .5 && d.kind === 'exact') return '从此着保和共需 ' + d.count + ' 步，含本手。';
+  const length = d.kind === 'exact' ? '恰好 ' + d.count : !d.upper ? '至少 ' + d.lower
     : d.lower <= 1 ? '至多 ' + d.upper : d.lower + '～' + d.upper;
   return '胜方尽快取胜、负方尽量拖延时，' + length + ' 步结束，含本手。';
 }
@@ -153,7 +170,7 @@ export function aiReading(entry: Assessment) {
 // 先报能从界限确定的改走方向。其它情况只引用同轮 AI 的比较。
 export function takeaway(entry: Assessment, analysis: RatingAnalysis, label: (id: number) => string, settings?: Settings) {
   const { actual, ai, best, loss } = entry;
-  if (entry.grade === 'forced') return '只有这一处可以落子';
+  if (entry.grade === 'forced') return '';
   if (entry.aiReason === 'symmetric') return '所有合法落点对称等价';
   if (tempoMark(entry, settings)) {
     const win = entry.tempo === 'fastest';

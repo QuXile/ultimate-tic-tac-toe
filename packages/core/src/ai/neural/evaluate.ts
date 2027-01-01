@@ -1,4 +1,4 @@
-import type { AnyRule, Rule } from '../../rule';
+import type { Rule } from '../../rule';
 import { pairedStreams, randomRng } from '../../rng';
 import type { ModelPrediction, Move, NeuralEvaluation, WinRateBudget, WinRateEstimate } from '../../types';
 import { decidedRate } from '../../winRate';
@@ -7,11 +7,9 @@ import type { Position } from '../../engine';
 import { infer, neuralSearch } from './search';
 
 export async function evaluateNeural(
-  game: AnyRule, state: unknown, { neural: options, timeLimitMs, playouts }: WinRateBudget & { neural: NeuralEvaluation },
+  rule: Rule, initial: Position, { neural: options, timeLimitMs, playouts }: WinRateBudget & { neural: NeuralEvaluation },
   load: () => Promise<Predictor>, rng = randomRng(),
 ): Promise<WinRateEstimate> {
-  const rule = game as Rule<Position>;
-  const initial = state as Position;
   const { grid } = initial;
   const outcome = rule.outcome(initial, grid);
   if (outcome) return decidedRate(outcome);

@@ -1,3 +1,4 @@
+import type { Position } from './engine';
 import type { Grid } from './grid';
 import type {
   Move,
@@ -47,7 +48,7 @@ import type { Rule } from './rule';
 
 export type RunMode = 'idle' | 'playing' | 'paused';
 
-function sameSearch<S>(rule: Rule<S>, before: Seat, after: Seat) {
+function sameSearch(rule: Rule, before: Seat, after: Seat) {
   if (before.kind !== 'ai' || after.kind !== 'ai' || before.aiId !== after.aiId) return false;
   return rule.ais.find(ai => ai.id === after.aiId)?.settings().every(def =>
     def.key === 'noteInfo' || def.visibleWhen?.(after.settings) === false ||
@@ -81,9 +82,9 @@ export interface ActionResult {
   readonly notice?: string;
 }
 
-interface PreviewSnapshot<S> {
+interface PreviewSnapshot {
   readonly archive: Archive;
-  readonly display: S;
+  readonly display: Position;
   readonly view: ViewModel;
   readonly legal: readonly Move[];
   readonly current: Player;
@@ -105,9 +106,9 @@ export function nextRound({ archive: { config }, alternateNext }: SessionProgres
   return alternateNext ? { ...config, seats: swappedSeats(config.seats) } : config;
 }
 
-export interface Snapshot<S> extends SessionProgress {
+export interface Snapshot extends SessionProgress {
   readonly grid: Grid;
-  readonly display: S;
+  readonly display: Position;
   readonly trial: boolean;
   readonly reviewing: boolean;
   readonly view: ViewModel;
@@ -117,7 +118,7 @@ export interface Snapshot<S> extends SessionProgress {
   readonly stepThinkingMs: number | null;
 }
 
-export function snapshotOf<S>(rule: Rule<S>, progress: SessionProgress, cursor?: number | null): Snapshot<S> {
+export function snapshotOf(rule: Rule, progress: SessionProgress, cursor?: number | null): Snapshot {
   const saved = progress.archive;
   const archive = cursor != null && cursor < branchLength(saved) ? { ...saved, cursor } : saved;
   const grid = rule.grid(archive.config.settings);
@@ -158,8 +159,8 @@ function selectableOf(legal: readonly Move[]): readonly number[] {
   return out;
 }
 
-export class Session<S> {
-  readonly #rule: Rule<S>;
+export class Session {
+  readonly #rule: Rule;
   readonly #host: AIHost;
   readonly #now: () => number;
   readonly #schedule: (ms: number, fn: () => void) => () => void;
@@ -181,7 +182,7 @@ export class Session<S> {
   #cancelDeliver: (() => void) | null = null;
   #disposed = false;
 
-  constructor(rule: Rule<S>, host: AIHost, config: MatchConfig, options: SessionOptions = {}) {
+  constructor(rule: Rule, host: AIHost, config: MatchConfig, options: SessionOptions = {}) {
     this.#rule = rule;
     this.#host = host;
     this.#now = options.now ?? Date.now;
@@ -194,12 +195,12 @@ export class Session<S> {
     this.#state = { archive, run: 'idle', pending: null, error: null };
   }
 
-  static restore<S>(
-    rule: Rule<S>,
+  static restore(
+    rule: Rule,
     host: AIHost,
     archive: Archive,
     options: SessionOptions = {},
-  ): Session<S> {
+  ): Session {
     const session = new Session(rule, host, archive.config, options);
     session.#adopt(archive);
     return session;
@@ -221,7 +222,7 @@ export class Session<S> {
     } else if (run === 'paused' && !this.#state.error) this.#pump();
   }
 
-  get rule(): Rule<S> {
+  get rule(): Rule {
     return this.#rule;
   }
 
@@ -243,7 +244,11 @@ export class Session<S> {
   }
 
   setOptions(options: Pick<SessionOptions, 'moveDelayMs' | 'alternate'>): void {
-    this.#alternate = options.alternate ?? this.#alternate;
+    if (options.alternate !== undefined && options.alternate !== this.#alternate) {
+      this.#alternate = options.alternate;
+      // 终局后的开关立即改变下一局提示。无需编辑棋谱、重置时钟或重启 AI。
+      if (!this.#state.archive.swappedAtEnd && this.progress().outcome) this.#notify();
+    }
     if (options.moveDelayMs === undefined || options.moveDelayMs === this.#moveDelayMs) return;
     this.#moveDelayMs = Math.max(0, options.moveDelayMs);
     if (this.#state.pending) this.#pump();
@@ -437,11 +442,11 @@ export class Session<S> {
     };
   }
 
-  snapshot(): Snapshot<S> {
+  snapshot(): Snapshot {
     return snapshotOf(this.#rule, this.progress());
   }
 
-  previewAt(cursor: number): PreviewSnapshot<S> {
+  previewAt(cursor: number): PreviewSnapshot {
     return previewPosition(this.#rule, this.#state.archive, cursor);
   }
 
@@ -484,6 +489,10 @@ export class Session<S> {
 
   #commit(state: SessionState): void {
     this.#state = state;
+    this.#notify();
+  }
+
+  #notify(): void {
     for (const listener of [...this.#listeners]) {
       try {
         listener();
@@ -493,7 +502,7 @@ export class Session<S> {
     }
   }
 
-  #branchEndOutcome(archive: Archive, grid: Grid, state: S): Outcome | null {
+  #branchEndOutcome(archive: Archive, grid: Grid, state: Position): Outcome | null {
     const memo = this.#outcomeMemo;
     if (memo !== null && memo.archive === archive) return memo.outcome;
     const outcome = outcomeAt(this.#rule, archive, grid, state, branchLength(archive));
@@ -607,7 +616,7 @@ export class Session<S> {
     this.#startSearch(player, seat, state);
   }
 
-  #startSearch(player: Player, seat: Extract<Seat, { kind: 'ai' }>, state: S): void {
+  #startSearch(player: Player, seat: Extract<Seat, { kind: 'ai' }>, state: Position): void {
     this.#generation += 1;
     const generation = this.#generation;
     // 搜索期间仍可切换记录开关，落子时再决定是否写入棋谱。
@@ -700,7 +709,7 @@ export class Session<S> {
   }
 }
 
-export function previewPosition<S>(rule: Rule<S>, archive: Archive, cursor: number): PreviewSnapshot<S> {
+export function previewPosition(rule: Rule, archive: Archive, cursor: number): PreviewSnapshot {
   const length = branchLength(archive);
   if (!Number.isInteger(cursor) || cursor < 0 || cursor > length) {
     throw new Error(`预览位置 ${cursor} 不在 0–${length} 之间`);

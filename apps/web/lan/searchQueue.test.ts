@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
-import { asBoardId, asCellId, type AIHost, type Move } from '@uttt/core';
+import { asBoardId, asCellId, gameRule, type AIHost, type Move } from '@uttt/core';
 import { RoomSearchQueue } from './searchQueue';
 
 const move = { board: asBoardId(2), cell: asCellId(5) };
-const single = { player: 0, settings: {}, aiId: 'mcts', state: null } as const;
+const single = { player: 0, settings: {}, aiId: 'mcts', state: gameRule.create(gameRule.defaults()) } as const;
 const dual = { ...single, aiId: 'dual' };
 
 function rooms(cores: number) {

@@ -1,7 +1,7 @@
-import { asBoardId, asCellId, branchOutcome, cellIndex, decodeMove, describeMove, gameRule, position } from '@uttt/core';
+import { asBoardId, asCellId, branchOutcome, describeMove, gameRule, position } from '@uttt/core';
 import { ratings } from '../ai/ratings.svelte';
 import { previewMove } from '../board/preview';
-import { boardAt } from '../decide';
+import { boardAt, ctxOf } from '../decide/snap';
 import { alternativeBranches } from '../decide/review';
 import { candidateRate, recommendation, sharesPick } from '../decide/rate';
 import { game } from '../game.svelte';
@@ -26,11 +26,7 @@ class AnalysisView {
     return others.filter(({ name }) => branchOutcome(gameRule, { ...game.archive, branch: name }, this.grid));
   });
   readonly before = $derived(this.row ? position(gameRule, game.archive, this.grid, this.step - 1) : game.position);
-  readonly played = $derived.by(() => {
-    if (!this.row) return -1;
-    const move = decodeMove(this.row.move);
-    return cellIndex(this.grid, move.board, move.cell);
-  });
+  readonly played = $derived(ctxOf(game.projection).path[this.step - 1]?.id ?? -1);
   readonly ranked = $derived(this.entry?.choices ?? []);
   readonly byId = $derived(new Map(this.ranked.map(c => [c.actual.id, c])));
   readonly boardChoices = $derived.by(() => {

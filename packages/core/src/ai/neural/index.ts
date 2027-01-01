@@ -3,7 +3,6 @@ import { randomRng } from '../../rng';
 import type { SettingDef, Settings } from '../../types';
 import { noteInfoSetting, readNoteInfo } from '../searchInfo';
 import { NORMAL, STRONGEST, TEMPERATURE, modelExploration, readNumber, requireCurrent, searchBudget, searchSettings } from '../util';
-import type { Position } from '../../engine';
 import { neuralSearch } from './search';
 
 export const visits = { key: 'visits', default: NORMAL.visits, min: 2, max: STRONGEST.visits };
@@ -31,7 +30,7 @@ const tuning: SettingDef[] = [
   noteInfoSetting('在每步备注中记录模型、分析次数和用时。'),
 ];
 
-export function neuralAi<S extends Position>(rule: Rule<S>): AIFactory {
+export function neuralAi(rule: Rule): AIFactory {
   const limit = visits;
   const budget = searchSettings('访问次数', { ...limit, type: 'int', label: '访问次数',
     description: '每次沿一条分支向前搜索，起始局面计一次。' });
@@ -46,8 +45,7 @@ export function neuralAi<S extends Position>(rule: Rule<S>): AIFactory {
       const direct = options['mode'] === 'policy';
       const { amount, timeLimitMs } = searchBudget(options, limit);
       return {
-        async selectMove(position, player) {
-          const state = position as S;
+        async selectMove(state, player) {
           requireCurrent(rule, state, player);
           if (!context?.loadModel || !MODEL_ID.test(id)) throw new Error('请选择可用的模型。');
           const predict = await context.loadModel(id);

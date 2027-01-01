@@ -1,20 +1,21 @@
 import { expect, it } from 'vitest';
-import { assessMoves, type RatingAnalysis } from '@uttt/core';
-import { aiSymbol, boardMarkMode, centerMarkSize, hasBothMarks, hasMark, keySource, MARK_GAP, pairSize, solved, visibleMarks } from './marks';
+import { assessMoves } from '@uttt/core';
+import { rawAnalysis } from '../test/analysis';
+import { aiSymbol, boardMarkMode, centerMarkSize, hasBothMarks, hasMark, keySource, MARK_GAP, pairSize, solved, stepReading, visibleMarks } from './marks';
 import { ratingSummary } from '../ai/ratingSummary';
 import { gradeText } from './ratingText';
-import { recommendation } from '../decide/rate';
+import { hintReading, recommendation } from '../decide/rate';
 
-const analysis: RatingAnalysis = { nodes: 1, elapsedMs: 1, units: 128, weakUnits: 0, proved: 2,
-  choices: [
-    { id: 1, estimate: .359, low: .5, high: .5, exact: true, score: .5 },
-    { id: 2, estimate: .577, low: 0, high: 0, exact: true, score: 0 },
-  ] };
+const analysis = rawAnalysis([
+  { id: 1, estimate: .359, low: .5, high: .5, exact: true, score: .5 },
+  { id: 2, estimate: .577, low: 0, high: 0, exact: true, score: 0 },
+], 128);
+const policy = { reversal: 0, tolerance: .06 };
+const choices = assessMoves(analysis, policy);
+const draw = choices[0]!, loss = choices[1]!;
 const both = { bothMarks: true, goal: 'steps' };
 
 it('AI 首选可以必负，优先显示证明并保留原始估分', () => {
-  const choices = assessMoves(analysis, { reversal: 0, tolerance: .06 });
-  const loss = choices[1]!;
   expect(aiSymbol(loss)).toBe('best');
   expect(visibleMarks(loss)).toEqual({ result: 'loss' });
   expect(visibleMarks({ ...loss, actual: { ...loss.actual, high: .5 } })).toEqual({ result: 'upper' });
@@ -23,30 +24,40 @@ it('AI 首选可以必负，优先显示证明并保留原始估分', () => {
   expect(keySource(choices[0]!)).toBe('ai');
   expect(recommendation(choices)?.actual.id).toBe(1);
   expect(loss.actual.estimate).toBe(.577);
+  expect(stepReading(loss)).toMatchObject({
+    result: 'loss', symbol: 'best', aiLoss: { low: 0, high: 0 }, proofLoss: { low: .5, high: .5 },
+  });
+});
+
+it('仅开放建议时只提供灯泡位置，切换权限不暴露前一次的评级和并列候选', () => {
+  const granted = hintReading(choices, true);
+  expect(granted.choices).toBe(choices);
+  expect(granted.pick?.actual.id).toBe(1);
+  const restricted = hintReading(choices, false);
+  expect(restricted).toEqual({ ready: true, id: 1, pick: undefined, choices: undefined });
+  expect(hintReading(undefined, false).ready).toBe(false);
+  expect(hintReading([], false).ready).toBe(true);
 });
 
 it('当前落子独立于历史和候选密度，悬停可临时补足未常驻的标记', () => {
-  const [draw, loss] = assessMoves(analysis, { reversal: 0, tolerance: .06 });
-  const quiet = { ...loss!, loss: 0 };
+  const quiet = { ...loss, loss: 0 };
   const settings = { board: 'key', boardCurrent: true, boardHover: true };
   expect(boardMarkMode(quiet, 'history', settings)).toBe('hover');
-  expect(boardMarkMode(draw!, 'history', settings)).toBe('always');
+  expect(boardMarkMode(draw, 'history', settings)).toBe('always');
   expect(boardMarkMode(quiet, 'current', settings, 'off')).toBe('always');
   const none = { board: 'off', boardCurrent: false, boardHover: false };
-  expect(boardMarkMode(loss!, 'history', none)).toBeUndefined();
-  expect(boardMarkMode(loss!, 'current', { ...none, board: 'all' }, 'all')).toBeUndefined();
-  expect(boardMarkMode(loss!, 'current', { ...none, boardHover: true })).toBe('hover');
-  expect(boardMarkMode(loss!, 'candidate', settings, 'off')).toBeUndefined();
-  expect(boardMarkMode(loss!, 'candidate', none, 'hover')).toBe('hover');
-  expect(boardMarkMode(draw!, 'candidate', none, 'key')).toBe('always');
+  expect(boardMarkMode(loss, 'history', none)).toBeUndefined();
+  expect(boardMarkMode(loss, 'current', { ...none, board: 'all' }, 'all')).toBeUndefined();
+  expect(boardMarkMode(loss, 'current', { ...none, boardHover: true })).toBe('hover');
+  expect(boardMarkMode(loss, 'candidate', settings, 'off')).toBeUndefined();
+  expect(boardMarkMode(loss, 'candidate', none, 'hover')).toBe('hover');
+  expect(boardMarkMode(draw, 'candidate', none, 'key')).toBe('always');
   expect(boardMarkMode(quiet, 'candidate', none, 'key')).toBe('hover');
   expect(boardMarkMode(quiet, 'candidate', none, 'key', true)).toBe('always');
   expect(boardMarkMode(quiet, 'current', none, 'key', true)).toBeUndefined();
 });
 
 it('双标可以并列显示分歧和部分界限，切换显示不改变重点、导出和读屏说明', () => {
-  const rows = assessMoves(analysis, { reversal: 0, tolerance: .06 });
-  const [draw, loss] = [rows[0]!, rows[1]!];
   const upper = { ...loss, actual: { ...loss.actual, high: .5, exact: false } };
   expect(visibleMarks(loss, both)).toEqual({ ai: 'best', result: 'loss' });
   expect(visibleMarks(draw, both)).toEqual({ ai: 'blunder', result: 'draw' });
@@ -77,7 +88,7 @@ it('未完成一轮估算时标记为待算，双标仍保留已有的求解结�
   const unknown = { ...analysis.choices[1]!, high: 1, exact: false, score: .577 };
   const make = (estimate?: number, weak?: number) => assessMoves({
     ...analysis, proved: 1, choices: [analysis.choices[0]!, { ...unknown, estimate, weak }],
-  }, { reversal: 0, tolerance: .06 });
+  }, policy);
   const rated = make(.577)[1]!;
   expect(visibleMarks(rated)).toEqual({ ai: 'best' });
   expect(hasBothMarks(rated, both)).toBe(false);
@@ -94,7 +105,6 @@ it('未完成一轮估算时标记为待算，双标仍保留已有的求解结�
 
 it('唯一合法着、对称等价和全部同分各用独立方标，求解同结果不覆盖 AI 判断', () => {
   const draw = analysis.choices[0]!;
-  const policy = { reversal: 0, tolerance: .06 };
   const forced = assessMoves({ ...analysis, choices: [draw], proved: 1 }, policy)[0]!;
   const tied = { ...draw, id: 2 };
   const symmetric = assessMoves({ ...analysis, equivalent: true, choices: [draw, tied] }, policy)[0]!;
@@ -118,37 +128,27 @@ it('唯一合法着、对称等价和全部同分各用独立方标，求解同�
   expect(aiSymbol(close[1]!)).toBe('best');
 });
 
-it('多处 AI 并列首选，只给 7 步胜的落点标闪电', () => {
-  const choices = [1, 1, 1, .904, .94, .933].map((estimate, id) => ({
-    id, estimate, low: 1, high: 1, exact: true, score: 1, steps: id === 0 ? 7 : 13,
-  }));
-  const rows = assessMoves({ ...analysis, choices, proved: choices.length }, { reversal: 0, tolerance: .06 });
+it.each([
+  { score: 1, steps: [7, 13, 13, 13, 13, 13], estimates: [1, 1, 1, .904, .94, .933], result: 'win', tempo: 'fastest', label: '最快胜' },
+  { score: 0, steps: [24, 12, 10], estimates: [.009, 0, .001], result: 'loss', tempo: 'longest', label: '最长抵抗' },
+])('只有步数占优的一着标「$label」，单标保留，隐藏步数时去掉', ({ score, steps, estimates, result, tempo, label }) => {
+  const choices = steps.map((n, id) => ({ id, estimate: estimates[id]!, low: score, high: score, exact: true, score, steps: n }));
+  const rows = assessMoves({ ...analysis, choices, proved: choices.length }, policy);
   const first = rows[0]!;
-  expect(visibleMarks(first)).toEqual({ result: 'win', tempo: 'fastest' });
-  expect(visibleMarks(first, both)).toEqual({ ai: 'best', result: 'win', tempo: 'fastest' });
   expect(rows.filter(row => visibleMarks(row).tempo)).toEqual([first]);
   expect(keySource(first)).toBe('proof');
-  expect(visibleMarks(first, { goal: 'outcome' }).tempo).toBeUndefined();
-});
-
-it('全部必负时，最长抵抗的沙漏在双标缩为单标后仍保留，关闭步数后同步隐藏', () => {
-  const choices = [24, 12, 10].map((steps, id) => ({
-    id, estimate: [.009, 0, .001][id]!, low: 0, high: 0, exact: true, score: 0, steps,
-  }));
-  const rows = assessMoves({ ...analysis, choices, proved: choices.length }, { reversal: 0, tolerance: .06 });
-  const first = rows[0]!;
-  expect(visibleMarks(first, both)).toEqual({ ai: 'best', result: 'loss', tempo: 'longest' });
-  expect(visibleMarks(first, both, true)).toEqual({ result: 'loss', tempo: 'longest' });
-  expect(gradeText(first, both)).toContain('最长抵抗');
+  expect(visibleMarks(first, both)).toEqual({ ai: 'best', result, tempo });
+  expect(visibleMarks(first, both, true)).toEqual({ result, tempo });
+  expect(gradeText(first, both)).toContain(label);
   for (const goal of ['outcome', 'off']) {
     const settings = { ...both, goal };
-    expect(visibleMarks(first, settings, true)).toEqual({ result: 'loss' });
-    expect(gradeText(first, settings)).not.toContain('最长抵抗');
+    expect(visibleMarks(first, settings, true)).toEqual({ result });
+    expect(gradeText(first, settings)).not.toContain(label);
   }
 });
 
 it('特殊评级只占一档，详情统计保留被证明覆盖的 AI 评级', () => {
-  const best = assessMoves(analysis, { reversal: 0, tolerance: .06 })[1]!;
+  const best = loss;
   const critical = { ...best, critical: true, tempo: 'longest' as const };
   const alsoBrilliant = { ...best, brilliant: true };
   const entries = [critical, alsoBrilliant, best];

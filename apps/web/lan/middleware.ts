@@ -13,7 +13,7 @@ import { AIWorkerPool, runSearchWorker, type WorkerChannel } from '@uttt/core';
 import { RoomError } from './handoff';
 import { adapters } from './adapters';
 import { address, DesktopLan, desktopOwner, gameOrigin, sameOrigin, type Upgrade } from './network';
-import { HOST, ROOM_PATH, packRoom, type Command, type RoomView, type Setup } from './protocol';
+import { HOST, ROOM_PATH, packetKind, packRoom, type Command, type RoomBasis, type RoomView, type Setup } from './protocol';
 import { Room } from './room';
 import { RoomSearchQueue } from './searchQueue';
 import { modelLoader } from '../models/loader';
@@ -32,16 +32,17 @@ class Reply {
 }
 
 // 同一轮唤醒共用序列化和压缩结果。下一轮重取计时，避免重连后时钟滞后。
-const replies = new WeakMap<Room, { version: number; full?: Reply; changes?: Reply }>();
-function broadcast(room: Room, view: RoomView, revision?: number): Reply {
+type Batch = { version: number } & Partial<Record<ReturnType<typeof packetKind>, Reply>>;
+const replies = new WeakMap<Room, Batch>();
+function broadcast(room: Room, view: RoomView, known: Partial<RoomBasis>): Reply {
   let batch = replies.get(room);
   if (batch?.version !== view.version) {
     batch = { version: view.version };
     replies.set(room, batch);
-    setImmediate(() => replies.delete(room));
+    setImmediate(() => { if (replies.get(room) === batch) replies.delete(room); });
   }
-  const key = revision === view.revision ? 'changes' : 'full';
-  return batch[key] ??= new Reply(packRoom(view, revision));
+  const key = packetKind(view, known);
+  return batch[key] ??= new Reply(packRoom(view, known));
 }
 
 // 子线程只启动搜索。
@@ -79,6 +80,7 @@ interface Request {
   token: string;
   version: number;
   revision: number;
+  contentVersion?: number;
   name?: string;
   command: Command;
 }
@@ -179,12 +181,12 @@ export function createRooms(server?: Pick<Server, 'address' | 'on' | 'off'> | nu
       return id === HOST ? packRoom(room.view()) : null;
     }
     if (action === 'watch') {
-      const changed = await room.wait(version, signal, id);
-      return changed && !signal.aborted ? broadcast(room, room.afterWait(token), request.revision) : null;
+      const changed = await room.wait(version, signal, id, request.contentVersion);
+      return changed && !signal.aborted ? broadcast(room, room.afterWait(token), request) : null;
     } else if (action === 'act' && request.command) {
       room.act(id, request.revision, request.command);
     } else throw new RoomError('请求无效。');
-    return broadcast(room, room.view(), request.revision);
+    return broadcast(room, room.view(), request);
   }
 
   async function respond(req: IncomingMessage, res: ServerResponse): Promise<void> {

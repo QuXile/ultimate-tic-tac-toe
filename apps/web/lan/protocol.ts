@@ -146,8 +146,10 @@ export type Proposal = RequestKind & {
 
 export interface RoomView {
   code: string;
+  // 广播序号用于丢弃迟到的响应，命令修订号用于拒绝过期操作，棋谱版本用于决定是否传全谱。
   version: number;
   revision: number;
+  contentVersion: number;
   round: number;
   open: boolean;
   members: Member[];
@@ -180,18 +182,70 @@ export function gameVoters(places: Places, from: number): number[] {
   return [...new Set(places.map(id => id ?? HOST))].filter(id => id !== from);
 }
 
-export function packRoom({ game, ...state }: RoomView, knownRevision?: number) {
-  return { ...state, sentAt: Date.now(), game: knownRevision === state.revision ? undefined : { ...game, archive: saveArchive(game.archive) } };
+// 在决定是否显示操作和服务端受理请求时使用同一组门槛。实际落点和暂停状态仍须在提交时核对。
+export function proposalIssue(view: RoomView, from: number, action: 'swap' | 'substitute', fork: boolean) {
+  const { game, places, members, requests, options } = view;
+  if (from !== HOST && !places.includes(from)) return '观战时不能操作对局。';
+  if (isTrial(game.archive)) return '请先退出推演。';
+  if (requests.some(r => r.action !== 'sit')) return '请先处理已有的对局请求。';
+  if (members.some(m => m.away && (m.id === HOST || places.includes(m.id)))) return '正在等待重连。';
+  const vacant = emptyPlaces(game.archive.config.seats, places).length;
+  if (action === 'swap') return vacant === 2 ? '请先安排棋手。' : null;
+  if (vacant) return '请等待玩家入座，或由房主将空位设为 AI。';
+  if (from !== HOST && !guestMayPause(options, game)) return '仅房主和有暂停权限的棋手可申请代下。';
+  if (typeof fork !== 'boolean' || (from !== HOST && fork && !options.allowBranches)) return '无法申请创建分支。';
+  return null;
 }
 
-export type RoomPacket = ReturnType<typeof packRoom>;
+export type RoomBasis = Pick<RoomView, 'revision' | 'contentVersion'>;
 
-export function unpackRoom({ game, sentAt, requests, ...state }: RoomPacket, previous?: RoomView | null): RoomView {
+export function packetKind(view: RoomView, known?: Partial<RoomBasis>) {
+  if (known?.contentVersion !== view.contentVersion) return 'full';
+  return known.revision === view.revision ? 'members' : 'progress';
+}
+
+type WireProgress = Omit<SessionProgress, 'archive'> & (
+  | { archive: SavedGame }
+  | { archive?: undefined; turnElapsedMs: number }
+);
+export interface RoomPacket extends Omit<RoomView, 'game'> {
+  sentAt: number;
+  game?: WireProgress;
+}
+
+export function packRoom(view: RoomView, known?: Partial<RoomBasis>): RoomPacket {
+  const { game: { archive, ...progress }, ...state } = view;
+  const kind = packetKind(view, known);
+  const game = kind === 'members' ? undefined : kind === 'full'
+    ? { ...progress, archive: saveArchive(archive) }
+    : { ...progress, turnElapsedMs: archive.turnElapsedMs };
+  return { ...state, sentAt: Date.now(), game };
+}
+
+// 返回原对象表示迟到或重复的响应。缺少匹配的底稿时返回 null，由客户端主动索取全谱。
+export function unpackRoom({ game, sentAt, requests, ...state }: RoomPacket, previous?: RoomView | null): RoomView | null {
+  if (previous && state.code !== previous.code) return null;
+  if (previous && (state.version < previous.version ||
+    state.version === previous.version && state.contentVersion === previous.contentVersion)) return previous;
+  let current: SessionProgress;
+  if (game?.archive) {
+    current = { ...game, archive: unpack(game.archive) };
+  } else {
+    if (!previous || previous.round !== state.round || previous.contentVersion !== state.contentVersion) return null;
+    if (!game) {
+      if (previous.revision !== state.revision) return null;
+      current = previous.game;
+    } else {
+      const { turnElapsedMs, ...progress } = game;
+      const { archive } = previous.game;
+      current = { ...progress, archive: archive.turnElapsedMs === turnElapsedMs ? archive : { ...archive, turnElapsedMs } };
+    }
+  }
   const offset = Date.now() - sentAt;
   return {
     ...state,
     requests: requests.map(r => ({ ...r, expires: r.expires + offset })),
-    game: game ? { ...game, archive: unpack(game.archive) } : previous!.game,
+    game: current,
   };
 }
 

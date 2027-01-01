@@ -1,7 +1,6 @@
-const quotas = { natural: 6, opening: 5, middle: 4, tactical: 3, repeat: 2 };
-const cycle = Object.entries(quotas).flatMap(([kind, count]) =>
-  Array.from({ length: count }, (_, n) => ({ kind, n, at: (n + .5) / count }))
-).sort((a, b) => a.at - b.at);
+import { goals, schedule } from './corpus.mjs';
+
+const stratum = schedule(goals);
 const tactics = ['onlyDefense', 'trap', 'claim', 'free', 'endgame'];
 const code = m => m.board * 9 + m.cell;
 
@@ -30,22 +29,19 @@ export function makeStrata({ gameRule: rule, createRng, linesOf }) {
   }
 
   return index => {
-    const { kind, n } = cycle[index % cycle.length];
+    const { kind, rank, repeatGroup, repeatIndex } = stratum(index);
     if (kind === 'natural') return { kind, moves: [] };
-    const rank = Math.floor(index / cycle.length) * quotas[kind] + n;
-    const repeatGroup = Math.floor(rank / 100) * 5 + rank % 5;
-    const repeated = kind === 'repeat';
-    const ordinal = repeated ? repeatGroup : rank;
+    const ordinal = repeatGroup ?? rank;
     const openingClass = ordinal % groups.length;
     const round = Math.floor(ordinal / groups.length);
     const orbit = groups[openingClass];
     const first = orbit[round % orbit.length];
     const meta = { kind, openingClass };
-    if (repeated) Object.assign(meta, { repeatGroup, repeatIndex: Math.floor(rank / 5) % 20 });
+    if (repeatGroup !== undefined) Object.assign(meta, { repeatGroup, repeatIndex });
     if (kind === 'tactical') meta.tactic = tactics[(ordinal + round) % tactics.length];
 
     // 同组复弈只复用起点种子。探索前缀不计入参考棋手的标签。
-    const rng = createRng(618210000 + (repeated ? 100000 + repeatGroup : index));
+    const rng = createRng(618210000 + (repeatGroup !== undefined ? 100000 + repeatGroup : index));
     const length = kind === 'opening' ? (round % 5 === 0 ? 1 : 5 + rng.int(8))
       : kind === 'middle' ? 13 + rng.int(24)
       : kind === 'tactical' ? 20 + rng.int(15)

@@ -9,7 +9,7 @@
   import Icon from '../Icon.svelte';
   import SwapSeats from './SwapSeats.svelte';
   import SeatButton from './SeatButton.svelte';
-  import SeatDetail from './SeatDetail.svelte';
+  import PanelError from '../PanelError.svelte';
   import SideDetail from '../SideDetail.svelte';
   import { playerName } from '../settings/format';
 
@@ -22,8 +22,8 @@
   const manual = $derived((rate?.source === 'missing' || !!rate?.proofOnly) && !ratings.issue && !ratings.pending && !pending);
   const empty = $derived(rate?.proofOnly ? rate.label :
     ratings.issue ? '选择分析方法' : pending ? ratings.paused ? '分析已暂停' : '分析中…' :
-    manual && ratings.error ? '点击重试' : prefs.rating['auto'] === 'end' && !ratings.ended ? (manual ? '点击提前分析' : '终局后分析') :
-    manual ? '点击分析' : rate?.label || '尚未分析');
+    manual && ratings.error ? '重试' : prefs.rating['auto'] === 'end' && !ratings.ended ? (manual ? '提前分析' : '终局后分析') :
+    manual ? '分析当前局面' : rate?.label || '尚未分析');
   const versus = $derived(game.stats);
   const myTurn = $derived(game.shared && !review && room.controls(game.projection.current) && status.phase === 'playing'
     && game.seats[game.projection.current]?.seat.kind === 'human');
@@ -97,7 +97,11 @@
             {#if versus}<strong><span class="sr-only">{versus.title}</span>{versus.values[row.player]}</strong>{/if}
           </SeatButton>
         {/snippet}
-        <SeatDetail player={row.player} seat={row.seat}/>
+        {#await import('./SeatDetail.svelte') then { default: SeatDetail }}
+          <SeatDetail player={row.player} seat={row.seat}/>
+        {:catch error}
+          <PanelError name="棋手详情" {error}/>
+        {/await}
       </SideDetail>
     {/each}
   </div>

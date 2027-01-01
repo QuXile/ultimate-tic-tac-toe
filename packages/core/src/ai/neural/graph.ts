@@ -1,9 +1,10 @@
+import graph from '../../../training/graph.json' with { type: 'json' };
 import { searchProfile } from '../strategy';
 import { cellIndex, flatLineTable, linesOf, markOf, MAX_SIDE } from '../../grid';
 import type { Position } from '../../engine';
 import { other, type Move } from '../../types';
 
-export const GRAPH_WIDTH = 40;
+export const GRAPH_WIDTH = graph.width;
 
 export interface GameGraph {
   readonly nodes: Float32Array;
@@ -22,7 +23,8 @@ export interface Predictor {
 export function supportsGraph(state: Position) {
   const [x, o] = state.ban;
   if (x !== o || !['line', 'anyStuck', 'bothStuck', 'never'].includes(x)) return false;
-  const g = state.goals, { kind } = searchProfile(state);
+  const g = state.goals, { kind, preset } = searchProfile(state);
+  if (preset === graph.rules['line-lead'].preset) return true;
   if (kind === 'points' || kind === 'cross') return g.ranking.length === 1 || g.fallback === 'draw';
   return g.ownership === 'first' && (kind === 'claim' && g.ranking[0] === 'territory' ||
     kind === 'line' && !g.ranking.length);
@@ -119,7 +121,9 @@ export function graphEncoder(initial: Position) {
     const points = scoring ? state.scores : owned;
     const { target, ranking, fallback } = state.goals;
     const last = state.lastClaim;
-    const tie = !scoring ? null : ranking.includes('fewer') ? 'moves' : fallback;
+    // 比宫数的连宫规则也有平分判和位。其他旧连宫模型保持全零。
+    const tie = scoring ? (ranking.includes('fewer') ? 'moves' : fallback)
+      : state.goals.ownership === 'lead' ? 'draw' : null;
     nodes.set([
       +(me === 0), +(!scoring && !target), +(target > 0), +scoring,
       cols / MAX_SIDE, rows / MAX_SIDE, k / MAX_SIDE,

@@ -1,8 +1,15 @@
+<script module lang="ts">
+  import type { Model } from '../../../models/catalog';
+  declare const __UTTT_MODEL_DETAILS__: Record<string, Partial<Model>>;
+  const details = typeof __UTTT_MODEL_DETAILS__ === 'undefined' ? {} : __UTTT_MODEL_DETAILS__;
+</script>
+
 <script lang="ts">
   import { aiRuleId, BUILTIN_PRESETS, ruleName, supportsModelPreset, type AiPurpose, type MatchConfig } from '@uttt/core';
   import { aiPresetFor, type ModelSet } from '../../../models/catalog';
   import { importLocalModels, removeLocalModel } from '../../../models/local';
-  import { modelEntries, strategyEntries, recommended, presetName, type Entry, type LibraryKind } from './library';
+  import { recommended, type LibraryKind } from './library';
+  import { modelEntries, strategyEntries, presetName, type Entry } from './libraryDetails';
   import Library from '../Library.svelte';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
@@ -18,9 +25,15 @@
   const neural = $derived(kind === 'gnn');
   const topic = $derived(neural ? '模型' : '策略');
   const preset = $derived(config && aiPresetFor(config.settings));
-  const entries = $derived(kind === 'gnn' ? modelEntries(game.catalog, models, remote, purpose) : strategyEntries(kind, models, purpose));
   const automatic = $derived(recommended(kind, models, purpose)?.id);
   const used = $derived(active === 'auto' ? automatic : active);
+  const archived = $derived(game.catalog.filter(m => m.archived));
+  let history = $state<boolean>();
+  const historical = $derived(history ?? archived.some(m => m.id === used));
+  const entries = $derived(kind === 'gnn'
+    ? modelEntries(game.catalog.filter(m => !!m.archived === historical)
+      .map(m => m.local ? m : { ...details[m.id], ...m }), models, remote, purpose)
+    : strategyEntries(kind, models, purpose));
   const available = $derived(entries.filter(e => e.status === 'verified'));
   const trials = $derived(entries.filter(e => e.status === 'untested'));
   const groups = $derived([
@@ -32,7 +45,6 @@
   const item = $derived(entries.find(e => e.id === (picked ?? (used || automatic))) ?? available[0] ?? trials[0] ?? entries[0]);
   const support = $derived(config && item && item.status !== 'incompatible');
   const current = $derived(item?.id === active);
-  const count = $derived(available.length + trials.length);
   const inUse = $derived(item?.local && game.modelUse(item.id));
   let library: Library | undefined;
   let input = $state<HTMLInputElement>();
@@ -60,6 +72,7 @@
     try {
       const added = await importLocalModels(files, importPreset);
       await game.refreshModels();
+      history = false;
       review(added[0]!.id);
       info = '已在本机保存 ' + added.length + ' 个模型。';
       if (library) library.inspect();
@@ -76,6 +89,7 @@
     try {
       await removeLocalModel(item.id);
       await game.refreshModels();
+      history = undefined;
       review(used || automatic);
       info = '已移除本地模型。';
       if (!library) params.notice(info);
@@ -87,7 +101,7 @@
 
   function dismiss() {
     if (busy) return;
-    if (confirming || importing && item) review();
+    if (confirming || importing) review();
     else close();
   }
 </script>
@@ -97,19 +111,29 @@
     <small class="ok state"><Icon name="check" size={13}/>{pending ? '待应用' : active === 'auto' ? '自动选用' : '使用中'}</small>
   {:else if config && row.id === automatic}
     <small class="ok state"><Icon name="rating" size={13}/>推荐</small>
-  {:else}
-    <small class={{ trial: row.status === 'untested' }}>{row.badge}</small>
   {/if}
 {/snippet}
 
+{#snippet scopes()}
+  <div class="scopes" role="group" aria-label="模型范围">
+    {#each [false, true] as old}
+      <button class="minor" aria-pressed={historical === old} disabled={busy || confirming || importing}
+        onclick={() => { history = old; review(used || automatic || ''); }}>
+        {old ? '已归档' : '常用'} <span>{old ? archived.length : game.catalog.length - archived.length}</span>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
 <Library bind:this={library} title={importing ? '导入本地模型' : title}
+  filters={neural && archived.length ? scopes : undefined}
   subtitle={role + ' · ' + (config
-    ? ruleName(config.settings, prefs.presets['rules']) + ' ' + config.settings['cols'] + ' × ' + config.settings['rows']
-      + ' · ' + (count ? count + ' 个可选项' : '暂无可用' + topic) : '请先修正规则')}
+    ? ruleName(config.settings, prefs.presets['rules']) + ' · ' + config.settings['cols'] + ' × ' + config.settings['rows']
+    : '请先修正规则')}
   selected={importing ? undefined : item?.id} close={dismiss} {busy} {confirming}
-  backLabel={importing && item ? '模型库' : undefined}>
+  backLabel={importing ? '模型库' : undefined}>
   {#snippet tools()}
-    {#if neural && !importing}
+    {#if neural && !importing && (item || archived.length)}
       <button class="minor add" aria-label="导入本地模型" disabled={busy || confirming}
         onclick={() => { review(); importing = true; }}>
         <Icon name="upload" size={16}/><span>导入<span class="full">本地模型</span></span>
@@ -126,48 +150,56 @@
             {const unavailable = $derived(row.status === 'incompatible')}
             <button class={{ entry: true, unavailable }} aria-pressed={selected} title={row.name}
               disabled={busy || confirming} onclick={() => { review(row.id); inspect(); }}>
-              <strong>{#if row.local}<Icon name="file" size={14}/>{/if}{row.name}</strong>
-              <span><small class="truncate">{row.type}</small>{@render usage(row)}</span>
+              <strong>{row.name}</strong>
+              {#if neural}
+                <span>
+                  <small class="truncate">{#if row.local}<Icon name="file" size={13}/>{/if}{row.type}</small>
+                  {@render usage(row)}
+                </span>
+              {:else}
+                {@render usage(row)}
+              {/if}
             </button>
           {/each}
         </section>
       {/if}
     {/each}
+    {#if !entries.length}<p class="fine">暂无{topic}</p>{/if}
   {/snippet}
 
   {#if neural && (game.libraryError || error)}<p class="error" role="alert">{error || game.libraryError}</p>{/if}
   {#if info}<p class="notice" role="status">{info}</p>{/if}
   {#if neural && (importing || !item)}
     {#if !importing}<h3>导入本地模型</h3>{/if}
-    <p>可同时选择多个使用图接口 v1 的 ONNX 文件。模型只保存在当前浏览器，仅限本站使用，不会上传。</p>
-    <label class="preset">没有清单时，模型适用的规则
+    <p>选择一个或多个 ONNX 模型（图接口 v1）。如有 manifest.json 请一并选择，以清单中的规则和说明为准。</p>
+    <label class="preset">无清单时的适用规则
       <select value={importPreset} disabled={busy} onchange={e => target = e.currentTarget.value}>
         {#each targets as p}
           <option value={p.id} disabled={!p.enabled}>{presetName(p.id)}{p.enabled ? '' : '（图接口不支持）'}</option>
         {/each}
       </select>
     </label>
-    <p>若模型附带 manifest.json，请和 ONNX 一起选择。清单中的规则和说明优先。仅导入可信文件，试运行通过不代表预测准确。</p>
+    <p>仅导入可信文件。试运行通过不代表预测准确。</p>
     <input type="file" accept=".onnx,.json" multiple hidden bind:this={input}
       onchange={e => { const file = e.currentTarget; if (file.files?.length) void install(Array.from(file.files)); file.value = ''; }}/>
     <button class="primary install" disabled={busy} onclick={() => input?.click()}><Icon name="upload" size={16}/>{busy ? '正在验证模型…' : '选择文件'}</button>
-    <p class="fine">清除网站数据会移除本地模型。联机时仅本机的建议、评估和评级可使用它们。</p>
+    <p class="fine">模型仅保存在此浏览器的本站数据中，不会上传。清除数据即移除模型。联机时仅供本机建议、评估和评级使用。</p>
   {:else if item}
     {#key item.id}
       <div class="detail">
         <h3>{item.name}</h3>
         <div class="summary">
-          {#if config && item.status !== 'incompatible' && (item.id === used || item.id === automatic)}
-            {@render usage(item)}
-          {/if}
+          {@render usage(item)}
           <strong class={{ ok: item.status === 'verified', trial: item.status === 'untested' }}>
-            {item.status === 'untested' ? '可试用' : item.status === 'incompatible' ? '不可用' : item.badge}
+            {item.badge}
           </strong>
           <span>{item.type}</span>
         </div>
-        <p>{item.description}</p>
-        {#if !config}<p class="note">请先修正规则设置。</p>
-        {:else if item.note}<p class={item.status === 'verified' ? 'notice' : 'note'}>{item.note}</p>{/if}
+        {#if item.archiveReason}
+          <p class="history">{item.archiveReason}仅支持手动选择。</p>
+        {/if}
+        {#if item.description}<p>{item.description}</p>{/if}
+        {#if config && item.note}<p class={item.status === 'verified' ? 'notice' : 'note'}>{item.note}</p>{/if}
         <dl>
           {#each item.facts as [label, value]}
             {#if value}<dt>{label}</dt><dd class={{ identifier: label === '模型标识' }}>{value}</dd>{/if}
@@ -182,7 +214,7 @@
   {#snippet footer()}
     {#if importing || !item}
       <span class="fine">{neural ? '支持纯价值与双头模型' : ''}</span>
-      <button disabled={busy} onclick={dismiss}>{item ? '取消导入' : '关闭'}</button>
+      <button disabled={busy} onclick={dismiss}>{importing ? '取消导入' : '关闭'}</button>
     {:else if confirming}
       <span>移除后仍可回看存档。继续对局前需补齐模型或更换棋手。</span>
       <button disabled={busy} onclick={dismiss}>取消</button>
@@ -191,9 +223,9 @@
       {#if item.local}
         <button class="minor remove" disabled={!!inUse || busy} onclick={() => removing = item!.id}><Icon name="delete" size={15}/>移除</button>
       {/if}
-      <span class="fine">{inUse ? inUse + '正在使用' : reading ? '当前设置只读' : !support ? '仅可查看' + topic + '资料'
-        : current && pending ? '两路策略可用后生效' : current ? '已指定此' + topic : item.id === used ? '已自动匹配，指定后保持不变'
-        : item.status === 'untested' ? '尚未验证，谨慎试用' : '确认后生效'}</span>
+      <span class="fine">{inUse ? inUse + '正在使用' : reading ? '当前设置只读' : !support ? ''
+        : current && pending ? '选好两路策略后生效' : current ? '' : item.id === used ? '指定后不再自动匹配'
+        : item.status === 'untested' ? '尚未验证，谨慎试用' : ''}</span>
       {#if reading || (current && support)}
         <button disabled={busy} onclick={dismiss}>{reading ? '关闭' : '完成'}</button>
       {:else}
@@ -205,10 +237,16 @@
 </Library>
 
 <style>
-  small { flex: none; font-size: inherit; color: var(--fg-3); }
+  .scopes { display: flex; gap: 16px; padding: 0 14px; border-bottom: 1px solid var(--line); }
+  .scopes button { padding: 6px 5px 9px; border-radius: 0; font-size: var(--fs-sm); color: var(--fg-2); }
+  .scopes span { font-variant-numeric: tabular-nums; }
+  .scopes button[aria-pressed=true] { color: var(--accent-strong); box-shadow: inset 0 -3px var(--accent); font-weight: 650; }
+  .detail .history { padding: 8px 10px; background: var(--surface-2); border-radius: var(--r-sm); }
+  small { flex: none; font-size: var(--fs-xs); color: var(--fg-3); }
   small.truncate { flex: 0 1 auto; min-width: 0; }
   .state { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; font-weight: 600; }
-  .entry strong :global(svg) { vertical-align: -.15em; margin-right: 4px; }
+  .entry > .state { margin-top: 3px; }
+  .entry .truncate :global(svg) { vertical-align: -.15em; margin-right: 3px; }
   .detail dl { padding-top: 12px; border-top: 1px solid var(--line); }
   .summary {
     display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px;

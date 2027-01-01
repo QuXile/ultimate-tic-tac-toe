@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { MAX_NOTE_LENGTH, noteKeyAfter } from '@uttt/core';
+  import { MAX_NOTE_LENGTH } from '@uttt/core';
+  import { ctxOf } from '../decide/snap';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
   import { saves } from '../saves/saves.svelte';
@@ -24,8 +25,7 @@
   // 对局继续时锁定写备注的那一步。撤销、读档或切换分支后不能写给同号的另一手。
   function key(at: number) {
     const room = game.room.view;
-    let path = '';
-    for (let i = 0; i < at; i++) path = noteKeyAfter(path, game.rows[i]!.move);
+    const path = ctxOf(game.projection).prefixes[at];
     return JSON.stringify([room ? [room.code, room.round] : saves.activeId, game.branchName, path]);
   }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatElapsed } from '@uttt/core';
   import { ratings } from './ratings.svelte';
+  import { phaseLabel, taskNames } from './taskState';
   import { processed, type Queue } from './idleAnalysis';
   import { timeLabel } from './ratingSettings';
   import { params } from '../params.svelte';
@@ -17,12 +18,12 @@
   const running = $derived(ratings.running);
   const status = $derived.by(() => {
     if (active.state !== 'off') {
-      if (active.state !== 'busy' || pending || ratings.advising) return active.text;
-      if (running) return (running.ai ? 'AI 复查' : '精确求解') + ' · 第 ' + running.step + ' 步';
+      if (active.state !== 'busy' || pending || ratings.foreground) return active.text;
+      if (running) return (running.ai ? taskNames.ai : taskNames.proof) + ' · 第 ' + running.step + ' 步';
       return active.text;
     }
     if (ratings.count < ratings.limit) return ratings.count ? '本分支还有 ' + (ratings.limit - ratings.count) + ' 步待初评' : '本分支待初评';
-    return ratings.canDeepen && plan.result || '本分支初评完成';
+    return ratings.canDeepen && phaseLabel(plan.result) || '本分支初评完成';
   });
 </script>
 
@@ -67,8 +68,8 @@
   </div>
   {#if ratings.refresh}
     <section>
-      <h3>重新估算<span>已处理 <b>{ratings.refresh.processed} / {ratings.refresh.total}</b> 步</span></h3>
-      {@render meter('重新估算', ratings.refresh.processed, ratings.refresh.total)}
+      <h3>{taskNames.refresh}<span>已处理 <b>{ratings.refresh.processed} / {ratings.refresh.total}</b> 步</span></h3>
+      {@render meter(taskNames.refresh, ratings.refresh.processed, ratings.refresh.total)}
       <p>新一轮估算完成前保留上次读数。已有证明继续生效。</p>
     </section>
   {/if}
@@ -91,8 +92,8 @@
       {:else if !ratings.manual}<span>仅手动</span>{/if}
     </div>
     {#if !plan.empty}
-      {#if plan.ai}{@render queue('AI 复查', plan.ai)}{/if}
-      {#if plan.proof}{@render queue('精确求解', plan.proof, true)}{/if}
+      {#if plan.ai}{@render queue(taskNames.ai, plan.ai)}{/if}
+      {#if plan.proof}{@render queue(taskNames.proof, plan.proof, true)}{/if}
       {#if plan.proof?.capped}<p>达到追加上限的步骤已停止计算，仍可能有未确定的结果或步数。</p>{/if}
     {:else}
       <p>完成初评后，才能继续深入该步。</p>

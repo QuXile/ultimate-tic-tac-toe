@@ -1,15 +1,24 @@
 <script lang="ts">
-  import { gameRule } from '@uttt/core';
+  import { BUILTIN_PRESETS, gameRule, goalsOf, openingLabel, presetSettings } from '@uttt/core';
   import { game } from '../game.svelte';
   import Icon from '../Icon.svelte';
   import Mark from '../Mark.svelte';
-  import { playerName, saveResultLabel } from '../settings/format';
+  import { playerName, saveResultLabel, victorySummary } from '../settings/format';
   import { params } from '../params.svelte';
   import { saves } from './saves.svelte';
   import { reviewExample } from './reviewExample';
   import SidePanel from '../SidePanel.svelte';
+
+  // 只缩写与内置预设完全一致的说明。搜索时显示命中的完整文本。
+  const summaries = new Map(BUILTIN_PRESETS.map(preset => {
+    const settings = presetSettings(preset);
+    const grid = gameRule.grid(settings);
+    const summary = [grid.cols + '×' + grid.rows, openingLabel(settings), victorySummary(goalsOf(settings, grid))];
+    return [gameRule.describeSettings(settings), summary.join(' · ')] as const;
+  }));
   const count = $derived(saves.metas.length);
   const playing = $derived(saves.metas.filter((meta) => meta.outcomeKind === 'playing').length);
+  let body = $state<HTMLDivElement>();
   let search = $state('');
   let searchBox = $state<HTMLInputElement>();
   let result = $state('all');
@@ -33,14 +42,19 @@
   }
   function clearSelection() { selected = new Set(); }
 
-  function addExample() {
+  function clearFilters() {
+    search = '';
+    result = 'all';
+    clearSelection();
+    if (body) body.scrollTop = 0;
+  }
+
+  async function addExample() {
     try {
-      const id = saves.importGames([reviewExample()]);
+      const id = await saves.importGames([reviewExample()]);
       if (!id) return;
       exampleId = id;
-      search = '';
-      result = 'all';
-      clearSelection();
+      clearFilters();
     } catch (error) {
       params.error('无法导入复盘示例。', String(error));
     }
@@ -57,7 +71,10 @@
     const file = input.files?.[0];
     if (file === undefined) return;
     try {
-      saves.importJson(await file.text());
+      const text = await file.text();
+      const before = count;
+      await saves.importJson(text);
+      if (count > before) clearFilters();
     } catch (error) {
       params.error('导入失败。', error instanceof Error ? error.message : String(error));
     } finally {
@@ -73,16 +90,9 @@
   }
 </script>
 
-<SidePanel panel="saves" title="存档" topic={result + query}>
+<SidePanel panel="saves" title="存档" topic={result + query} bind:body>
   {#snippet toolbar()}
     <div class="library">
-      <div class="section-head">
-        <h3 class="block-title"><Icon name="save" size={18}/>本地存档</h3>
-        {#if count}<span class="tone-note num">共 {count} 份</span>{/if}
-        <label class="file btn"><Icon name="upload" size={15}/>导入存档
-          <input type="file" accept="application/json,.json" onchange={onImport}/>
-        </label>
-      </div>
       {#if saves.writeError}
         <div class="warning tone-error" role="alert">
           <span title={saves.writeError}>有未保存的进度，请在关闭页面前导出。</span>
@@ -93,7 +103,7 @@
         <div class="filters">
           <div class="search">
             <Icon name="search" size={16}/>
-            <input type="text" aria-label="搜索存档" placeholder="搜索规则、尺寸或日期" bind:value={search}
+            <input type="text" aria-label="搜索本地存档" placeholder="规则、尺寸或日期" bind:value={search}
               bind:this={searchBox} oninput={clearSelection}/>
             {#if search}
               <button aria-label="清空搜索" onclick={() => { search = ''; clearSelection(); searchBox?.focus(); }}>
@@ -109,6 +119,13 @@
             <option value="aborted">已中止</option>
           </select>
         </div>
+      {:else}
+        <h3 class="block-title"><Icon name="save" size={18}/>本地存档</h3>
+      {/if}
+      <label class="file btn" title="导入存档"><Icon name="upload" size={15}/>导入
+        <input type="file" aria-label="导入存档" accept="application/json,.json" onchange={onImport}/>
+      </label>
+      {#if count}
         <div class={['selection num', { picking: !!checkedIds.length }]}>
           <label>
             <input type="checkbox" indeterminate={checkedIds.length > 0 && !allSelected}
@@ -125,7 +142,7 @@
             </button>
           {:else}
             <span class="tone-note" role="status">{query || result !== 'all'
-              ? `找到 ${visible.length} 份存档` : `进行中 ${playing} 份 · 已结束 ${count - playing} 份`}</span>
+              ? `找到 ${visible.length} / ${count} 份` : `本地 ${count} 份 · 进行中 ${playing} 份`}</span>
           {/if}
         </div>
       {/if}
@@ -136,13 +153,13 @@
     <div class="empty">
       <span><Icon name="save" size={30}/></span>
       <strong>还没有存档</strong>
-      <p>开局后，进度会自动保存在当前浏览器。<br/>也可以导入已有的存档文件。</p>
+      <p>开局后自动保存在此浏览器。</p>
     </div>
   {:else if !visible.length}
     <div class="empty">
       <span><Icon name="search" size={28}/></span>
       <strong>没有匹配的存档</strong>
-      <button onclick={() => { search = ''; result = 'all'; clearSelection(); }}>清空筛选</button>
+      <button onclick={clearFilters}>清空筛选</button>
     </div>
   {:else}
     <ul class="save-list">
@@ -156,7 +173,7 @@
             <input type="checkbox" checked={selected.has(meta.id)}
               aria-label={current ? '选择当前对局' : `选择 ${date} 开始的一局`}
               onchange={() => toggleSelect(meta.id)}/>
-            <strong>{meta.ruleName}</strong>
+            <strong class="truncate" title={meta.ruleName}>{meta.ruleName}</strong>
             {#if current}<span class="active">当前</span>
             {:else if meta.id === exampleId}<span class="active">复盘示例</span>{/if}
             <span class="result num">
@@ -169,11 +186,9 @@
               <span class="moves">{meta.moves} 步</span>
             </span>
           </label>
-          <p class="settings" title={meta.settings}>
-            {#each meta.settings.split(' · ') as part}<span>{part}</span>{/each}
-          </p>
+          <p class="settings" title={meta.settings}>{supported && !query ? summaries.get(meta.settings) ?? meta.settings : meta.settings}</p>
           <div class="ops">
-            <time class="num" title={rowTitle(meta)}><Icon name="clock" size={14}/>{date}</time>
+            <time class="num" title={rowTitle(meta)}>{date}</time>
             {#if current}
               <button class="read" title="复制当前进度，后续落子仍会更新原存档"
                 onclick={() => saves.saveCopy(game.liveArchive, game.rule)}>
@@ -186,10 +201,10 @@
                 <Icon name="play" size={13}/>{game.shared ? '载入副本' : '读档'}
               </button>
             {/if}
-            <button aria-label="导出" title="导出存档" onclick={() => current ? game.exportCurrentSave() : saves.exportArchive(meta.archive, meta.startedAt)}>
+            <button aria-label={`导出 ${date} 的存档`} title="导出存档" onclick={() => current ? game.exportCurrentSave() : saves.exportArchive(meta.archive, meta.startedAt)}>
               <Icon name="download" size={16}/>
             </button>
-            <button class="danger" aria-label="删除" title={game.shared && current ? '共享期间保留当前存档' : '删除存档'}
+            <button class="danger" aria-label={`删除 ${date} 的存档`} title={game.shared && current ? '共享期间保留当前存档' : '删除存档'}
               disabled={game.shared && current} onclick={() => game.deleteSelected([meta.id])}>
               <Icon name="delete" size={16}/>
             </button>
@@ -203,15 +218,15 @@
     {#if game.shared}
       <footer class="page-actions tone-note">
         <Icon name="seats" size={16}/>
-        仅房主保存。读档会载入副本，全部分支和备注对房间成员可见。共享期间保留当前存档。
+        仅房主保存。载入副本会向全员公开所有分支和备注。
       </footer>
     {:else}
       <footer class="page-actions tone-note example">
         {#if example && example.id !== saves.activeId}
-          <span>第 41 步，哪一格能保和？<br/>读档后可比较两条分支。</span>
+          <span>第 41 步，哪一格能保和？</span>
           <button onclick={openExample} disabled={!!saves.writeError}>读档并分析</button>
         {:else}
-          <span>{count ? '读档会暂停未结束的对局。继续落子会更新原存档。' : '比较两条分支，找出唯一能保和的落点。'}</span>
+          <span>{count ? '读档后继续落子会更新原档。' : '比较两条分支，找出唯一能保和的落点。'}</span>
           <button onclick={addExample} title="新增一份标准规则棋谱，保留当前对局">导入复盘示例</button>
         {/if}
       </footer>
@@ -221,7 +236,11 @@
 
 <style>
   .library, .save-list, .empty { font-size: var(--fs-sm); }
-  .library { padding: var(--panel-y) var(--panel-x) 0; display: grid; gap: 12px; }
+  .library {
+    padding: var(--panel-y) var(--panel-x) 0; display: grid; align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
+  }
+  .selection, .warning { grid-column: 1 / -1; }
   .file, .filters, .warning, .selection, label, .result, .ops, time, button {
     display: flex; align-items: center; gap: 8px; min-width: 0;
   }
@@ -235,7 +254,7 @@
   .file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
   .warning { justify-content: space-between; }
   .warning button { color: var(--danger); padding: 6px; border-color: currentColor; }
-  .filters { gap: 10px; }
+  .filters { gap: 8px; }
   .search { flex: 1; position: relative; min-width: 0; color: var(--fg-3); transition: color var(--dur); }
   .search > :global(svg), .search button { position: absolute; top: 50%; transform: translateY(-50%); }
   .search > :global(svg) { left: 10px; pointer-events: none; }
@@ -256,11 +275,11 @@
   .search button, .active { animation: icon-in var(--dur) var(--settle); }
   .selection label { margin-right: auto; min-height: 32px; }
   .selection label, .meta { cursor: pointer; }
-  input[type='checkbox'] { margin: 0; width: 16px; height: 16px; }
+  input[type='checkbox'] { margin: 0; flex: none; width: 16px; height: 16px; }
   .save-list { list-style: none; margin: 0; padding: 0; }
   li {
     transition: background-color var(--dur), box-shadow var(--dur);
-    padding: 13px max(5px, calc(var(--panel-x) + 100% - 100cqi)) 11px var(--panel-x);
+    padding: 10px max(5px, calc(var(--panel-x) + 100% - 100cqi)) 9px var(--panel-x);
     border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-block-size: auto 94px;
   }
   li.current { box-shadow: inset 3px 0 var(--accent); }
@@ -270,19 +289,13 @@
   }
   li.selected { background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface)); }
   .meta strong { font-size: 15px; font-weight: 650; transition: color var(--dur); }
-  .active { background: var(--accent-soft); color: var(--accent-strong); padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+  .active { white-space: nowrap; background: var(--accent-soft); color: var(--accent-strong); padding: 1px 6px; border-radius: 4px; font-size: 12px; }
   .result { margin-left: auto; gap: 3px; white-space: nowrap; color: var(--fg-2); }
   .moves { border-left: 1px solid var(--line-strong); margin-left: 6px; padding-left: 9px; line-height: 1; }
   .stone { display: flex; width: 17px; height: 17px; }
   .settings {
-    display: flex; flex-wrap: wrap; column-gap: 12px; overflow: hidden;
-    margin: 5px 0 8px 24px; color: var(--fg-2); font-size: var(--fs-xs);
+    margin: 4px 0 5px 24px; color: var(--fg-2); font-size: var(--fs-xs);
     overflow-wrap: anywhere;
-  }
-  .settings span { position: relative; }
-  .settings span + span::before {
-    content: ''; position: absolute; left: -7px; top: calc(50% - 1px);
-    width: 2px; height: 2px; background: var(--fg-3); border-radius: 50%;
   }
   .ops { padding-left: 24px; gap: 5px; }
   time { margin-right: auto; gap: 5px; font-size: var(--fs-xs); color: var(--fg-3); }
@@ -306,15 +319,16 @@
   .example { align-items: center; justify-content: space-between; }
   .example button { background: var(--accent-soft); color: var(--accent-strong); min-height: var(--control-h); padding-inline: 10px; }
   @container (max-width: 386px) {
-    time :global(svg), .ops .read :global(svg) { display: none; }
+    .ops .read :global(svg), .file :global(svg) { display: none; }
     .ops { gap: 2px; }
     .ops .read { min-width: 58px; padding-inline: 7px; }
     .selection { gap: 2px; }
-    .filters { gap: 7px; }
-    .filters select { min-width: 0; }
+    .filters, .library { gap: 6px; }
+    .filters select { min-width: 0; padding-inline: 5px; }
+    .file { padding-inline: 8px; }
   }
   @container (max-width: 348px) {
-    time { max-width: 9em; }
+    .ops { padding-left: 0; }
     .filters input, .selection button { font-size: 12px; }
     .filters input { padding-left: 27px; padding-right: 2px; }
     .search > :global(svg) { left: 7px; }
@@ -324,11 +338,5 @@
   @media (max-height: 480px) {
     .library { gap: 6px; padding-top: 6px; }
     footer { padding-block: 6px; }
-    @container (min-width: 508px) {
-      .library:has(.filters) { grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; }
-      .selection, .warning { grid-column: 1/-1; }
-      .section-head > span { display: none; }
-      .file { margin-left: 4px; }
-    }
   }
 </style>

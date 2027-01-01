@@ -40,25 +40,17 @@ function queue<T>(total: number): Queue<T> {
   return { total, done: 0, stable: 0, capped: 0 };
 }
 
-// 界面只随队列启停变化。调度器可在两类任务和不同步骤间频繁轮换。
-export function queueLabel(ai?: Queue, proof?: Queue, step?: number) {
-  if (!ai?.job && !proof?.job) return '';
-  const scope = step ? '第 ' + step + ' 步 · ' : '';
-  if (ai?.job && proof?.job) return step ? scope + '复查与求解' : 'AI 复查与求解';
-  return scope + (ai?.job ? 'AI 复查' : '精确求解');
-}
-
 // 进度表示队列处理量，达到时间上限也会停止，但不算求解达标。
 export function processed(q: Queue) {
   return q.done + q.stable + q.capped;
 }
 
 // 只有两个队列都停止后才能给出结论。稳定是 AI 提前停止的理由，不能写成求解达标。
-export function queueResult(...tasks: (Queue | undefined)[]) {
+export function queueResult(...tasks: (Queue | undefined)[]): 'capped' | 'stable' | 'complete' | undefined {
   const active = tasks.filter((q): q is Queue => !!q?.total);
-  if (!active.length || active.some(q => q.job || processed(q) < q.total)) return '';
-  if (active.some(q => q.capped)) return '已达上限';
-  return active.some(q => q.stable) ? '已稳定' : '已达标';
+  if (!active.length || active.some(q => q.job || processed(q) < q.total)) return;
+  if (active.some(q => q.capped)) return 'capped';
+  return active.some(q => q.stable) ? 'stable' : 'complete';
 }
 
 function proofPhase(c: RatingCandidate, floor: number, needsGrade: boolean) {

@@ -34,7 +34,7 @@ static inline int first(u32 x) { return __builtin_ctz(x); }
 static constexpr int BOARDS = 25, MOVES = BOARDS * BOARDS;
 static constexpr int MATE = 1000000, INF = 2000000;
 enum Job { Minimax, Mcts, Policy, Estimate, Random, Label };
-enum Kernel { Standard, Scoring, General };
+enum Kernel { Standard, Scoring, General, LeadRollout }; // LeadRollout 只在树外模拟中使用。
 enum ProofFeature { MacroProof = 1, PointProof = 2, CrossOrder = 4, Transpositions = 8, CrossBits = 16 };
 enum Restriction { Never, Line, AnyStuck, BothStuck, OwnLine, OtherLine, BothLines, OwnStuck, Owned, RivalOwned };
 enum Ownership { First, Last, Lead, Cancel, NoOwner };
@@ -74,6 +74,11 @@ struct Request {
   bool identity() const {
     for (int i = 0; i < size(); ++i) if (routes[i] != i) return false;
     return true;
+  }
+
+  bool lineLead(RuleProfile kind) const {
+    return kind == LinePlay && owner == Lead && both(Never) && !end && ranking == Territory &&
+      cols == 3 && rows == 3 && k == 3 && identity();
   }
 
   Kernel kernel(RuleProfile kind) const {

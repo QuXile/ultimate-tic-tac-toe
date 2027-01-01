@@ -1,4 +1,3 @@
-import json
 from collections import Counter
 
 import numpy as np
@@ -6,9 +5,9 @@ import numpy as np
 from workspace import read
 
 
-def opening_schedule(scoring, temperature, until):
+def opening_schedule(focused, temperature, until):
     base = [temperature, until]
-    if scoring:
+    if focused:
         return {"preset": base, "all": base}
     return {"natural": base, "wide": [min(5., round(1.35*temperature, 8)), (until+1)//2],
             "balanced": [min(5., round(1.1*temperature, 8)), (3*until+2)//4]}
@@ -17,9 +16,9 @@ def opening_schedule(scoring, temperature, until):
 class OpeningMix:
     """分层只按编号和走法决定。拒收重复棋谱时不读取胜负。"""
 
-    def __init__(self, batch, log, data, schedule):
+    def __init__(self, batch, folder, data, schedule):
         self.schedule = schedule
-        plan = read(log.parent / "sampling.json")
+        plan = read(folder / "sampling.json")
         self.preset = plan["preset"]
         self.sampling = np.zeros((batch, 2), np.float32)
         self.maps = [bytes(m) + bytes(175) for m in read(data / "d4.json")]
@@ -29,11 +28,6 @@ class OpeningMix:
         self.paths = set()
         self.families = Counter()
         self.retries = Counter()
-        if log.exists():
-            with log.open("rb") as f:
-                for line in f:
-                    if not self.accept(json.loads(line)):
-                        raise ValueError("已有自弈日志含重复棋谱或过量开局")
 
     def family(self, six):
         variants = (six.translate(m) for m in self.maps)

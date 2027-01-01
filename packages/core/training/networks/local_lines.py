@@ -4,7 +4,10 @@ from .routes import RouteNet
 
 
 def line_features(me, other, lines):
-    mine, theirs = me @ lines.T, other @ lines.T
+    return line_patterns(me @ lines.T, other @ lines.T, lines)
+
+
+def line_patterns(mine, theirs, lines):
     patterns = torch.stack(((mine == 2) & (theirs == 0), (theirs == 2) & (mine == 0),
                             (mine == 1) & (theirs == 0), (theirs == 1) & (mine == 0),
                             (mine == 0) & (theirs == 0), (mine == 1) & (theirs == 1)), -2)

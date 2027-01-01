@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { buildNative, nativeSearch } from './native.mjs';
-import { arenaRules } from './arena.mjs';
+import { arenaRules, pairedScores } from './arena.mjs';
 import { coreModule, pool, reference, workerCount } from './reference.mjs';
 
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -18,7 +18,7 @@ if (isMainThread) {
   const source = coreModule(), core = await import(source);
   for (const policy of [first, second]) {
     assert([0, 1, undefined].includes(policy.engine));
-    for (const { depth, iterations } of [policy, ...(policy.after ? [policy.late] : [])]) {
+    for (const { depth, iterations } of [policy, ...(policy.after !== undefined ? [policy.late] : [])]) {
       if (policy.engine !== 1) assert(Number.isInteger(depth) && depth > 0 && depth <= 81);
       if (policy.engine !== 0) assert(Number.isInteger(iterations) && iterations > 0 && iterations <= core.STRONGEST.iterations);
     }
@@ -26,7 +26,7 @@ if (isMainThread) {
   const plan = arenaRules(id).configure(source, core, 'native');
   const native = buildNative(plan);
   const threads = Math.min(config.workers ?? workerCount(), games / 2);
-  const rows = [], wdl = [0, 0, 0], bySide = [wdl.slice(), wdl.slice()];
+  const rows = [], wdl = [0, 0, 0];
   let index = start;
   const begin = performance.now();
   await pool(new URL(import.meta.url), threads, { source, plan, native, first, second },
@@ -36,14 +36,14 @@ if (isMainThread) {
       for (const [side, { winner }] of row.games.entries()) {
         const outcome = winner === 2 ? 1 : winner === side ? 0 : 2;
         wdl[outcome]++;
-        bySide[side][outcome]++;
       }
       if (rows.length % 50 === 0) console.log(rows.length, '/', games / 2, wdl);
     });
   assert.equal(rows.length * 2, games);
   rows.sort((a, b) => a.index - b.index);
-  const report = { threads, elapsed: (performance.now() - begin) / 1000, wdl, bySide,
-    score: (wdl[0] + .5 * wdl[1]) / games, rows };
+  const { asX, asO, ...stats } = pairedScores(rows.flatMap(row => row.games.map(({ winner }, side) =>
+    ({ side, result: winner === 2 ? 2 : winner ^ side }))), core.createRng);
+  const report = { threads, elapsed: (performance.now() - begin) / 1000, ...stats, bySide: [asX, asO], rows };
   writeFileSync(join(out, 'report.json'), JSON.stringify(report));
 } else {
   const { source, plan, native, first, second } = workerData;

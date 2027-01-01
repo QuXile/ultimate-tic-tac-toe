@@ -158,3 +158,26 @@ export function initialMs(options: RatingOptions, remaining: number, pending: nu
 export function nextStep(queue: readonly number[], cursor: number) {
   return queue.includes(cursor) ? cursor : queue.at(-1);
 }
+
+export interface AnalysisPath {
+  scope: string;
+  method: string;
+  branch: string;
+  prefixes: readonly string[];
+  goal: ProofGoal;
+  automatic: string;
+}
+
+// 调度只跟踪真实走法和计算参数。翻页、悬浮、切换胜率读法与标记都不重新排队。
+export function pathChange(previous: AnalysisPath | undefined, current: AnalysisPath) {
+  const reset = previous?.scope !== current.scope;
+  const reconfigure = previous?.method !== current.method;
+  const goalChanged = previous?.goal !== current.goal;
+  const expand = goalChanged && (previous?.goal === 'outcome' || current.goal === 'full');
+  const length = previous?.prefixes.length ?? 1;
+  const changed = reset || reconfigure || previous?.branch !== current.branch ||
+    previous.prefixes[length - 1] !== current.prefixes[length - 1];
+  const refill = !!current.automatic && (changed || expand || previous.automatic !== current.automatic);
+  return { reset, reconfigure, goalChanged, expand, changed, refill,
+    appended: current.prefixes.length > length, endManual: changed || current.prefixes.length !== length };
+}

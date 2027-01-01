@@ -3,7 +3,7 @@ import type { RatingAnalysis, RatingMethod, RatingOptions } from '@uttt/core';
 import { budgetPreview } from './ratingSettings';
 import {
   changedResult, enqueue, estimateSource, hasEvidence, initialBasis, initialMs, initialPass, initialTiming, interrupt,
-  mergedResult, nextStep, reviewImpact, type InitialResult,
+  mergedResult, nextStep, pathChange, reviewImpact, type AnalysisPath, type InitialResult,
 } from './initialAnalysis';
 
 const raw: RatingAnalysis = {
@@ -17,6 +17,21 @@ const options: RatingOptions = { proofNodes: 250_000, stepMs: 120, totalMs: 0, s
   method: { engine: 'mcts', strategy: 'auto', iterations: 512, weakIterations: 16 } };
 const basis = initialBasis(options);
 const row: InitialResult = { raw, basis, goal: 'outcome' };
+
+it('同前缀追加只补新任务，换显示和收缩目标不重新排队，撤回或换分支丢弃旧任务', () => {
+  const path: AnalysisPath = { scope: '局一', branch: 'a', prefixes: ['', '0.1'], goal: 'steps',
+    method: JSON.stringify(basis), automatic: 'each:1' };
+  const display = { ...options, bothMarks: true, exactRates: false, splitDraw: false, boardCurrent: true };
+  expect(pathChange(path, { ...path, prefixes: [...path.prefixes], method: JSON.stringify(initialBasis(display)) }))
+    .toMatchObject({ reset: false, changed: false, refill: false, endManual: false });
+  const longer = { ...path, prefixes: [...path.prefixes, '0.1/1.2'], automatic: 'each:2' };
+  expect(pathChange(path, longer)).toMatchObject({ changed: false, refill: true, appended: true });
+  expect(pathChange(longer, { ...longer, prefixes: ['', '0.2', '0.2/1.2'] }).changed).toBe(true);
+  expect(pathChange(longer, path)).toMatchObject({ changed: true, appended: false });
+  expect(pathChange(path, { ...path, branch: 'b' })).toMatchObject({ reset: false, changed: true, refill: true });
+  expect(pathChange(path, { ...path, goal: 'outcome' })).toMatchObject({ changed: false, refill: false });
+  expect(pathChange(path, { ...path, goal: 'full' })).toMatchObject({ changed: false, refill: true });
+});
 const partial: RatingAnalysis = {
   nodes: 30, proofMs: 4, estimateStop: 'time', elapsedMs: 5, units: 0, weakUnits: 4, proved: 0,
   choices: [

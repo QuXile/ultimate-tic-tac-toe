@@ -24,7 +24,7 @@ export type {
 
 export { asBoardId, asCellId } from './types';
 
-export type { AIFactory, AIInstance, AnyRule } from './rule';
+export type { AIFactory, AIInstance, Rule as AnyRule } from './rule';
 
 export {
   cellIndex,
@@ -49,6 +49,7 @@ export {
   atLiveEnd,
   branchLength,
   branchMoves,
+  branchOptions,
   branchPath,
   createArchive,
   descendantsOf,
@@ -61,6 +62,7 @@ export {
   noteKeyAfter,
   optionOn,
   ROOT_BRANCH,
+  sameArchiveContent,
   sameLine,
   seatsAt,
   swappedSeats,
@@ -70,7 +72,7 @@ export {
   type Option,
 } from './archive';
 
-export { branchEndPosition, branchOutcome, declaredMaxMoves, outcomeAt, position } from './fold';
+export { branchEndPosition, branchOutcome, branchPositions, declaredMaxMoves, outcomeAt, position } from './fold';
 
 export { play, undoPlan } from './edit';
 
@@ -130,6 +132,7 @@ export {
   serializeSaves,
   PREFS_KEY,
   removeSaves,
+  sameSaveVersion,
   saveRow,
   SAVES_KEY,
   STORAGE_PREFIX,

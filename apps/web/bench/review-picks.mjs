@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { arenaRules } from '../../../packages/core/training/arena.mjs';
 import { workerCount } from '../../../packages/core/training/reference.mjs';
 import { benchmarkLayouts, bundleUrl, modelSource } from './engine.mjs';
 import { searchThread } from './search-thread.mjs';
@@ -9,6 +10,7 @@ import { searchThread } from './search-thread.mjs';
 const [out, root] = process.argv.slice(2);
 const read = (dir, name) => JSON.parse(readFileSync(resolve(dir, name + '.json'), 'utf8'));
 const { config } = read(out, 'manifest');
+const { preset } = arenaRules(config.dataset);
 const { indices, digest } = read(out, 'review-input');
 const dataset = resolve(root, config.dataset);
 const meta = read(dataset, 'dataset');
@@ -35,7 +37,7 @@ async function compare(key) {
   benchmarkLayouts({ [entry.id]: layout }));
   const api = await import(url);
   const rule = api.gameRule;
-  const settings = { ...api.presetSettings('standard-default'), ...api.ANY_OPENING };
+  const settings = { ...api.presetSettings(preset), ...api.ANY_OPENING };
   const start = rule.create(settings);
   const catalog = api.modelsFor(settings);
   const limits = config.webVisits.map(visits => {

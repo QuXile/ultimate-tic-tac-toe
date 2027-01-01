@@ -1,4 +1,4 @@
-import { atLiveEnd, describeMove, formatElapsedExact, noteKeyAfter, seatsAt, type Option, type Player, type Seat } from '@uttt/core';
+import { atLiveEnd, describeMove, formatElapsedExact, seatsAt, type Option, type Player, type Seat } from '@uttt/core';
 import { NO_TIME_TEXT } from './clock';
 import { ctxOf, hollowAt, type Snap } from './snap';
 
@@ -22,21 +22,20 @@ const history = new WeakMap<Option, HistoryRow>();
 export function historyRows(snap: Snap): readonly HistoryRow[] {
   const ctx = ctxOf(snap);
   const { cursor, notes } = snap.archive;
-  let noteKey = '';
-  return ctx.path.map(({ level, option, key, move, player }) => {
+  return ctx.path.map(({ option, move }, level) => {
+    const { player } = option;
     const step = level + 1;
     const onCursor = step === cursor;
     const ahead = step > cursor;
     const hollow = hollowAt(ctx, level);
-    if (notes) noteKey = noteKeyAfter(noteKey, key);
-    const note = notes?.[noteKey] ?? '';
+    const note = notes?.[ctx.prefixes[step]!] ?? '';
     const old = history.get(option);
     if (old?.step === step && old.onCursor === onCursor && old.ahead === ahead &&
         old.hollow === hollow && old.note === note) return old;
 
     const manual = !hollow && option.seats[player].kind === 'human' && option.thinkingMs == null;
     const row = {
-      step, move: key, player, onCursor, ahead, hollow, note, manual,
+      step, move: option.move, player, onCursor, ahead, hollow, note, manual,
       text: old?.text ?? describeMove(move),
       short: old?.short ?? `${move.board + 1}宫${move.cell + 1}格`,
       thinkingMs: option.thinkingMs ?? null,

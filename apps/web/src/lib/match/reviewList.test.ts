@@ -1,13 +1,18 @@
 import { expect, it } from 'vitest';
-import { assessMoves, type RatingAnalysis, type RatingCandidate } from '@uttt/core';
+import { assessMoves, type RatingCandidate } from '@uttt/core';
+import { rawAnalysis } from '../test/analysis';
 import { ratingSummary } from '../ai/ratingSummary';
 import { adjacent, candidateRows, reviewGroups } from './reviewList';
 import { conflictChoice, points } from './ratingText';
 
 function choices(candidates: RatingCandidate[], played = -1) {
-  const analysis: RatingAnalysis = { choices: candidates, proved: candidates.filter(c => c.exact).length, elapsedMs: 1, nodes: 1, units: 128, weakUnits: 1 };
+  const analysis = rawAnalysis(candidates, 128, 1);
   const rows = assessMoves(analysis, { reversal: .1, tolerance: .06 });
   return { analysis, choices: rows, ...rows.at(played)! };
+}
+
+function stepsByGroup(...args: Parameters<typeof reviewGroups>) {
+  return Object.fromEntries(reviewGroups(...args).map(g => [g.key, g.steps]));
 }
 
 it('共用估算仍区分逐点证明，折叠时保留固定的实际落点和各自的步数', () => {
@@ -62,35 +67,24 @@ it('定位按可见的逐步证明分组，未确认是哪种损失时不猜测�
   const win = { id: 0, low: 1, high: 1, exact: true, estimate: .2 };
   const draw = { ...win, low: .5, high: .5 };
   const lost = { id: 1, low: 0, high: 0, exact: true, estimate: .6 };
-  const groups = reviewGroups([choices([draw, lost]), undefined,
+  const hits = stepsByGroup([choices([draw, lost]), undefined,
     choices([win, { ...lost, high: .5, exact: false }]), choices([win, lost])]);
-  const hits = (key: string) => groups.find(g => g.key === key)!.steps;
-  expect(hits('best')).toEqual([1, 3, 4]);
-  expect(hits('blunder')).toEqual([]);
-  expect(hits('loss')).toEqual([1, 4]);
-  expect(hits('upper')).toEqual([3]);
-  expect(hits('key')).toEqual([1, 3, 4]);
-  expect(hits('lostDraw')).toEqual([1]);
-  expect(hits('lostWin')).toEqual([4]);
-  expect(hits('conflict')).toEqual([1, 3, 4]);
-  expect(hits('missing')).toEqual([2]);
-  expect(adjacent(hits('key'), 2)).toBe(3);
-  expect(adjacent(hits('key'), 1, true)).toBe(4);
-  expect(adjacent(hits('key'), 4)).toBe(1);
+  expect(hits).toMatchObject({
+    best: [1, 3, 4], blunder: [], loss: [1, 4], upper: [3], key: [1, 3, 4],
+    lostDraw: [1], lostWin: [4], conflict: [1, 3, 4], missing: [2],
+  });
+  expect(adjacent(hits['key']!, 2)).toBe(3);
+  expect(adjacent(hits['key']!, 1, true)).toBe(4);
+  expect(adjacent(hits['key']!, 4)).toBe(1);
   expect(adjacent([], 2)).toBeUndefined();
 });
 
 it('AI 低估唯一胜着时，定位同时保留 AI 失误与求解必胜，不受棋谱单标影响', () => {
   const best = { id: 0, low: 0, high: 1, exact: false, estimate: .8 };
   const played = { ...best, id: 1, estimate: .67 };
-  const groups = reviewGroups([choices([best, played]), choices([best, { ...played, estimate: .4 }]),
+  const hits = stepsByGroup([choices([best, played]), choices([best, { ...played, estimate: .4 }]),
     choices([{ ...played, low: 1, exact: true }, { ...best, high: .5 }], 0)], { bothMarks: false });
-  const hits = (key: string) => groups.find(g => g.key === key)!.steps;
-  expect(hits('mistake')).toEqual([1, 3]);
-  expect(hits('blunder')).toEqual([2]);
-  expect(hits('key')).toEqual([1, 2, 3]);
-  expect(hits('win')).toEqual([3]);
-  expect(hits('lostWin')).toEqual([]);
+  expect(hits).toMatchObject({ mistake: [1, 3], blunder: [2], key: [1, 2, 3], win: [3], lostWin: [] });
 });
 
 it('并列首选中只有另一着已证更差时，分歧指向该着而非同分的第一着', () => {
@@ -111,17 +105,12 @@ it('分支统计与定位共享特殊首选和快慢角标的步号，关闭步�
       id, score, low: score, high: score, exact: true, steps: score ? steps : 4 - steps,
     })), 0)),
   ];
-  const groups = reviewGroups(entries);
-  const hits = (key: string) => groups.find(g => g.key === key)!.steps;
-  expect(hits('best')).toEqual([1, 2]);
-  expect(hits('critical')).toEqual([1]);
-  expect(hits('brilliant')).toEqual([2]);
-  expect(hits('fastest')).toEqual([3]);
-  expect(hits('longest')).toEqual([4]);
+  const hits = stepsByGroup(entries);
+  expect(hits).toMatchObject({ best: [1, 2], critical: [1], brilliant: [2], fastest: [3], longest: [4] });
   const summary = ratingSummary(entries, entries.map(() => ({ player: 0 })), 0, entries.length);
   for (const [key, { first, count }] of summary.marks) {
-    expect(hits(key)[0]).toBe(first);
-    expect(hits(key)).toHaveLength(count);
+    expect(hits[key]![0]).toBe(first);
+    expect(hits[key]!).toHaveLength(count);
   }
   const hidden = reviewGroups(entries, { goal: 'outcome' });
   expect(hidden.filter(g => g.section === 'proof' && g.steps.length).map(g => g.key)).toEqual(['win', 'loss']);

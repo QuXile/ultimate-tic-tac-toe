@@ -7,15 +7,16 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from workspace import folder, read, write
-from selfplay import binary, packet
+from fragments import bind_config, fill
+from frames import FrameStore, frame_rows, proof_results
+from workspace import folder, read, read_openings, sha, write
+from native_bridge import binary, packet
 
 CHUNK = 512
 
 
-def tasks(dataset, split, ids, extra, rng):
+def tasks(dataset, table, ids, extra, rng):
     paths = read(dataset / "paths.json")
-    table = np.memmap(dataset / f"{split}.i32", np.int32, "r").reshape(-1, 8)
     games, plies = table[ids, 3:5].T
     seq = np.zeros((len(paths), 81), np.uint8)
     for i, moves in enumerate(paths):
@@ -45,21 +46,17 @@ def unsolved_ids(ids, source, digest, solved):
 def solve(job):
     a = SimpleNamespace(**job["config"])
     out = folder(job["id"])
-    dataset = folder(a.dataset)
-    rule = job["id"].split("/")[0]
-    if a.split not in ("train", "val", "cal", "test") or not 1 <= a.cap <= 2_000_000_000:
-        raise ValueError("求解分区或节点上限不合法")
-    if a.extra and a.split != "train":
-        raise ValueError("只对训练集派生分支")
-    request = packet(rule)
+    store = FrameStore(folder(a.dataset))
+    dataset = store.path
+    request = packet(store.rule)
 
     start = perf_counter()
     exe = binary("solve")
-    table = np.memmap(dataset / f"{a.split}.i32", np.int32, "r").reshape(-1, 8)
-    source = np.memmap(dataset / f"{a.split}.bin", np.uint8, "r").reshape(-1, 200)
+    table = store.table(a.split)
+    source = frame_rows(dataset, a.split)
     rng = np.random.default_rng(a.seed)
     ids = np.flatnonzero((table[:, 4] >= a.low) & (table[:, 4] <= a.high))
-    if rule == "standard":
+    if store.rule in ("standard", "line-lead"):
         keep = []
         for i in range(0, len(ids), 8192):
             subset = ids[i:i+8192]
@@ -67,7 +64,7 @@ def solve(job):
             remaining = (((boards & 3) == 0).sum(2)*((source[subset, 81:90] & 8) == 0)).sum(1)
             keep.append(subset[(remaining <= a.remaining) & (remaining >= a.min_remaining)])
         ids = np.concatenate(keep) if keep else np.empty(0, np.int64)
-    digest = read(dataset / "dataset.json")["digest"]
+    digest = store.digest
     ids = unsolved_ids(ids, source, digest, job["config"].get("solved", []))
     if not len(ids):
         raise ValueError("筛选后没有待求解的局面")
@@ -76,33 +73,30 @@ def solve(job):
         ids = rng.choice(ids, count, replace=count > len(ids))
     else:
         rng.shuffle(ids)
-    rows = tasks(dataset, a.split, ids, a.extra, rng)
-    config = dict(digest=digest, solver=exe.stem,
-                  seed=a.seed, split=a.split, low=a.low, high=a.high, samples=a.samples, extra=a.extra,
-                  cap=a.cap, rows=hashlib.sha256(rows).hexdigest())
-    meta = out / "config.json"
-    if meta.exists() and read(meta) != config:
-        raise ValueError("已生成的残局数据来源不同")
-    write(meta, config)
+    rows = tasks(dataset, table, ids, a.extra, rng)
+    config = dict(job["config"], digest=digest, solver=exe.stem, binary=sha(exe),
+                  request=hashlib.sha256(request).hexdigest(), rows=hashlib.sha256(rows).hexdigest())
+    version = bind_config(out / "config.json", config)
+    data = np.empty((len(rows), 288), np.uint8)
+    chunks = [out / f"{i:06d}.part" for i in range(0, len(rows), CHUNK)]
 
     def chunk(i):
         if (out / "pause").exists():
             raise InterruptedError
-        target = out / f"{i:05d}.bin"
-        part = slice(i*CHUNK, (i+1)*CHUNK)
-        if target.exists():
-            return np.fromfile(target, np.uint8).reshape(-1, 288)
-        result = subprocess.run([exe, str(a.cap)], input=request+rows[part].tobytes(), stdout=-1, check=True)
-        labels = np.frombuffer(result.stdout, np.uint8).reshape(-1, 288)
-        assert len(labels) == len(rows[part])
-        if not a.extra:
-            assert np.array_equal(labels[:, :200], source[ids[part]])
-        temporary = target.with_suffix(".tmp")
-        labels.tofile(temporary)
-        temporary.replace(target)
+        start = i * CHUNK
+        part = slice(start, start + CHUNK)
+        labels = data[part]
+
+        def compute():
+            buf = subprocess.check_output([exe, str(a.cap)], input=request + rows[part].tobytes())
+            return np.frombuffer(buf, np.uint8).reshape(-1, 288)
+
+        fill(chunks[i], version, start, ids[part], rows[part], labels, compute)
+        if not a.extra and not np.array_equal(labels[:, :200], source[ids[part]]):
+            raise ValueError("求解分片局面与原始帧不一致")
         return labels
 
-    n = (len(rows)+CHUNK-1)//CHUNK
+    n = len(chunks)
     solved = nodes = count = 0
     with ThreadPoolExecutor(max_workers=a.workers) as pool:
         for i, future in enumerate(as_completed([pool.submit(chunk, i) for i in range(n)]), 1):
@@ -113,31 +107,28 @@ def solve(job):
             if i % 25 == 0 or i == n or i == 1:
                 write(out / "progress.json", dict(chunks=i, total=n, solved=solved, frames=count))
                 print(f"{i}/{n} 已解 {solved}/{count}  {perf_counter()-start:.1f}s", flush=True)
-    data = np.concatenate([chunk(i) for i in range(n)])
     mask = data[:, 281] != 0
-    labels = data[mask, 200:281]
     if a.extra:
         mask = distinct_branches(dataset, data, mask, job["config"].get("exclude", []))
-        labels = data[mask, 200:281]
         solved = int(mask.sum())
+    labels = data[mask, 200:281]
     legal = (data[mask, :81] & 4) != 0
-    assert np.array_equal(labels != 0, legal)
-    best = np.where(labels, labels, 4).min(1)
+    best, critical = proof_results(labels, legal)
     log = dict(count=count, solved=solved, nodes=nodes, wdl=np.bincount(best, minlength=4)[1:].tolist(),
-               critical=int((best < labels.max(1)).sum()), seconds=perf_counter()-start)
+               critical=int(critical.sum()), seconds=perf_counter()-start)
     tmp = out / "positions.tmp.npz"
     np.savez(tmp, ids=ids[mask], frames=data[mask, :200], labels=labels, digest=config["digest"])
     tmp.replace(out / "positions.npz")
     write(out / "summary.json", log)
-    for i in range(n):
-        (out / f"{i:05d}.bin").unlink()
+    for path in chunks:
+        path.unlink()
     return log
 
 
 def held_children(dataset, weights):
     # 只读取留出帧的占格和合法掩码。换手后原有双方棋子互换视角，新子属于对方。
     for split in ("val", "cal", "test"):
-        source = np.memmap(dataset / (split + ".bin"), np.uint8, "r").reshape(-1, 200)
+        source = frame_rows(dataset, split)
         for start in range(0, len(source), 4096):
             cells = source[start:start+4096, :81]
             parents = (((cells & 1) << 1) | ((cells & 2) >> 1)) @ weights
@@ -151,27 +142,32 @@ def distinct_branches(dataset, data, mask, exclude, *, protect_children=False):
     salts = np.random.default_rng(815041).integers(0, 2**64, 81, dtype=np.uint64)
     weights = salts[maps].T.copy()
     selected = np.flatnonzero(mask)
-    values = []
-    for i in range(0, len(selected), 8192):
-        chunk = data[selected[i:i+8192], :81] & 3
-        values.append((chunk @ weights).min(1))
-    if not values:
+    if not len(selected):
         return mask
-    keys, first = np.unique(np.concatenate(values), return_index=True)
+
+    def signatures(rows, ids):
+        for i in range(0, len(ids), 8192):
+            yield ((rows[ids[i:i+8192], :81] & 3) @ weights).min(1)
+
+    keys, first = np.unique(np.concatenate(list(signatures(data, selected))), return_index=True)
+    retained = np.ones(len(keys), bool)
+
+    def exclude_keys(held):
+        # 候选已排好序。逐批查找命中项，避免每个手数都对整批候选去重、排序和复制。
+        at = np.minimum(keys.searchsorted(held), len(keys) - 1)
+        retained[at[keys[at] == held]] = False
+
     if protect_children:
-        held = np.unique(np.concatenate(list(held_children(dataset, weights))))
-        keep = ~np.isin(keys, held)
-        keys, first = keys[keep], first[keep]
+        for held in held_children(dataset, weights):
+            exclude_keys(held)
     paths = read(dataset / "paths.json")
     for key in exclude:
         path = folder(key)
         if (path / "positions.npz").exists():
             with np.load(path / "positions.npz") as source:
                 frames = source["frames"]
-                held = np.concatenate([((frames[i:i+8192, :81] & 3) @ weights).min(1)
-                                       for i in range(0, len(frames), 8192)]) if len(frames) else []
-            keep = ~np.isin(keys, held)
-            keys, first = keys[keep], first[keep]
+                for held in signatures(frames, np.arange(len(frames))):
+                    exclude_keys(held)
         elif (path / "starts.json").exists():
             paths.extend(row["moves"] for row in read(path / "starts.json"))
         elif (path / "test.json").exists():
@@ -184,8 +180,7 @@ def distinct_branches(dataset, data, mask, exclude, *, protect_children=False):
                 paths.extend(g.get("prefix", []) + g["moves"] for g in map(json.loads, f))
         elif entries := sorted(path.rglob("openings.json")):
             for file in entries:
-                openings = read(file)
-                paths.extend([row["prefix"] for row in openings["rows"]] if isinstance(openings, dict) else openings)
+                paths.extend(read_openings(file))
         else:
             raise ValueError(f"找不到需要隔离的棋谱或起点 {key}")
     lengths = np.array([len(row) for row in paths])
@@ -198,14 +193,12 @@ def distinct_branches(dataset, data, mask, exclude, *, protect_children=False):
         ids = np.flatnonzero(lengths >= ply)
         if not len(ids):
             break
-        signature = (x[ids] + 2*o[ids]).min(1)
-        keep = ~np.isin(keys, signature)
-        keys, first = keys[keep], first[keep]
+        exclude_keys((x[ids] + 2*o[ids]).min(1))
         ids = ids[lengths[ids] > ply]
         if not len(ids):
             break
         x[ids] += weights[seq[ids, ply]]
         x, o = o, x
     keep = np.zeros_like(mask)
-    keep[selected[first]] = True
+    keep[selected[first[retained]]] = True
     return keep

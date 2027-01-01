@@ -4,18 +4,19 @@ import type { Seat, Seats, Settings, WinRateBudget } from '../types';
 import { supportsGraph } from './neural/graph';
 import { resourcesFor, resolveStrategy, strategyIssue, searchProfile, type AiPurpose, type SearchProfile } from './strategy';
 
-export type ModelHeads = 'value' | 'dual';
+export type ModelHeads = keyof typeof import('../../training/graph.json').heads;
 
 export interface ModelSupport {
   id: string;
   name: string;
   heads?: ModelHeads;
   unverified?: boolean;
+  archived?: boolean;
   verified: readonly string[];
   experimental: readonly string[];
 }
 
-type ModelEntry = { id: string; name: string; heads: ModelHeads };
+type ModelEntry = Pick<ModelSupport, 'id' | 'name' | 'archived'> & { heads: ModelHeads };
 
 export interface ModelSet {
   profile: SearchProfile;
@@ -36,8 +37,8 @@ export function availableModels(settings: Settings, catalog: readonly ModelSuppo
   const compatible = profile.preset;
   for (const model of catalog) {
     const supported = !!compatible && model.verified.some(id => aiRuleId(id) === compatible);
-    const entry = { id: model.id, name: model.name, heads: model.heads ?? 'dual' };
-    const experimental = model.experimental.includes(gameRule.meta.id) ||
+    const entry = { id: model.id, name: model.name, heads: model.heads ?? 'dual', archived: model.archived };
+    const experimental = start.goals.ownership !== 'lead' && model.experimental.includes(gameRule.meta.id) ||
       compatible && model.experimental.some(id => aiRuleId(id) === compatible);
     if (graph && (supported || experimental)) {
       result.available.push({ ...entry, verified: supported && !model.unverified });
@@ -47,11 +48,12 @@ export function availableModels(settings: Settings, catalog: readonly ModelSuppo
   return result;
 }
 
-// 清单顺序给出同用途的优先级。棋手优先双头，预测可用纯价值。试用模型不参与自动选择。
+// 归档只影响发现和推荐，不改变验证结论，也不替换存档中指定的模型。
 export function resolveModel({ available }: ModelSet, id: unknown = 'auto', purpose: AiPurpose = 'seat') {
   if (id !== 'auto') return available.find(m => m.id === id);
-  const preferred = purpose === 'seat' && available.find(m => m.verified && m.heads === 'dual');
-  return preferred || available.find(m => m.verified);
+  const eligible = (m: ModelSet['available'][number]) => m.verified && !m.archived;
+  const preferred = purpose === 'seat' && available.find(m => eligible(m) && m.heads === 'dual');
+  return preferred || available.find(eligible);
 }
 
 export function modelIssue(id: unknown, list: ModelSet, mode?: unknown, purpose: AiPurpose = 'seat') {
@@ -59,7 +61,7 @@ export function modelIssue(id: unknown, list: ModelSet, mode?: unknown, purpose:
   const model = resolveModel(list, id, purpose);
   if (model) return mode === 'policy' && model.heads === 'value' ? '纯价值模型不支持直接选点' : null;
   if (!available.length && !unsupported.length) return '此版本未安装神经网络模型';
-  if (id === 'auto') return available.length ? '暂无已验证的模型，可手动试用' : '当前规则没有适用模型';
+  if (id === 'auto') return available.length ? '暂无自动匹配的模型，可在模型库手动选择' : '当前规则没有适用模型';
   return unsupported.some(m => m.id === id) ? '所选模型不支持当前规则' : '未找到所选模型';
 }
 

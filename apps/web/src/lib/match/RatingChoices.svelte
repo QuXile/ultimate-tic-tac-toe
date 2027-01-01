@@ -6,14 +6,15 @@
   import { prefs } from '../prefs.svelte';
   import MoveMarks from './MoveMarks.svelte';
   import { analysis as view } from './analysisView.svelte';
-  import { hasBothMarks, solved } from './marks';
-  import { aiReading, consequence, gradeText, points, resultText, uniqueSave } from './ratingText';
+  import { hasBothMarks } from './marks';
+  import { aiReading, consequence, gradeText, points, resultReading, uniqueSave } from './ratingText';
   import { MAX_STATIC_ROWS, visibleRows } from './visibleRows';
 
   const entry = $derived(view.entry);
   const selected = $derived(view.selected);
   const showRates = $derived(ratings.showRates);
   const player = $derived(view.row?.player ?? 0);
+  const single = $derived(view.ranked.length === 1);
   const paired = $derived(view.ranked.some(row => hasBothMarks(row, prefs.rating)));
   function percent(id: number) {
     const value = view.rateAt(id);
@@ -108,25 +109,32 @@
 {#if entry && selected}
   <div class={['choices move-table list scroll-y', { odds: showRates }]}
     bind:this={table} bind:clientWidth={tableWidth} bind:clientHeight={tableHeight} onscroll={e => scrollTop = e.currentTarget.scrollTop}
-    style:--pitch="{pitch}px" style:--tail={skipped} role="group" aria-label="候选落点，用上下方向键预览，回车选中">
+    style:--pitch="{pitch}px" style:--tail={skipped} role="group" aria-label={single ? '实着评价' : '候选落点，用上下方向键预览，回车选中'}>
     <div class="labels line" bind:clientHeight={headerHeight}>
-      <select aria-label="筛选候选落点" value={filter}
-        class={{ filtered: filter !== 'all' }} title="筛选候选。合并时只列出共用估算且证明相同的一着，切回全部可逐格查看。"
-        onchange={e => { scope = e.currentTarget.value; void tick().then(() => reveal(0)); }}>
-        <option value="all">全部 {view.ranked.length} 着</option>
-        <option value="top">重点候选{filter === 'top' ? ' ' + shown.length : ''}</option>
-        {#if shared}<option value="groups">合并同组{filter === 'groups' ? ' ' + shown.length : ''}</option>{/if}
-        {#if boards.length > 1}
-          {#each boards as board}<option value={String(board)}>第 {board + 1} 宫</option>{/each}
+      {#if single}
+        <span>实着</span>
+        <span class="verdict">{paired ? '估计 / 求解' : '评价'}</span>
+        <span>AI 估分</span>
+        {#if showRates}<span>{player ? '后手' : '先手'}胜率</span>{/if}
+      {:else}
+        <select aria-label="筛选候选落点" value={filter}
+          class={{ filtered: filter !== 'all' }} title="筛选候选。合并时只列出共用估算且证明相同的一着，切回全部可逐格查看。"
+          onchange={e => { scope = e.currentTarget.value; void tick().then(() => reveal(0)); }}>
+          <option value="all">全部 {view.ranked.length} 着</option>
+          <option value="top">重点候选{filter === 'top' ? ' ' + shown.length : ''}</option>
+          {#if shared}<option value="groups">合并同组{filter === 'groups' ? ' ' + shown.length : ''}</option>{/if}
+          {#if boards.length > 1}
+            {#each boards as board}<option value={String(board)}>第 {board + 1} 宫</option>{/each}
+          {/if}
+        </select>
+        <button class={['minor verdict', { sorted: sort === 'proof' }]} aria-pressed={sort === 'proof'}
+          title="按求解下界、上界排序，再点恢复建议顺序" onclick={() => toggleOrder('proof')}>{paired ? '估计 / 求解' : '评价'}{sort === 'proof' ? ' ↓' : ''}</button>
+        <button class={['minor', { sorted: sort === 'estimate' }]} aria-pressed={sort === 'estimate'} onclick={() => toggleOrder('estimate')}
+          title="落子方的 AI 预测胜率加一半和率，满分 100。求解结果不改写估分。点线表示本轮复核有波动。点击按估分排序，再点恢复建议顺序。">AI 估分{sort === 'estimate' ? '↓' : ''}</button>
+        {#if showRates}
+          <button class={['minor', { sorted: sort === 'rate' }]} aria-pressed={sort === 'rate'} onclick={() => toggleOrder('rate')}
+            title="按落子方胜率排序，再点恢复建议顺序">{player ? '后手' : '先手'}胜率{sort === 'rate' ? '↓' : ''}</button>
         {/if}
-      </select>
-      <button class={['minor verdict', { sorted: sort === 'proof' }]} aria-pressed={sort === 'proof'}
-        title="按求解下界、上界排序，再点恢复建议顺序" onclick={() => toggleOrder('proof')}>{paired ? '估计 / 求解' : '评价'}{sort === 'proof' ? ' ↓' : ''}</button>
-      <button class={['minor', { sorted: sort === 'estimate' }]} aria-pressed={sort === 'estimate'} onclick={() => toggleOrder('estimate')}
-        title="落子方的 AI 预测胜率加一半和率，满分 100。求解结果不改写估分。点线表示本轮复核有波动。点击按估分排序，再点恢复建议顺序。">AI 估分{sort === 'estimate' ? '↓' : ''}</button>
-      {#if showRates}
-        <button class={['minor', { sorted: sort === 'rate' }]} aria-pressed={sort === 'rate'} onclick={() => toggleOrder('rate')}
-          title="按落子方胜率排序，再点恢复建议顺序">{player ? '后手' : '先手'}胜率{sort === 'rate' ? '↓' : ''}</button>
       {/if}
     </div>
     <div class={['rows', { fits: rows.length * pitch <= height }]}>
@@ -139,9 +147,9 @@
         {const groupSize = $derived(result.count.get(c.id) ?? 1)}
         {const advice = $derived(picked && uniqueSave(rate, entry.analysis) ? consequence(rate, entry.analysis) :
           played && tied ? '并列' : played && picked && !rate.tempo && rate.grade !== 'forced' ? pickLabel(rate, prefs.rating) : '')}
-        {const text = $derived([advice, gradeText(rate, prefs.rating)].filter(Boolean).join(' · '))}
-        {const proof = $derived(solved(c))}
-        {const outcome = $derived(proof ? resultText(c, true, view.distances) : aiReading(rate))}
+        {const proof = $derived(resultReading(c, true, view.distances))}
+        {const text = $derived([advice, gradeText(rate, prefs.rating),
+          proof.code && view.distances && !proof.distance && '步数尚未确定（含本手）'].filter(Boolean).join(' · '))}
         {const value = $derived(showRates && view.rateAt(c.id))}
         {const pct = $derived(value ? ratePct(value, player) : null)}
         <button class={['line option move-row', { active: c.id === view.focus, played }]}
@@ -154,7 +162,7 @@
           onclick={() => view.pin(c.id === view.chosen ? undefined : c.id)}>
           <span class="move">
             <span>{compact ? view.shortLabel(c.id) : view.label(c.id)}</span>
-            {#if played || picked || tied || groupSize > 1}
+            {#if !single && (played || picked || tied || groupSize > 1)}
               <span class="badges">
                 {#if played}<small class="actual">实着</small>
                 {:else if tied}<small>并列</small>
@@ -163,9 +171,9 @@
               </span>
             {/if}
           </span>
-          <span class={['verdict', { won: proof === 'win', lost: proof === 'loss', distance: /^[WLD]/.test(outcome) }]} aria-hidden="true">
+          <span class={['verdict', { won: proof.result === 'win', lost: proof.result === 'loss', distance: !!proof.code }]} aria-hidden="true">
             <MoveMarks entry={rate} step={view.step} available={markSpace}/>
-            <span>{outcome}</span>
+            <span>{proof.result ? proof.text : aiReading(rate)}</span>
           </span>
           <span class={['score', { unstable: rate.ai?.unstable }]} aria-hidden="true">{points(c.estimate)}</span>
           {#if showRates}
@@ -191,7 +199,7 @@
   .labels button { gap: 2px; padding: 0; font-size: inherit; color: var(--fg-2); justify-content: end; min-height: 25px; }
   .labels select { padding: 0; border: 0; background-color: transparent; height: 26px; min-width: 0; width: auto; font-size: inherit; color: var(--fg-2); }
   .line .verdict { display: flex; white-space: nowrap; justify-content: flex-start; gap: 6px; align-items: center; }
-  .verdict.distance { font-weight: 650; font-size: 14px; }
+  .verdict.distance { font-weight: 650; font-size: 14px; font-variant-numeric: tabular-nums; }
   .won { color: var(--accent-strong); }
   .lost { color: var(--danger); }
   .score { color: var(--fg); }

@@ -159,10 +159,11 @@
                   <button onclick={() => fill(0, true)} disabled={!count}>清空全部</button>
                 </div>
               {/if}
-              <p class="tone-note">{reading ? '选宫后可查看各格的首步限制。' : tools.symmetry
-                ? '先选宫，再选格。对称位置会同步修改。' : '先选宫，再点击格子允许或取消起点。'}</p>
+              {#if !reading}
+                <p class="tone-note">左侧选宫，右侧点格切换。{tools.symmetry ? '对称位置同步修改。' : ''}</p>
+              {/if}
             {:else}
-              <p class="tone-note">首步限制与棋盘尺寸不符。可恢复原尺寸，或重新选择起点。</p>
+              <p class="tone-note">首步限制与当前尺寸不符，可恢复原尺寸或重选。</p>
               {#if !reading}<button onclick={() => apply(new Array(grid!.boards).fill(0))}>重新选格</button>{/if}
             {/if}
           </div>

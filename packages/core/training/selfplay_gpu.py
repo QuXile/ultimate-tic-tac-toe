@@ -5,6 +5,7 @@ import torch
 
 from networks import calibrated, DualNet
 from networks.graph import HEADS
+from graph_spec import GRAPH
 
 
 class Evaluator:
@@ -34,7 +35,7 @@ class GraphEvaluator:
         xy = fixed[:, 6:8].abs()
         fixed[:, 6] = xy.amax(1)
         fixed[:, 7] = xy.amin(1)
-        options = fixed[:90, None].expand(90, 32, 40).clone()
+        options = fixed[:90, None].expand(90, 32, GRAPH["width"]).clone()
         options[:, :, 8:13] = data.lookup
         self.cells = model.project(options).to(self.dtype).flatten(0, 1)
         self.offset = 32 * torch.arange(90, device=data.device)

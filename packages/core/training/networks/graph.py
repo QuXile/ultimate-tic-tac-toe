@@ -1,8 +1,9 @@
 import torch
 from torch import nn
+from graph_spec import GRAPH
 
 
-HEADS = 4
+HEADS = GRAPH["architectures"]["graph-v1"]["messageHeads"]
 
 
 class Block(nn.Module):
@@ -30,7 +31,7 @@ class Block(nn.Module):
 class ValueNet(nn.Module):
     def __init__(self, width=64, depth=5):
         super().__init__()
-        self.project = nn.Linear(40, width)
+        self.project = nn.Linear(GRAPH["width"], width)
         self.relations = nn.Parameter(torch.randn(10, depth * HEADS) * 0.3)
         self.blocks = nn.ModuleList(Block(width) for _ in range(depth))
         self.readout = nn.Sequential(nn.LayerNorm(4 * width), nn.Linear(4 * width, width), nn.SiLU(), nn.Linear(width, 3))

@@ -81,7 +81,7 @@ export function switchBranch(archive: Archive, name: string): EditResult {
   return ok(next);
 }
 
-export function play<S>(rule: Rule<S>, archive: Archive, grid: Grid, move: Move, thinkingMs?: number,
+export function play(rule: Rule, archive: Archive, grid: Grid, move: Move, thinkingMs?: number,
     seats = archive.config.seats): EditResult {
   const cursor = archive.cursor;
   if (cursor !== branchLength(archive)) {

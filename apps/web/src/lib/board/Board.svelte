@@ -156,18 +156,18 @@
   }
   const predict = $derived(routeFrom(archive, grid));
   const recommendation = $derived(analyzing ? '建议落点' :
-    game.room.ratesAllowed && ratings.pick ? pickLabel(ratings.pick, prefs.rating) : '落子建议');
-  const advised = $derived(!analyzing && !preview && ratings.pick ? cells[ratings.pick.actual.id] : null);
+    ratings.hint.pick ? pickLabel(ratings.hint.pick, prefs.rating) : '落子建议');
+  const advised = $derived(!analyzing && !preview && ratings.hint.id !== undefined ? cells[ratings.hint.id] : null);
   const suggestedId = $derived(analyzing ? analysis.boardSuggestion : advised?.index);
-  const advice = $derived(game.room.ratesAllowed && advised ? predict(advised) : null);
+  const advice = $derived(ratings.hint.pick && advised ? predict(advised) : null);
   const candidateMode = $derived(game.room.ratesAllowed ? prefs.appSettings['hintMarks'] : 'off');
   const candidates = $derived.by(() => {
     if (analyzing) return analysis.boardChoices;
-    if (preview || !ratings.advice || candidateMode === 'off') return;
-    return new Map(ratings.advice.map(c => [c.actual.id, c]));
+    if (preview || !ratings.hint.choices || candidateMode === 'off') return;
+    return new Map(ratings.hint.choices.map(c => [c.actual.id, c]));
   });
   const showMarks = $derived(!!candidates?.size && (candidateMode !== 'off' || analyzing && !!prefs.rating['boardCurrent']));
-  const ties = $derived(ratings.advice?.filter(c => sharesPick(c, ratings.pick)).length ?? 0);
+  const ties = $derived(ratings.hint.choices?.filter(c => sharesPick(c, ratings.hint.pick)).length ?? 0);
   const aimStep = $derived(aim !== null ? cells[aim]?.step : null);
   // 密集棋盘不铺满角标，只保留当前着和正在查看的格子。
   const compactCurrent = $derived(!showSteps && !analyzing ? cells.find(c => c.last) : undefined);
@@ -193,7 +193,7 @@
     const choice = candidates?.get(cell.index);
     const mode = choice && boardMarkMode(choice, 'candidate', prefs.rating, candidateMode, suggested);
     const grade = mode === 'always' || mode === 'hover' && aim === cell.index ? choice : undefined;
-    const label = grade && (ties > 1 && sharesPick(grade, ratings.pick)
+    const label = grade && (ties > 1 && sharesPick(grade, ratings.hint.pick)
       ? ties + (grade.exact ? ' 处并列 · ' : ' 处同分 · ') : '') + gradeText(grade, prefs.rating);
     const action = !suggested && clickHint ? '点击' + clickHint : '';
     return {

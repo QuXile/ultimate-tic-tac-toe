@@ -36,6 +36,18 @@ struct State : Turn {
   }
 
   int expand(Move m, int &prior) {
+    if (grid.lead && !request.classic()) {
+      const int b = m.board, bit = 1 << m.cell, p = side;
+      const int block = !!(leadMoves(boards[b], p ^ 1) & bit);
+      const int before = p ? -diff : diff;
+      const int result = play(m);
+      if (!result) {
+        const int gain = (p ? -diff : diff) - before;
+        const int danger = next == 9 ? 120 : leadMoves(boards[next], side) ? 160 : 0;
+        prior = 150 * gain + 90 * block + 16 * (grid.through[m.cell].size - 2) - danger;
+      }
+      return result;
+    }
     const bool valueClaim = request.target || (grid.combined && (request.macroWin ||
       (request.boardWeight && (request.goalScore || (request.ranking & 15) == Score))));
     if (!valueClaim || request.classic()) return play(m);
@@ -140,14 +152,15 @@ struct State : Turn {
       }
     }
     const bool guide = request.macroWin || request.target || !request.crossK || grid.k < max(grid.rows, grid.cols);
-    if (request.cap) return rollout<Solve, false, true>(rng, choices, steps, guide);
+    if (request.cap) return rollout<Solve, General, true>(rng, choices, steps, guide);
+    if (grid.lead) return rollout<Solve, LeadRollout>(rng, choices, steps, true);
     if (!grid.scoring && !grid.combined && request.owner == First &&
         request.ban[0] == request.ban[1] && request.ban[0] <= BothStuck)
-      return rollout<Solve, true>(rng, choices, steps, true);
-    return rollout<Solve, false>(rng, choices, steps, guide);
+      return rollout<Solve, Standard>(rng, choices, steps, true);
+    return rollout<Solve, General>(rng, choices, steps, guide);
   }
 
-  template<bool Solve, bool Fixed, bool Capped = false>
+  template<bool Solve, Kernel Mode, bool Capped = false>
   int rollout(Rng &rng, int &choices, u32 &steps, bool guide) {
     int left = request.cap;
     for (;;) {
@@ -159,14 +172,14 @@ struct State : Turn {
         const int mask = l.empty();
         if constexpr (Solve) choices |= !!(mask & (mask - 1)) << side;
         int preferred = 0;
-        if (guide && (request.owner != First || !((own[0] | own[1]) & (1 << b)))) {
+        if (Mode == LeadRollout || (guide && (request.owner != First || !((own[0] | own[1]) & (1 << b))))) {
           win = preferred = l.wins(side);
           if (!preferred) preferred = l.wins(side ^ 1);
         }
         if (!preferred) preferred = mask;
         c = pick(rng, preferred);
       } else {
-        const int take = Fixed || request.macroWin || request.target ? freeClaim() : 0;
+        const int take = Mode != General || request.macroWin || request.target ? freeClaim() : 0;
         if constexpr (Solve) {
           const int mask = boards[first(open[side])].empty();
           choices |= !!((open[side] & (open[side] - 1)) | (mask & (mask - 1))) << side;
@@ -180,11 +193,11 @@ struct State : Turn {
           b = m.board; c = m.cell;
         }
       }
-      if constexpr (Fixed) {
+      if constexpr (Mode != General) {
         auto &l = boards[b];
         l.marks[side] |= 1 << c;
-        if (grid.n > 16 && !win) l.threats[side] = grid.winning(l.marks[side]);
-        const int result = advance<Standard>(l, b, c, win);
+        if (Mode == Standard && grid.n > 16 && !win) l.threats[side] = grid.winning(l.marks[side]);
+        const int result = advance<Mode>(l, b, c, win);
         if (result) return result > 0 ? result : settle();
       } else {
         const int result = put(b, c);

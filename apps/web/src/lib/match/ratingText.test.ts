@@ -1,11 +1,29 @@
 import { expect, it } from 'vitest';
-import { assessMoves, type RatingAnalysis, type RatingCandidate } from '@uttt/core';
-import { aiReading, assessmentLoss, calibrationText, checkText, conflict, consequence, explanation, gradeText, lossText, stepEvidence, takeaway, uniqueSave } from './ratingText';
+import { assessMoves, type RatingCandidate } from '@uttt/core';
+import { rawAnalysis } from '../test/analysis';
+import { aiReading, assessmentLoss, calibrationText, checkText, conflict, consequence, explanation, gradeText, lossSummary, lossText, stepEvidence, takeaway, uniqueSave } from './ratingText';
 
+const policy = { reversal: 0, tolerance: .06 };
 const draw: RatingCandidate = { id: 0, low: .5, high: .5, exact: true, score: .5, estimate: .34 };
 
+it('唯一合法着和两路零损失不重复提示，双标时保留两路分歧', () => {
+  const lost = { id: 1, exact: true, low: 0, high: 0, score: 0, estimate: .9 };
+  const raw = rawAnalysis([draw], 128);
+  const rate = () => assessMoves(raw, policy);
+  const forced = rate()[0]!;
+  expect(consequence(forced, raw)).toBe('唯一合法着');
+  expect(takeaway(forced, raw, String)).toBe('');
+  expect(lossSummary(forced, true)).toBe('');
+  raw.choices = [draw, lost];
+  raw.proved = 2;
+  expect(lossSummary(rate()[1]!, true)).toBe('AI 损失 0.0 · 求解损失 50.0');
+  expect(lossSummary(rate()[1]!, false)).toBe('已证损失 50.0 分');
+  raw.choices[1] = { ...lost, estimate: .1 };
+  expect(lossSummary(rate()[0]!, true)).toBe('');
+});
+
 it('校准说明按复查单轮次数、宫内规则手数和实际有校准的落点统计', () => {
-  const analysis: RatingAnalysis = { choices: [draw], proved: 1, elapsedMs: 1, nodes: 1, weakUnits: 64, units: 1998 };
+  const analysis = rawAnalysis([draw], 1998, 64);
   expect(calibrationText(analysis, 6, 'scoring')).toContain('第 7 步');
   expect(calibrationText(analysis, 7, 'scoring')).toContain('每轮不足');
   expect(calibrationText({ ...analysis, units: 2000 }, 7, 'scoring')).toContain('无适用');
@@ -17,8 +35,7 @@ it('校准说明按复查单轮次数、宫内规则手数和实际有校准的�
 it('比较 AI 与证明时只引用确能保和的落点，不把另一处更高的估分说成证明', () => {
   const unknown = { id: 1, exact: false, low: 0, high: 1, score: .8, estimate: .8 };
   const lost = { id: 2, exact: true, low: 0, high: 0, score: 0, estimate: .9 };
-  const raw: RatingAnalysis = { choices: [unknown, draw, lost], proved: 2, units: 128, weakUnits: 0, nodes: 100, elapsedMs: 1 };
-  const policy = { reversal: 0, tolerance: .06 };
+  const raw = rawAnalysis([unknown, draw, lost], 128);
   const summary = (i: number) => takeaway(assessMoves(raw, policy)[i]!, raw, id => ['二宫二格', '二宫五格', '二宫六格'][id]!);
   expect(summary(2)).toBe('AI 首选必负，二宫二格能保和');
   raw.choices = [draw, lost];
@@ -29,8 +46,8 @@ it('比较 AI 与证明时只引用确能保和的落点，不把另一处更高
 it('快慢标记比较同结果着法的步数，区间只报快慢，隐藏步数时不报差值', () => {
   const summary = (score: number, steps: RatingCandidate['steps'][], settings = {}) => {
     const choices = steps.map((d, id) => ({ ...draw, id, score, low: score, high: score, steps: d }));
-    const raw = { choices, proved: choices.length, units: 128, weakUnits: 0, nodes: 100, elapsedMs: 1 };
-    const [first] = assessMoves(raw, { reversal: 0, tolerance: .06 });
+    const raw = rawAnalysis(choices, 128);
+    const [first] = assessMoves(raw, policy);
     return takeaway(first!, raw, String, settings);
   };
   expect(summary(1, [7, 13, 13])).toContain('至少快 6 步');
@@ -53,8 +70,8 @@ it('复核跨档与计分用同一边界', () => {
 it('已证后果区分错失胜局、错失和棋和胜转负，未排除并列时不标唯一', () => {
   const read = (bounds: [number, number][]) => {
     const choices = bounds.map(([low, high], id) => ({ id, low, high, exact: low === high }));
-    const raw = { choices, proved: choices.filter(c => c.exact).length, units: 0, weakUnits: 0, nodes: 100, elapsedMs: 1 };
-    return assessMoves(raw, { reversal: 0, tolerance: .06 }).map(c => consequence(c, raw));
+    const raw = rawAnalysis(choices);
+    return assessMoves(raw, policy).map(c => consequence(c, raw));
   };
   expect(read([[1,1],[.5,.5],[0,0]])).toEqual(['唯一胜着', '错失胜局', '胜转负']);
   expect(read([[.5,.5],[0,0]])).toEqual(['唯一保和', '错失和棋']);
@@ -66,9 +83,9 @@ it('已证后果区分错失胜局、错失和棋和胜转负，未排除并列�
 });
 
 it('并列 AI 首选只要一着已证更差就有分歧，可能更差或全部同分都不算', () => {
-  const raw: RatingAnalysis = { choices: [draw, { id: 1, exact: true, low: 0, high: 0, estimate: draw.estimate },
-    { id: 2, exact: true, low: 0, high: 0, estimate: .1 }], proved: 3, units: 4, weakUnits: 0, nodes: 100, elapsedMs: 1 };
-  const rate = () => assessMoves(raw, { reversal: 0, tolerance: .06 });
+  const raw = rawAnalysis([draw, { id: 1, exact: true, low: 0, high: 0, estimate: draw.estimate },
+    { id: 2, exact: true, low: 0, high: 0, estimate: .1 }], 4);
+  const rate = () => assessMoves(raw, policy);
   expect(rate().map(c => uniqueSave(c, raw))).toEqual([true, false, false]);
   expect(rate().every(c => conflict(c, raw))).toBe(true);
   raw.choices[2]!.estimate = draw.estimate;
@@ -80,12 +97,9 @@ it('并列 AI 首选只要一着已证更差就有分歧，可能更差或全部
 });
 
 it('保和着的最佳评级仍是估计，必负着已证严重失误但不能显示精确损失', () => {
-  const analysis: RatingAnalysis = {
-    nodes: 0, elapsedMs: 1, proved: 2, units: 0, weakUnits: 0,
-    choices: [draw, { id: 1, low: 0, high: 1, exact: false, score: .3, estimate: .3 },
-      { id: 2, low: 0, high: 0, exact: true, score: 0, estimate: .1, steps: { lower: 18, upper: 34 } }],
-  };
-  const entries = assessMoves(analysis, { reversal: 0, tolerance: .06 });
+  const analysis = rawAnalysis([draw, { id: 1, low: 0, high: 1, exact: false, score: .3, estimate: .3 },
+    { id: 2, low: 0, high: 0, exact: true, score: 0, estimate: .1, steps: { lower: 18, upper: 34 } }]);
+  const entries = assessMoves(analysis, policy);
   expect(gradeText(entries[0]!)).toContain('AI 首选');
   expect(gradeText(entries[0]!)).toContain('求解必和');
   expect(assessmentLoss(entries[0]!)).toBe('—');
@@ -105,9 +119,9 @@ it('区分未求、尚未求得、部分和完整的保和长度，不把未知�
 });
 
 it('简报按可证明的界限区分唯一保和着和其他可能保和的落点，不用缺失的估分判同分', () => {
-  const raw: RatingAnalysis = { choices: [draw, { id: 1, exact: true, low: 0, high: 0, estimate: .62 },
-    { id: 2, exact: true, low: 0, high: 0 }], proved: 3, units: 0, weakUnits: 0, nodes: 100, elapsedMs: 1 };
-  const entry = () => assessMoves(raw, { reversal: 0, tolerance: .06 })[1]!;
+  const raw = rawAnalysis([draw, { id: 1, exact: true, low: 0, high: 0, estimate: .62 },
+    { id: 2, exact: true, low: 0, high: 0 }]);
+  const entry = () => assessMoves(raw, policy)[1]!;
   expect(aiReading(entry())).toBe('未完成');
   expect(takeaway(entry(), raw, () => '二宫二格')).toBe('只有二宫二格能保和');
   raw.choices[2] = { id: 2, exact: false, low: 0, high: .5 };

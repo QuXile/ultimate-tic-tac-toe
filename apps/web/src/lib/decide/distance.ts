@@ -1,59 +1,65 @@
 import type { Distance } from '@uttt/core';
 
-function intervalText(d: Extract<Distance, { lower: number }>, played: number, separator: string) {
-  const lower = d.lower - played;
-  if (!d.upper) return lower > 1 ? '≥' + lower : '';
-  return (lower > 1 ? lower + separator : '≤') + (d.upper - played);
+export type DistanceView =
+  | { kind: 'exact'; count: number }
+  | { kind: 'range'; lower: number; upper: number }
+  | { kind: 'draws'; draws: number[]; complete: boolean };
+
+// 候选以本手为第一步。局面读数扣掉已落下的一手，区间未知端的 0 仍保留为未知。
+export function readDistance(steps?: Distance, played: 0 | 1 = 0): DistanceView | undefined {
+  if (steps === undefined) return;
+  if (typeof steps === 'number') return steps > played ? { kind: 'exact', count: steps - played } : undefined;
+  if ('draws' in steps) {
+    if (!steps.draws.length || steps.draws.some(n => n <= played)) return;
+    return { kind: 'draws', complete: steps.complete, draws: played ? steps.draws.map(n => n - played) : steps.draws };
+  }
+  const lower = Math.max(0, steps.lower - played), upper = Math.max(0, steps.upper - played);
+  if (lower > 1 || upper) return { kind: 'range', lower, upper };
 }
 
-// 只用于已证结果。候选按落子方计，局面按胜方计。保和长度逐个列出，不能把缺口当成连续区间。
-export function distanceCode(score: number, d?: Distance, played = 0) {
+function intervalText({ lower, upper }: Extract<DistanceView, { kind: 'range' }>, separator: string) {
+  if (!upper) return '≥' + lower;
+  return (lower > 1 ? lower + separator : '≤') + upper;
+}
+
+// 候选按落子方计，局面按胜方计。保和长度逐个列出，不能把缺口当成连续区间。
+export function distanceCode(score: number, d?: DistanceView) {
   if (!d) return '';
   const prefix = score === 1 ? 'W' : score === 0 ? 'L' : 'D';
-  if (typeof d === 'number') return d > played ? prefix + (d - played) : '';
-  if ('draws' in d) {
-    if (score !== .5 || separateLength(d) || !d.draws.length || d.draws.some(n => n <= played)) return '';
-    return 'D' + d.draws.map(n => n - played).join('/');
-  }
-  const length = intervalText(d, played, '~');
-  return score !== .5 && length ? prefix + length : '';
+  if (d.kind === 'exact') return prefix + d.count;
+  if (d.kind === 'draws') return score === .5 && !separateLength(d) ? 'D' + d.draws.join('/') : '';
+  return score === .5 ? '' : prefix + intervalText(d, '~');
 }
 
-export function separateLength(d?: Distance) {
+export function separateLength(d?: DistanceView) {
   // 紧凑列最多容纳 D12/34/56。更长的集合在详情中列全。
-  return typeof d === 'object' && 'draws' in d && (!d.complete || d.draws.length > 3 || d.draws.join('/').length > 8);
+  return d?.kind === 'draws' && (!d.complete || d.draws.length > 3 || d.draws.join('/').length > 8);
 }
 
-export function distanceLabel(d?: Distance, played = 0, compact = false) {
-  if (d === undefined) return '';
-  if (typeof d === 'number') return d - played + ' 步';
-  if ('draws' in d) {
-    if (!d.complete) return d.draws.length > 1 ? '步数不一' : '';
-    if (compact && separateLength(d)) return d.draws.length + ' 种步数';
-    const values = d.draws.map(n => n - played);
-    const last = values.pop()!;
-    if (!values.length) return last + ' 步';
-    if (values.length < 3) return compact ? [...values, last].join('/') + ' 步' : values.join('、') + ' 或 ' + last + ' 步';
-    return values[0] + '～' + last + ' 步 · ' + d.draws.length + ' 种';
-  }
-  const label = intervalText(d, played, '～');
-  return label && label + ' 步';
+export function distanceLabel(d?: DistanceView) {
+  if (!d) return '';
+  if (d.kind === 'exact') return d.count + ' 步';
+  if (d.kind === 'range') return intervalText(d, '～') + ' 步';
+  if (!d.complete) return d.draws.length > 1 ? '步数不一' : '';
+  const values = d.draws;
+  if (values.length === 1) return values[0] + ' 步';
+  const last = values.at(-1)!;
+  if (values.length <= 3) return values.slice(0, -1).join('、') + ' 或 ' + last + ' 步';
+  return values[0] + '～' + last + ' 步 · ' + values.length + ' 种';
 }
 
-export function drawSummary(d: Extract<Distance, { draws: number[] }>, played = 0) {
-  const lengths = d.draws.map(n => n - played);
+export function drawSummary({ draws: lengths, complete }: Extract<DistanceView, { kind: 'draws' }>) {
   const parts: string[] = [];
   for (let i = 0; i < lengths.length; i++) {
     const first = lengths[i]!;
     while (lengths[i + 1] === lengths[i]! + 1) ++i;
     parts.push(first === lengths[i] ? String(first) : first + '～' + lengths[i]);
   }
-  return (d.complete ? '全部保和步数' : '已找到的保和步数') + '为 ' + parts.join('、') + ' 步' +
-    (d.complete ? '。' : '，可能还有其他长度。');
+  return (complete ? '全部保和步数' : '已找到的保和步数') + '为 ' + parts.join('、') + ' 步' +
+    (complete ? '。' : '，可能还有其他长度。');
 }
 
-export function distanceNote(d?: Distance, played = 0) {
-  if (typeof d !== 'object') return '';
-  if ('draws' in d) return separateLength(d) ? drawSummary(d, played) : '';
-  return '按胜方尽快取胜、负方尽量拖延计算，确切步数尚未确定。';
+export function distanceNote(d?: DistanceView) {
+  if (d?.kind === 'draws') return separateLength(d) ? drawSummary(d) : '';
+  return d?.kind === 'range' ? '按胜方尽快取胜、负方尽量拖延计算，确切步数尚未确定。' : '';
 }

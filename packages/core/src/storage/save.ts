@@ -2,7 +2,7 @@ import {
   MAX_THINKING_MS, assertArchive, branchPath, pruneNotes, type Archive, type Option,
 } from '../archive';
 import { declaredMaxMoves, position } from '../fold';
-import type { AnyRule } from '../rule';
+import type { Rule } from '../rule';
 import { checkSettings } from '../settings';
 import type { Player, Seat, Seats, SettingDef, Settings } from '../types';
 
@@ -80,7 +80,7 @@ function checkValues(defs: readonly SettingDef[], settings: Settings): void {
   }
 }
 
-export function validateArchive(rule: AnyRule, archive: Archive): Archive {
+export function validateArchive(rule: Rule, archive: Archive): Archive {
   const { config, levels, branches } = archive;
   if (config.ruleId !== rule.meta.id || config.ruleVersion !== rule.meta.version) {
     throw new Error('存档的规则或版本与当前规则不符');
@@ -110,6 +110,6 @@ export function validateArchive(rule: AnyRule, archive: Archive): Archive {
   return archive;
 }
 
-export function loadArchive(rule: AnyRule, data: unknown): Archive {
+export function loadArchive(rule: Rule, data: unknown): Archive {
   return validateArchive(rule, unpack(data as SavedGame));
 }

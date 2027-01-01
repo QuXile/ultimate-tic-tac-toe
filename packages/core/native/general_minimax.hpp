@@ -9,7 +9,10 @@ static u64 prefix;
 
 static int localValue(const Local &l) {
   const u32 x = l.marks[0], o = l.marks[1];
-  if (!grid.scoring && grid.small()) return table[code9(l)].value;
+  if (!grid.scoring && grid.small()) {
+    const auto &s = table[code9(l)];
+    return grid.lead ? s.lead : s.value;
+  }
   const u64 key = prefix | (u64(x) << 25) | o;
   auto &hit = values[((x * 0x9e3779b9u) ^ (o * 0x85ebca6bu)) >> 16];
   if (hit.key != key) {
@@ -103,6 +106,10 @@ struct Board : Turn {
     const int claimed = own[0] | own[1];
     if (!grid.combined) macro = CLAIM * diff;
     if (!grid.combined && !request.target) macro += lineValue(own[0], own[1], ~(anyOpen() | claimed), MACRO);
+    if (grid.lead) {
+      for (int p = 0; p < 2; ++p) goals[p] = grid.winning(own[p]) & open[p];
+      return;
+    }
     // 可夺回的宫不能只凭一条成线威胁断言胜负。
     if (request.owner != First) return;
     const int free = anyOpen() & ~claimed;
@@ -120,8 +127,9 @@ struct Board : Turn {
     threats[1] &= ~bit;
     const int claimed = (own[0] | own[1]) & bit;
     if (!(anyOpen() & bit) || (claimed && request.owner == First && !grid.combined)) return;
-    if ((open[0] & bit) && l.wins(0)) threats[0] |= bit;
-    if ((open[1] & bit) && l.wins(1)) threats[1] |= bit;
+    for (int p = 0; p < 2; ++p) {
+      if ((open[p] & bit) && (grid.lead ? leadMoves(l, p) : l.wins(p))) threats[p] |= bit;
+    }
     if (!grid.scoring || !request.crossK) localSum += (localScores[b] = localValue(l));
   }
 
@@ -304,10 +312,10 @@ struct Engine : SearchBase<MOVES> {
       const int base = total - localScores[b];
       const Local &l = boards[b];
       const bool settled = !Score && request.owner == First && ((s.own[0] | s.own[1]) & bit);
-      const int empty = l.empty(), take = l.wins(p), block = l.wins(q);
+      const int empty = l.empty(), take = l.wins(p), block = grid.lead ? leadMoves(l, q) : l.wins(q);
       int mask = empty;
       if (!Score && !checkSpace && !request.end && nextOpen && (empty & (empty - 1))) {
-        const int limit = settled ? 0 : grid.small() ? ceiling[0][code9(l)][p] : MAX_LOCAL;
+        const int limit = settled ? 0 : grid.lead ? 2 * CLAIM : grid.small() ? ceiling[0][code9(l)][p] : MAX_LOCAL;
         const int upper = (p ? -base : base) + limit;
         if (upper <= max(best, lower)) {
           best = max(best, upper);
@@ -338,7 +346,7 @@ struct Engine : SearchBase<MOVES> {
           } else {
             const int attack = s.threats[q] & moves & ((block & ~at) ? -1 : ~bit);
             const bool defend = (s.threats[p] & moves & ~bit) ||
-              (!settled && (moves & bit) && (grid.winning(next.marks[p]) & (empty ^ at)));
+              (!settled && (moves & bit) && (grid.lead ? leadMoves(next, p) : grid.winning(next.marks[p]) & (empty ^ at)));
             if (Score) sum += 100 * diff;
             v = !Score && (attack & s.goals[q]) ? s.ply + 2 - MATE
                 : -Board::evaluate(q, sum, !forced, attack, defend, Score);

@@ -108,7 +108,7 @@
     const id = item.id;
     if (confirm.action === 'remove') {
       if (!store(saved.filter(p => p.id !== id), '已删除预设「' + item.name + '」。')) return;
-      if (filter && !tags.includes(filter)) filter = '';
+      if (filter === null ? !saved.length : !tags.includes(filter)) filter = '';
     } else {
       if (!canSave || changed) return;
       if (!store(saved.map(p => p.id === id ? { ...p, settings: source } : p), '已更新预设「' + item.name + '」。')) return;
@@ -127,8 +127,8 @@
 </script>
 
 <Library title={editing ? original ? '编辑预设资料' : '保存当前规则' : '规则预设库'} compact={editing}
-  subtitle={editing ? original ? '只修改名称、标签和说明，保留原来的规则。' : '保存在当前浏览器。仅包含规则，不包含棋手和对局进度。'
-    : '内置 ' + BUILTIN_PRESETS.length + ' 个 · 我的 ' + saved.length + ' 个'}
+  subtitle={editing ? original ? '仅修改名称、标签和说明。' : '仅在本机保存规则，不含棋手和进度。'
+    : '共 ' + library.length + ' 套预设'}
   selected={item?.id} close={dismiss} confirming={!!confirm} backLabel={editing && !creating ? '规则预设库' : undefined}>
   {#snippet tools()}
     <label class="search">
@@ -138,7 +138,7 @@
   {/snippet}
   {#snippet filters()}
     <div class="tags filter" role="group" aria-label="筛选规则预设">
-      {#each ['', null, ...tags] as tag (tag)}
+      {#each saved.length ? ['', null, ...tags] : ['', ...tags] as tag (tag)}
         <button aria-pressed={filter === tag} disabled={!!confirm} onclick={() => filter = tag}>
           {tag === null ? '我的' : tag || '全部'}
         </button>
@@ -154,10 +154,12 @@
             <button class="entry" aria-pressed={item?.id === p.id}
               disabled={!!confirm} onclick={() => { picked = p.id; inspect(); }}>
               <strong>{p.name}</strong>
-              <span>
-                <small class="truncate">{p.tags?.slice(0, 2).join(' · ') || '未分类'}</small>
-                {#if current?.id === p.id}<b>当前</b>{/if}
-              </span>
+              {#if p.tags?.length || current?.id === p.id}
+                <span>
+                  <small class="truncate">{p.tags?.slice(0, 2).join(' · ')}</small>
+                  {#if current?.id === p.id}<b>当前</b>{/if}
+                </span>
+              {/if}
             </button>
           {/each}
         </section>
@@ -165,7 +167,7 @@
     {/each}
     {#if !visible.length}
       <div class="empty">
-        {filter === null && !saved.length ? '暂无自定义预设' : '没有匹配的预设'}
+        没有匹配的预设
         <button onclick={() => { query = ''; filter = ''; }}>查看全部</button>
       </div>
     {/if}
@@ -173,8 +175,8 @@
 
   {#if editing}
     <form class="detail" id={formId} onsubmit={e => { e.preventDefault(); save(); }} oninput={() => error = ''}>
-      <label>预设名称<input type="text" maxlength={PRESET_NAME_MAX} placeholder="给这套规则起个名字" bind:value={name} {@attach focus}/></label>
-      <label>分类标签<input type="text" placeholder="用空格或逗号分隔，最多 6 个" bind:value={labels}/></label>
+      <label>预设名称<input type="text" maxlength={PRESET_NAME_MAX} required bind:value={name} {@attach focus}/></label>
+      <label>分类标签<input type="text" placeholder="用空格或逗号分隔" bind:value={labels}/></label>
       <div class="tags suggestions">
         {#each [...new Set([...tags, ...assigned])] as tag (tag)}
           <button type="button" aria-pressed={assigned.includes(tag)} onclick={() => {
@@ -183,10 +185,10 @@
           }}>{tag}</button>
         {/each}
       </div>
-      <label>玩法说明<textarea maxlength="160" placeholder="可选，写下这套规则的亮点" rows="3" bind:value={description}></textarea></label>
+      <label>玩法说明<textarea maxlength="160" placeholder="可选" rows="3" bind:value={description}></textarea></label>
       {#if !original && changed}
         <div class="changed" role="status">
-          <span>{canSave ? '右侧规则已修改，请确认要保存的新草稿。' : '当前规则已保存或仍需修正。'}</span>
+          <span>{canSave ? '规则已修改，请确认新草稿。' : '当前规则已保存或仍需修正。'}</span>
           {#if canSave}<button type="button" class="minor" onclick={() => source = changes}>使用新草稿</button>{/if}
         </div>
       {/if}
@@ -202,7 +204,7 @@
             <button class="minor remove" disabled={!!confirm} aria-label="删除预设" onclick={() => ask('remove')}><Icon name="delete" size={15}/>删除</button>
           {/if}
         </div>
-        {#if item.tags?.length}
+        {#if item.tags?.length && (custom || item.tags.length > 2)}
           <div class="tags detail-tags">{#each item.tags as tag}<span>{tag}</span>{/each}</div>
         {/if}
         {#if item.description}<p>{item.description}</p>{/if}
@@ -213,11 +215,6 @@
         {/if}
       </div>
     {/key}
-  {:else}
-    <div class="empty">
-      <h3>{filter === null && !saved.length ? '还没有保存的预设' : '没有符合条件的预设'}</h3>
-      <p>{filter === null && !saved.length ? '在规则页调整参数后，点「保存预设」即可添加。' : '换个关键词或标签试试。'}</p>
-    </div>
   {/if}
 
   {#snippet footer()}
@@ -236,11 +233,11 @@
       {#if custom && canSave}
         <button class="minor" onclick={() => ask('update')}><Icon name="save" size={15}/>用当前规则更新</button>
       {/if}
-      <span class="fine">{reading ? '本局规则只读' : active ? '当前规则已选用此预设' : !item || custom && canSave ? '' : live ? '选用后更新新局草稿' : '选用后同步更新未开局的棋盘'}</span>
+      <span class="fine">{reading ? '本局规则只读' : active ? '当前预设' : ''}</span>
       {#if reading || active || !item}
         <button onclick={close}>{active && !reading ? '完成' : '关闭'}</button>
       {:else}
-        <button class="primary" onclick={usePreset} disabled={!detail?.config}>使用此预设</button>
+        <button class="primary" onclick={usePreset} disabled={!detail?.config}>{live ? '用于新局草稿' : '应用到棋盘'}</button>
       {/if}
     {/if}
   {/snippet}
@@ -258,7 +255,6 @@
   .tags button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
   .filter { border-bottom: 1px solid var(--line); padding: 0 16px 10px; max-height: 104px; overflow-y: auto; }
   .filter button { font-size: 13px; }
-  .filter button:nth-child(2) { margin-right: 8px; }
   .detail-tags { margin-top: 6px; }
   .detail-tags span { padding: 1px 7px; background: var(--surface-3); }
   .suggestions { margin-top: 8px; max-height: 132px; overflow-y: auto; }

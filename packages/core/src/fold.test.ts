@@ -1,10 +1,28 @@
-import { expect, it } from 'vitest';
-import { branchPath, createArchive, FALLBACK_MAX_MOVES } from './archive';
+import { expect, it, vi } from 'vitest';
+import { branchOptions, branchPath, createArchive, FALLBACK_MAX_MOVES } from './archive';
 import { createBranch, jumpTo, play } from './edit';
-import { branchEndPosition, declaredMaxMoves, displayPosition, maxMovesOf, outcomeAt, position } from './fold';
+import { branchEndPosition, branchPositions, declaredMaxMoves, displayPosition, maxMovesOf, outcomeAt, position } from './fold';
 import { gameRule as rule } from './rules';
 import { config, grid, line, must } from './test/game';
 import { mv } from './test/mv';
+
+it('图表按步读取已回放的分支，短分支只到分叉点，往返只补算新着', () => {
+  const counted = { ...rule, apply: vi.fn(rule.apply) };
+  const main = line(12);
+  const end = branchEndPosition(counted, main, grid);
+  const review = must(jumpTo(main, 4));
+  expect(branchOptions(review)).toBe(branchOptions(main));
+  expect(branchPositions(counted, review, grid).at(-1)).toBe(end);
+  const fork = must(createBranch(main, 1, false));
+  expect(branchPositions(counted, fork, grid)).toHaveLength(2);
+  const side = must(play(rule, fork, grid, mv(0, 7)));
+  const other = branchPositions(counted, side, grid);
+  expect(other).toHaveLength(3);
+  expect(other[1]).toBe(position(counted, main, grid, 1));
+  expect(other[2]).toEqual(branchEndPosition(rule, side, grid));
+  expect(branchPositions(counted, side, grid, '1').at(-1)).toBe(end);
+  expect(counted.apply).toHaveBeenCalledTimes(13);
+});
 
 it('分支折叠按实际走法复用前缀，回看与分支末尾分别对应正确局面', () => {
   const root = line(4);

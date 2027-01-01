@@ -1,11 +1,11 @@
 import {
-  branchPath, decodeMove, type RatedStep, formatElapsed, formatPercent1, outcomeAt,
+  branchOptions, branchPositions, type RatedStep, formatElapsed, formatPercent1, outcomeAt,
   type AnyRule, type Archive, type Grid, type Option, type Player, type RuleCurve, type Settings,
 } from '@uttt/core';
 import type { Snap } from '../decide';
 import type { WinRateView } from '../decide/rate';
-import { aiLabel, aiMark, tempoMark, resultNames, solved } from '../match/marks';
-import { assessmentLoss, lossText, tempoLabel } from '../match/ratingText';
+import { aiLabel, resultNames, stepReading, type StepReading } from '../match/marks';
+import { lossRangeText, tempoLabel } from '../match/ratingText';
 import { playerName } from '../settings/format';
 
 export const DOT_LIMIT = 24;
@@ -85,31 +85,33 @@ export function chartReading(block: ChartBlock, step: number, mover: Player | nu
 }
 
 const players = [0, 1] as const;
-const lines = new WeakMap<Archive['levels'], ReturnType<typeof buildLine>>();
+const lines = new WeakMap<readonly Option[], ReturnType<typeof buildLine>>();
 
 export function chartView(snap: Snap, rule: AnyRule, rates: readonly WinRateView[], entries: readonly (RatedStep | undefined)[], settings?: Settings) {
   const { archive, grid } = snap;
-  let line = lines.get(archive.levels);
-  if (!line || line.branch !== archive.branch || line.rule !== rule || line.settings !== archive.config.settings) {
-    line = buildLine(rule, archive, grid);
-    lines.set(archive.levels, line);
+  const options = branchOptions(archive);
+  let line = lines.get(options);
+  if (!line || line.rule !== rule || line.settings !== archive.config.settings) {
+    line = buildLine(rule, archive, grid, options);
+    lines.set(options, line);
   }
+  const readings = entries.map(row => row && stepReading(row, settings));
   return {
     steps: line.movers.length - 1, cursor: archive.cursor, movers: line.movers,
     note: '轻点或用方向键查看读数，双击或按回车跳转。',
-    blocks: [...rates.length ? [rateBlock(rates, entries, settings)] : [], ...entries.some(e => e?.ai) ? [lossBlock(entries, line.movers, 'aiLoss', settings)] : [],
-      ...entries.some(e => e?.loss != null) ? [lossBlock(entries, line.movers, 'loss', settings)] : [], ...line.blocks],
+    blocks: [...rates.length ? [rateBlock(rates, readings)] : [],
+      ...readings.some(e => e?.aiLoss) ? [lossBlock(readings, line.movers, 'aiLoss')] : [],
+      ...readings.some(e => e?.proofLoss) ? [lossBlock(readings, line.movers, 'loss')] : [], ...line.blocks],
   };
 }
 
-function buildLine(rule: AnyRule, archive: Archive, grid: Grid) {
-  const options = branchPath(archive).map((pick, level) => archive.levels[level]!.options[pick]!);
+function buildLine(rule: AnyRule, archive: Archive, grid: Grid, options: readonly Option[]) {
   const blocks = [timeBlock(options), ruleBlock(rule, archive, grid, options)].filter(b => b !== null);
   const movers = [null, ...options.map(o => o.player)];
-  return { branch: archive.branch, rule, settings: archive.config.settings, blocks, movers };
+  return { rule, settings: archive.config.settings, blocks, movers };
 }
 
-function rateBlock(points: readonly WinRateView[], entries: readonly (RatedStep | undefined)[], settings?: Settings): ChartBlock {
+function rateBlock(points: readonly WinRateView[], entries: readonly (StepReading | undefined)[]): ChartBlock {
   const hidden = [...new Set(points.filter(p => p.source === 'hidden').map(p => p.label))].join(' · ');
   const pending = points.filter(p => p.source === 'missing').length;
   const bounded = points.filter(p => p.proofOnly).length;
@@ -135,7 +137,7 @@ function rateBlock(points: readonly WinRateView[], entries: readonly (RatedStep 
       const label = p.ready && p.proof ? p.label + ' · ' + p.proof : p.label;
       // 快慢属于落子方，胜率图上的剩余步数属于落子后的局面。
       const row = entries[step - 1];
-      if (!row || p.source === 'hidden' || p.source === 'missing' || !tempoMark(row, settings)) return label;
+      if (!row?.tempo || p.source === 'hidden' || p.source === 'missing') return label;
       return '实着 · ' + tempoLabel(row) + ' · ' + label;
     }),
     legendNote: (split ? '和棋平分，曲线为先手。' : '') + '空心为预测，' +
@@ -145,17 +147,11 @@ function rateBlock(points: readonly WinRateView[], entries: readonly (RatedStep 
   };
 }
 
-function lossBlock(entries: readonly (RatedStep | undefined)[], movers: readonly (Player | null)[], key: 'aiLoss' | 'loss', settings?: Settings): ChartBlock {
+function lossBlock(entries: readonly (StepReading | undefined)[], movers: readonly (Player | null)[], key: 'aiLoss' | 'loss'): ChartBlock {
   const ai = key === 'aiLoss';
-  const losses = movers.map((_, step) => {
-    const entry = entries[step - 1];
-    const loss = ai ? entry?.ai?.loss : entry?.loss;
-    return loss == null ? null : Math.round((typeof loss === 'number' ? loss : loss.low) * 1000) / 10;
-  });
-  const lossUpper = ai ? [] : movers.map((_, step) => {
-    const loss = entries[step - 1]?.loss;
-    return loss && typeof loss === 'object' ? loss.high * 100 : undefined;
-  });
+  const bounds = movers.map((_, step) => entries[step - 1]?.[ai ? 'aiLoss' : 'proofLoss']);
+  const losses = bounds.map(loss => loss ? Math.round(loss.low * 1000) / 10 : null);
+  const lossUpper = ai ? [] : bounds.map(loss => loss && loss.low < loss.high ? loss.high * 100 : undefined);
   const ready = losses.some(n => n !== null);
   const peak = Math.max(...losses.map((n, step) => lossUpper[step] ?? n ?? 0));
   return {
@@ -165,20 +161,20 @@ function lossBlock(entries: readonly (RatedStep | undefined)[], movers: readonly
       key: key + player, player, label: playerName(player),
       values: losses.map((loss, step) => movers[step] === player ? loss : null),
     })) : [],
-    evidence: movers.map((_, step) => !ai && entries[step - 1]?.loss != null),
+    evidence: bounds.map(loss => !ai && !!loss),
     labels: movers.map((_, step) => {
       const row = entries[step - 1];
       if (!row) return '';
-      if (ai) return row.ai ? 'AI ' + aiLabel(aiMark(row)) + ' · 损失 ' + lossText(row.ai.loss) + ' 分' : '';
-      const result = solved(row.actual);
-      return [result && resultNames[result], tempoMark(row, settings) && tempoLabel(row), row.loss === null ? '' : '损失 ' + assessmentLoss(row) + ' 分'].filter(Boolean).join(' · ');
+      const loss = bounds[step] && '损失 ' + lossRangeText(bounds[step]) + ' 分';
+      if (ai) return loss ? 'AI ' + aiLabel(row.grade) + ' · ' + loss : '';
+      return [row.result && resultNames[row.result], tempoLabel(row), loss].filter(Boolean).join(' · ');
     }),
     legendNote: ai ? '只比较同轮 AI 估分。' : lossUpper.some(n => n !== undefined) ? '竖虚线标出损失上下限。' : '仅计有损失证明的步骤。',
     emptyText: ready ? '' : '暂无可计分的着法。', partialText: '',
   };
 }
 
-function timeBlock(options: Option[]): ChartBlock | null {
+function timeBlock(options: readonly Option[]): ChartBlock | null {
   if (!options.some(o => o.thinkingMs !== undefined)) return null;
   const times = players.map(player => ({
     key: 'p' + player, player, label: playerName(player),
@@ -201,7 +197,7 @@ function timeBlock(options: Option[]): ChartBlock | null {
   };
 }
 
-function ruleBlock(rule: AnyRule, archive: Archive, grid: Grid, options: Option[]): ChartBlock | null {
+function ruleBlock(rule: AnyRule, archive: Archive, grid: Grid, options: readonly Option[]): ChartBlock | null {
   if (!rule.info) return null;
   type Series = ChartSeries & { values: (number | null)[] };
   const tracks = new Map<string, Series>();
@@ -227,9 +223,7 @@ function ruleBlock(rule: AnyRule, archive: Archive, grid: Grid, options: Option[
     }
   }
 
-  let state = rule.create(archive.config.settings);
-  for (let step = 0; step <= options.length; step++) {
-    if (step) state = rule.apply(state, grid, decodeMove(options[step - 1]!.move));
+  for (const [step, state] of branchPositions(rule, archive, grid).entries()) {
     const result = step === options.length ? outcomeAt(rule, archive, grid, state, step) : null;
     const info = rule.info(state, grid, result);
     if (!info) continue;

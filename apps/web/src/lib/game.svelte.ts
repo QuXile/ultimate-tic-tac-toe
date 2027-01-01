@@ -1,6 +1,6 @@
 import type { WinRateView } from './decide/rate';
 import {
-  ANY_OPENING, EVALUATIONS,
+  EVALUATIONS,
   gameRule, ruleName,
   ROOT_BRANCH,
   activeOf,
@@ -10,13 +10,11 @@ import {
   matchConfig,
   roomOptions,
   saveArchive,
-  validateConfig,
   type ActionResult,
   type Archive,
   type MatchConfig,
   type Player,
   type Seat,
-  type Seats,
   type SessionProgress,
   type Settings,
 } from '@uttt/core';
@@ -39,10 +37,11 @@ import {
 import { followReview, LIVE_VIEW, reviewAt } from './decide/review';
 import { requestNotice, roomNotice } from './decide/room';
 import { RoomClient } from './room/room.svelte';
+import { privateRound, roomSeats, roomTransition, sharedArchive, type PrivateStart } from './room/transition';
 import { PrivateRoom } from '../../lan/match';
 import { matchIssue, modelEntry, models, modelsFor, seatIssue, type Model } from '../../models/catalog';
 import { isLocalModel, listLocalModels } from '../../models/local';
-import { historyDecision, type Command, type GameCommand, type HistoryCommand } from '../../lan/protocol';
+import { historyDecision, type Command, type GameCommand, type HistoryCommand, type RoomView } from '../../lan/protocol';
 import { tableFrame, sameRound, rememberRound } from './table';
 import { TableModel } from './table-model.svelte';
 import { createAIHost } from './host';
@@ -50,20 +49,6 @@ import { params } from './params.svelte';
 import { prefs } from './prefs.svelte';
 import { saves } from './saves/saves.svelte';
 import { settingsEqual } from './settings/format';
-
-function roomSeats(seats: Seats): Seats {
-  const shared = (s: Seat): Seat => s.kind === 'ai' && s.aiId === 'gnn' && isLocalModel(String(s.settings['model']))
-    ? { kind: 'human' } : s;
-  const [a, b] = seats;
-  const x = shared(a), o = shared(b);
-  return x === a && o === b ? seats : [x, o];
-}
-
-function roomSave(archive: Archive) {
-  const saved = saveArchive(archive);
-  const { config } = saved.archive;
-  return { ...saved, archive: { ...saved.archive, config: { ...config, seats: roomSeats(config.seats) } } };
-}
 
 class Game {
   readonly rule = gameRule;
@@ -85,89 +70,84 @@ class Game {
   #review = LIVE_VIEW;
   #receivedAt = 0;
 
+  #privateReview = LIVE_VIEW;
   readonly room = new RoomClient({
-    receive: (view, previous, restored) => {
-      const first = previous === null;
-      const nextRound = !first && previous.round !== view.round;
-      if (first) {
-        if (this.room.host) this.#detachSession();
-        else this.#home?.session.pause();
-        if (params.banner?.kind === 'notice') params.dismiss();
-      }
-      if (first || nextRound) {
-        const keepView = first && this.room.host && !restored;
-        this.#review = keepView ? reviewAt(this.liveArchive, this.branchName, this.track.cursor) : LIVE_VIEW;
-        params.cancel();
-        if (first || this.room.host || (params.panel !== 'rules' && params.panel !== 'settings')) params.closePanel();
-        params.clearNoteBanner();
-        this.clearBoardPreview();
-        if (this.room.host && (nextRound || (restored && !sameRound(view.code, view.round, saves.activeId)))) {
-          saves.beginRow();
-        }
-      } else {
-        const { archive } = view.game;
-        const before = previous.game.archive;
-        this.#review = followReview(this.#review, before, archive, {
-          id: this.room.id, mayPropose: this.room.mayPropose, requests: previous.requests,
-        });
-        if (archive.branch !== before.branch) {
-          this.clearBoardPreview();
-          params.clearNoteBanner();
-        }
-        if (!this.room.ratesAllowed) {
-          params.forgetDetail('fairness');
-          params.ruleTools.mapRequested = false;
-        }
-        const text = requestNotice(previous, view, this.room.id, Date.now());
-        if (text && this.room.panel) this.room.notice = text;
-        else if (text) params.notice(text);
-      }
-      if (previous?.game === view.game) return;
-      this.#receivedAt = Date.now();
-      this.#publish(view.game, first || nextRound);
-      if (this.room.host) {
-        const { seats } = view.game.archive.config;
-        if (previous && (!nextRound || view.game.run === 'playing') && previous.game.archive.config.seats !== seats) {
-          prefs.setSeats(seats);
-        }
-        saves.keepActive(view.game.archive, this.rule, view.game.run !== 'idle');
-        saves.flush();
-        rememberRound(view.code, view.round, saves.activeId);
-      }
-      if (first && this.#resume) {
-        this.#resume = false;
-        if (this.room.host && (!this.room.waiting || this.room.trial) && view.game.run === 'paused') void this.room.act({ action: 'start' });
-      }
-      if (previous) {
-        const notice = roomNotice(previous, view, this.room.id, (player, ai) => this.seatLabel(player, ai));
-        if (typeof notice === 'number') params.seatNotice(notice);
-        else if (notice) params.notice(notice);
-      }
-    },
-    depart: (view, host, reason) => {
-      params.cancel();
-      const { branch, cursor } = this.#review;
-      this.#review = LIVE_VIEW;
-      if (view) {
-        saves.flush();
-        params.closePanel();
-        if (host) {
-          rememberRound(view.code, view.round, null);
-          const { archive, run } = view.game;
-          const restored = cursor === null || branch ? archive : { ...archive, cursor };
-          this.#build(archive.config, run === 'idle' ? null : restored, saves.activeId);
-          if (branch && run !== 'idle') this.#view(branch, cursor ?? branchLength(archive, branch));
-        } else {
-          this.#home!.act({ action: 'options', options: roomOptions(prefs.appSettings) });
-          this.#prepare(saves.activeId);
-        }
-      } else if (this.#resume) this.#session?.start();
-      this.#resume = false;
-      if (!host && view) {
-        params.notice(`${reason ?? ''}已回到私人对战。`);
-      } else params.notice(reason ?? '已回到私人对战。');
-    },
+    receive: (view, previous, restored) => this.#receiveRoom(view, previous, restored),
+    depart: (view, host, reason) => this.#leaveRoom(view, host, reason),
   });
+
+  #receiveRoom(view: RoomView, previous: RoomView | null, restored: boolean): void {
+    const { host, id } = this.room;
+    const review = !previous && host && !restored
+      ? reviewAt(this.liveArchive, this.branchName, this.track.cursor) : this.#review;
+    const change = roomTransition(view, previous, id, restored, review);
+    if (change.first) {
+      if (host) this.#detachSession();
+      else {
+        this.#privateReview = this.#review;
+        this.#home?.session.pause();
+      }
+      if (params.banner?.kind === 'notice') params.dismiss();
+    }
+    this.#review = change.review;
+    if (change.reset) {
+      params.cancel();
+      if (change.first || host || (params.panel !== 'rules' && params.panel !== 'settings')) params.closePanel();
+      if (host && (!change.first || (restored && !sameRound(view.code, view.round, saves.activeId)))) saves.beginRow();
+    }
+    if (change.clearPreview) {
+      this.clearBoardPreview();
+      params.clearNoteBanner();
+    }
+    if (!view.options.allowRates) {
+      params.forgetDetail('fairness');
+      params.ruleTools.mapRequested = false;
+    }
+    if (previous && !change.reset) {
+      const text = requestNotice(previous, view, id, Date.now());
+      if (text && this.room.panel) this.room.notice = text;
+      else if (text) params.notice(text);
+    }
+    if (previous?.game === view.game) return;
+    this.#receivedAt = Date.now();
+    this.#publish(view.game, change.reset);
+    if (change.saveSeats) prefs.setSeats(view.game.archive.config.seats);
+    if (change.persist) {
+      saves.keepActive(view.game.archive, this.rule, view.game.run !== 'idle');
+      saves.flush();
+      rememberRound(view.code, view.round, saves.activeId);
+    }
+    if (change.first && this.#resume) {
+      this.#resume = false;
+      if (host && (!this.room.waiting || this.room.trial) && view.game.run === 'paused') void this.room.act({ action: 'start' });
+    }
+    if (previous) {
+      const notice = roomNotice(previous, view, id, (player, ai) => this.seatLabel(player, ai));
+      if (typeof notice === 'number') params.seatNotice(notice);
+      else if (notice) params.notice(notice);
+    }
+  }
+
+  #leaveRoom(view: RoomView | null, host: boolean, reason?: string): void {
+    params.cancel();
+    if (!view) {
+      if (this.#resume) this.#session?.start();
+    } else {
+      saves.flush();
+      params.closePanel();
+      if (host) {
+        rememberRound(view.code, view.round, null);
+        this.#openPrivate({ source: 'host', game: view.game, review: this.#review, id: saves.activeId });
+      } else {
+        // 访客沿用原会话，保留私人分支、回看光标和暂停时已有的 AI 答案。
+        this.#home!.act({ action: 'options', options: roomOptions(prefs.appSettings) });
+        this.#prepare(saves.activeId, this.#privateReview);
+      }
+    }
+    this.#resume = false;
+    this.#privateReview = LIVE_VIEW;
+    params.notice(reason && (!view || host) ? reason : (reason ?? '') + '已回到私人对战。');
+  }
 
   #detachSession(): void {
     this.#home?.session.dispose();
@@ -187,7 +167,7 @@ class Game {
     session.pause();
     saves.flush();
     const setup = typeof input === 'string' ? input : {
-      archive: roomSave(session.frozenArchive()), started: session.state.run !== 'idle',
+      archive: saveArchive(sharedArchive(session.frozenArchive())), started: session.state.run !== 'idle',
       keepAI: input, options: roomOptions(prefs.appSettings),
     };
     await this.room.enter(setup, name);
@@ -210,17 +190,6 @@ class Game {
   }
 
   readonly analysisModels = $derived(modelsFor(this.config.settings, this.catalog));
-  readonly fairnessConfig = $derived(this.room.guest || params.inspectRules ? this.config : prefs.draft.config);
-  readonly fairnessModels = $derived(this.fairnessConfig
-    ? modelsFor(this.fairnessConfig.settings, this.catalog) : this.analysisModels);
-  readonly heatmapConfig = $derived.by(() => {
-    const live = this.room.guest || params.inspectRules;
-    const settings = live ? this.config.settings : prefs.settings;
-    return validateConfig(this.rule, { ...settings, ...ANY_OPENING },
-      live ? this.config.seats : prefs.seats).config;
-  });
-  readonly heatmapModels = $derived(this.heatmapConfig
-    ? modelsFor(this.heatmapConfig.settings, this.catalog) : this.analysisModels);
   readonly seatModels = $derived(this.room.view?.models ?? this.analysisModels);
   readonly hostingSeats = $derived(roomSeats(this.config.seats));
 
@@ -294,7 +263,7 @@ class Game {
       const restored = saves.archiveOf(saves.activeId);
       try {
         if (!restored.ok) throw new Error(restored.error);
-        this.#build(restored.archive.config, restored.archive, saves.activeId);
+        this.#openPrivate({ source: 'save', archive: restored.archive, id: saves.activeId });
         if (!params.banner) params.notice(`已恢复对局，共 ${activeOf(restored.archive)} 步。`);
         return;
       } catch (error) {
@@ -302,7 +271,7 @@ class Game {
       }
     }
     const { config, error } = prefs.draft;
-    this.#build(config ?? matchConfig(this.rule, this.rule.defaults(), prefs.seats));
+    this.#openPrivate({ source: 'new', config: config ?? matchConfig(this.rule, this.rule.defaults(), prefs.seats) });
     if (error) params.error('棋盘设置无效，已恢复默认规则。', error);
   }
 
@@ -549,8 +518,7 @@ class Game {
     : this.#undoPlan!.title + (this.#undoDecision.voters.length ? '，需相关成员同意' : this.otherBranch ? '，实战不变' : ''));
 
   get canSwap(): boolean {
-    return this.seatsEditable && (!this.shared || (this.room.mayPropose && !this.room.seatAway && this.room.vacancy.length < 2)) &&
-      !this.room.locked && !this.room.negotiating;
+    return this.seatsEditable && !this.room.locked && this.room.canSwap;
   }
 
   swapSeats(): void {
@@ -729,7 +697,7 @@ class Game {
       return;
     }
     const message = resetAsk(this.projection, next);
-    if (!message) return this.#clearBoard(true, next);
+    if (!message) return void this.#clearBoard(true, next);
     params.ask({
       title: next ? '应用设置并重置棋盘？' : '重置棋盘？',
       message,
@@ -755,11 +723,11 @@ class Game {
     });
   }
 
-  #clearBoard(save: boolean, next?: MatchConfig): void {
+  async #clearBoard(save: boolean, next?: MatchConfig) {
     saves.flush();
-    if (!save && saves.activeId && !saves.remove([saves.activeId])) return;
+    if (!save && saves.activeId && !await saves.remove([saves.activeId])) return;
     params.closePanel();
-    this.#build(next ?? this.config);
+    this.#openPrivate({ source: 'new', config: next ?? this.config });
     if (save && saves.writeError) params.warn('原对局尚未保存，请在关闭页面前到「存档」中导出。');
     else params.notice(next ? '已应用新设置。棋盘已重置。' : '棋盘已重置。');
   }
@@ -776,7 +744,9 @@ class Game {
     if (this.shared || !this.notStarted) return;
     const { config } = prefs.draft;
     if (!config) return;
-    if (!settingsEqual(config.settings, this.config.settings)) this.#build({ ...config, seats: this.config.seats });
+    if (!settingsEqual(config.settings, this.config.settings)) {
+      this.#openPrivate({ source: 'new', config: { ...config, seats: this.config.seats } });
+    }
   }
 
   exportCurrentSave(): void {
@@ -798,14 +768,14 @@ class Game {
       return;
     }
     if (this.shared) {
-      const archive = roomSave(result.archive);
-      const local = archive.archive.config.seats !== result.archive.config.seats;
-      this.#replaceRoom({ action: 'load', archive },
+      const copy = sharedArchive(result.archive);
+      const local = copy !== result.archive;
+      this.#replaceRoom({ action: 'load', archive: saveArchive(copy) },
         `将载入「${ruleName(result.archive.config.settings)}」第 ${activeOf(result.archive)} 步并暂停。已入座的玩家保留座位，其余位置沿用存档设置。${local ? '本地模型座位改为人类。' : ''}所有成员都能查看全部分支和备注。原存档不变。`);
       return;
     }
     prefs.useConfig(result.archive.config.settings);
-    this.#build(result.archive.config, result.archive, id);
+    this.#openPrivate({ source: 'save', archive: result.archive, id });
     params.closePanel();
 
     const moves = activeOf(result.archive);
@@ -827,12 +797,12 @@ class Game {
         : '所选存档将永久删除，无法恢复。',
       confirmLabel: withCurrent ? '删除并重置' : `删除 ${n} 份`,
       severity: 'error',
-      run: () => {
+      run: async () => {
         saves.flush();
         const reset = saves.activeId !== null && ids.includes(saves.activeId);
-        if (!saves.remove(ids)) return;
+        if (!await saves.remove(ids)) return;
         if (reset) {
-          this.#build(this.config);
+          this.#openPrivate({ source: 'new', config: this.config });
           params.notice(`已删除 ${n} 份存档。棋盘已重置。`);
           return;
         }
@@ -876,29 +846,27 @@ class Game {
     this.#boot();
   }
 
-  #build(config: MatchConfig, restore: Archive | null = null, activeId?: string | null): void {
-    if (this.#home && activeId === undefined) {
-      this.#home.replace(config, restore ?? undefined);
+  #openPrivate(start: PrivateStart): void {
+    const round = privateRound(start);
+    if (this.#home && start.source === 'new') {
+      this.#home.replace(round.config);
       return;
     }
-    const home = new PrivateRoom(config, roomOptions(prefs.appSettings), createAIHost, previous => {
-      if (previous) this.#refresh(previous);
-      else this.#prepare();
-    }, restore ?? undefined);
+    const home = new PrivateRoom(round.config, roomOptions(prefs.appSettings), createAIHost, change => {
+      if (change.kind === 'progress') this.#refresh(change.previous);
+      else this.#prepare(null);
+    }, round.archive, round.started);
     this.#detachSession();
     this.#home = home;
-    this.#prepare(activeId);
+    this.#prepare(round.id, round.review);
   }
 
-  #prepare(activeId?: string | null): void {
+  #prepare(activeId: string | null, review = LIVE_VIEW): void {
     if (params.aiEditor !== null) params.closePanel();
     const config = this.#session!.state.archive.config;
-    if (activeId !== undefined && activeId !== null) {
-      if (saves.activeId !== activeId) saves.activate(activeId);
-    } else {
-      saves.beginRow();
-    }
-
+    if (activeId === null) saves.beginRow();
+    else if (saves.activeId !== activeId) saves.activate(activeId);
+    this.#review = review;
     this.clearBoardPreview();
     params.clearNoteBanner();
     this.#refresh();
@@ -909,7 +877,7 @@ class Game {
     const session = this.#session;
     if (!session) return;
     const current = session.progress();
-    this.#review = previous ? followReview(this.#review, previous, current.archive) : LIVE_VIEW;
+    if (previous) this.#review = followReview(this.#review, previous, current.archive);
     this.#publish(current, !previous);
     saves.keepActive(session.frozenArchive(), session.rule, !notStarted(current.run));
   }

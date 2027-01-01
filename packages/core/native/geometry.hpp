@@ -46,13 +46,13 @@ struct Geometry {
   int cols, rows, k, n, full, count, flat, leftColumn;
   int lines[72], slots[MOVES * 4 * 5];
   int macroK, macroCount, macros[72], crossK;
-  bool spans[MOVES * 4], scoring, combined;
+  bool spans[MOVES * 4], scoring, combined, lead;
   RuleProfile profile;
   int sym[8][BOARDS], transforms;
   Through through[BOARDS];
   Cross across[MOVES];
-  inline static int spread[512], completions[65536];
-  inline static uint16_t open[65536];
+  inline static int spread[512];
+  inline static uint16_t open[65536], completions[65536];
   inline static uint8_t scores[65536];
   int weights[BOARDS], neighbors[BOARDS];
   inline static Half low[8192], high[4096];
@@ -66,6 +66,7 @@ struct Geometry {
     profile = r.profile();
     scoring = profile == PointsPlay || profile == CrossPlay || profile == ExclusivePlay;
     combined = profile == CombinedPlay;
+    lead = r.lineLead(profile);
     if (macroK != r.macroK) {
       macroK = r.macroK;
       macroCount = linesOf(cols, rows, macroK, [&](int i, int at, int step) {

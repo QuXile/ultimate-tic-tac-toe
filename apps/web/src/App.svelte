@@ -84,8 +84,8 @@
   onpagehide={event => {
     ratings.stop();
     room.talk.endVoice();
-    if (event.persisted) saves.flush();
-    else game.dispose();
+    if (!event.persisted) game.dispose();
+    saves.suspend();
   }}
   onoffline={() => talk.endVoice('网络中断，已退出语音。')}
   onpageshow={event => { if (event.persisted && !game.alive) game.revive(); }}

@@ -1,3 +1,4 @@
+import type { Position } from './engine';
 import type { Move, Outcome, Player, RuleInfo, Rng, Settings, SettingDef, ViewModel } from './types';
 import type { Grid } from './grid';
 import type { Predictor } from './ai/neural/graph';
@@ -9,7 +10,7 @@ interface RuleMeta {
   readonly description: string;
 }
 
-export interface Rule<S> {
+export interface Rule {
   readonly meta: RuleMeta;
 
   settings(): readonly SettingDef[];
@@ -17,26 +18,25 @@ export interface Rule<S> {
 
   grid(settings: Settings): Grid;
 
-  create(settings: Settings): S;
+  create(settings: Settings): Position;
 
-  legal(s: S, grid: Grid): readonly Move[];
+  legal(s: Position, grid: Grid): readonly Move[];
 
-  apply(s: S, grid: Grid, m: Move): S;
+  apply(s: Position, grid: Grid, m: Move): Position;
 
-  outcome(s: S, grid: Grid): Outcome | null;
+  outcome(s: Position, grid: Grid): Outcome | null;
 
+  current(s: Position): Player;
 
-  current(s: S): Player;
+  view(s: Position, grid: Grid, selectable: readonly number[]): ViewModel;
 
-  view(s: S, grid: Grid, selectable: readonly number[]): ViewModel;
+  info?(s: Position, grid: Grid, outcome: Outcome | null): RuleInfo | null;
 
-  info?(s: S, grid: Grid, outcome: Outcome | null): RuleInfo | null;
+  maxMoves?(s: Position, grid: Grid): number;
 
-  maxMoves?(s: S, grid: Grid): number;
+  movesPlayed?(s: Position, grid: Grid): number;
 
-  movesPlayed?(s: S, grid: Grid): number;
-
-  symmetryGroups?(s: S, grid: Grid, legal: readonly Move[]): readonly (readonly Move[])[];
+  symmetryGroups?(s: Position, grid: Grid, legal: readonly Move[]): readonly (readonly Move[])[];
 
   describeSettings(values: Settings): string;
   readonly ais: readonly AIFactory[];
@@ -46,7 +46,7 @@ export interface SearchRequest {
   readonly aiId: string;
   readonly settings: Settings;
   readonly ruleSettings?: Settings;
-  readonly state: unknown;
+  readonly state: Position;
   readonly player: Player;
 }
 
@@ -58,7 +58,7 @@ export interface AISearchContext {
 }
 
 export interface AIInstance {
-  selectMove(state: unknown, player: Player): Move | Promise<Move>;
+  selectMove(state: Position, player: Player): Move | Promise<Move>;
 }
 
 export interface AIFactory {
@@ -70,5 +70,3 @@ export interface AIFactory {
 
   create(settings: Settings, context?: AISearchContext, rng?: Rng): AIInstance;
 }
-
-export type AnyRule = Rule<unknown>;

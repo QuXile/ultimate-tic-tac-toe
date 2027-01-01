@@ -9,6 +9,7 @@
   let { settings }: { settings: Settings } = $props();
   const info = $derived(ruleOverview(settings));
   const models = $derived(modelsFor(settings, game.shared ? undefined : game.catalog));
+  const current = $derived(models.available.filter(m => !m.archived));
 </script>
 
 <div class="opening">
@@ -16,11 +17,10 @@
   <div>
     <strong>{info.size} · {info.opening}</strong>
     <span>{info.lines}</span>
-    <span>{info.routing} · 目标宫不可用时{info.state.unavailable === 'end' ? '立即结算' : '自由选宫'}</span>
+    <span>{info.routing}{info.state.unavailable === 'end' ? '' : ' · 目标宫不可用时自由选宫'}</span>
   </div>
 </div>
-<h4>落子与归属</h4>
-<dl>
+<dl aria-label="落子与归属">
   <dt>归属判定</dt><dd>{info.ownership}</dd>
   <dt>禁落条件</dt>
   <dd>
@@ -46,24 +46,25 @@
   <dt>MCTS</dt><dd>{resolveStrategy(models.profile, 'mcts')?.name ?? '需手动选择'}</dd>
   <dt>Minimax</dt><dd>{resolveStrategy(models.profile, 'minimax')?.name ?? '需手动选择'}</dd>
   <dt>神经网络</dt><dd>{resolveModel(models)?.name ?? '暂无匹配模型'}</dd>
-  <dt>{game.shared ? '随附模型' : '本机模型'}</dt><dd>{models.available.length ? models.available.length + ' 个可选，' + models.available.filter(m => m.verified).length + ' 个已验证' : '无可用模型'}</dd>
+  {#if current.length}
+    <dt>{game.shared ? '随附模型' : '本机模型'}</dt><dd>{current.length} 个常用 · {current.filter(m => m.verified).length} 个已验证</dd>
+  {/if}
 </dl>
 
 <style>
   .opening {
-    margin-top: 12px; display: flex; align-items: center; gap: 14px; border-radius: var(--r-md);
-    padding: 12px; background: var(--surface-2); font-size: 13px; color: var(--fg-2);
+    margin-top: 10px; display: flex; align-items: center; gap: 12px; border-radius: var(--r-md);
+    padding: 10px; background: var(--surface-2); font-size: 13px; color: var(--fg-2);
   }
   .opening :global(svg) { flex: none; }
   .opening div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-  h4 { margin: 15px 0 0; font-size: var(--fs-sm); font-weight: 650; }
-  dl + h4 { padding-top: 13px; border-top: 1px solid var(--line); }
-  h4 + dl { margin: 7px 0 0; padding: 0; border-top: none; gap: 5px 16px; grid-template-columns: 5em minmax(0, 1fr); }
+  h4 { margin: 10px 0 0; font-size: var(--fs-sm); font-weight: 650; padding-top: 10px; border-top: 1px solid var(--line); }
+  .opening + dl, h4 + dl { margin: 7px 0 0; gap: 4px 12px; grid-template-columns: 5em minmax(0, 1fr); }
   strong { font-weight: 600; color: var(--fg); }
   .ban { white-space: nowrap; margin-right: 10px; }
   @container (max-width: 340px) {
     .opening { gap: 10px; padding: 10px; font-size: 12px; }
     .opening :global(svg) { width: 48px; height: 48px; }
-    h4 + dl { font-size: 12px; gap: 4px 8px; }
+    .opening + dl, h4 + dl { font-size: 12px; gap: 4px 8px; }
   }
 </style>

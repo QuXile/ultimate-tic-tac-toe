@@ -79,7 +79,7 @@
   </section>
   {#if requests.length}
     <section class="requests">
-      <h3>房间请求 <small>对局变更需相关成员同意</small></h3>
+      <h3>房间请求</h3>
       <div class="list scroll-y">
         {#each requests as request (request.id)}
           <RoomRequest {request} remaining={Math.max(0, Math.ceil((request.expires - now) / 1000))}/>
@@ -107,53 +107,59 @@
         </div>
       {/each}
     </div>
-    <p>{room.trial ? '推演中可替双方试走。退出后可换边或调整 AI。' : game.reviewing ? '点击座位设置将回到实战。' :
-        room.host ? '点击座位即可换人、腾空座位或设置 AI。' :
-        view.options.approveSeats ? '入座需房主同意，接替玩家还需本人同意。' :
-        '有空位可直接入座。接替玩家需本人同意，接替 AI 需房主同意。'}</p>
-  </section>
-  <section>
-    <div class="heading">
-      <h3><Icon name="eye"/>观战席 <b class="num">{room.watchers.length}</b></h3>
-      {#if room.watchers.length > 6 || filter}
-        <input class="filter" type="text" aria-label="搜索观战成员" placeholder="搜索昵称" bind:value={filter}/>
-      {/if}
-    </div>
-    {#if watchers.length}
-      <div class="audience scroll-y">
-        {#each watchers as person (person.id)}
-          <div class="person">
-            <div class="identity">{@render identity(person)}</div>
-            {#if person.id !== room.id}
-              <div class="actions">
-                {#if !person.away}
-                  {#each options as p}
-                    <button class="link" disabled={room.locked || room.inviting || room.occupant(p)?.away}
-                      title={view.game.archive.config.seats[p].kind === 'ai' ? '对方同意后接替 AI' :
-                        room.occupant(p) && room.mine !== p ? '受邀者和在座棋手都需同意' :
-                        !room.host && room.needsApproval ? '受邀者和房主都需同意' : '对方同意后入座'}
-                      aria-label="邀请 {person.name} 执 {mark(p)}" onclick={() => room.sit(p, person.id)}>
-                      {room.host ? '邀请' : '让座'}<span class="mini"><Mark player={p}/></span>
-                    </button>
-                  {/each}
-                {/if}
-                {#if room.host}{@render remove(person)}{/if}
-              </div>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {:else}
-      <p class="empty">{filter ? '没有匹配的成员。' : '暂无观众。新成员加入后会先进入观战席。'}</p>
+    {#if room.trial}
+      <p>房主和在座棋手可替双方推演。退出后可换边或调整 AI。</p>
+    {:else if game.reviewing}
+      <p>打开座位设置将回到实战。</p>
+    {:else if !room.host}
+      <p>{view.options.approveSeats ? '入座需房主同意，接替玩家还需本人同意。' :
+        '空位可直接入座。接替玩家需本人同意，接替 AI 需房主同意。'}</p>
     {/if}
   </section>
+  {#if room.watchers.length || filter}
+    <section>
+      <div class="heading">
+        <h3><Icon name="eye"/>观战席 <b class="num">{room.watchers.length}</b></h3>
+        {#if room.watchers.length > 6 || filter}
+          <input class="filter" type="text" aria-label="搜索观战成员" placeholder="搜索昵称" bind:value={filter}/>
+        {/if}
+      </div>
+      {#if watchers.length}
+        <div class="audience scroll-y">
+          {#each watchers as person (person.id)}
+            <div class="person">
+              <div class="identity">{@render identity(person)}</div>
+              {#if person.id !== room.id}
+                <div class="actions">
+                  {#if !person.away}
+                    {#each options as p}
+                      <button class="link" disabled={room.locked || room.inviting || room.occupant(p)?.away}
+                        title={view.game.archive.config.seats[p].kind === 'ai' ? '对方同意后接替 AI' :
+                          room.occupant(p) && room.mine !== p ? '受邀者和在座棋手都需同意' :
+                          !room.host && room.needsApproval ? '受邀者和房主都需同意' : '对方同意后入座'}
+                        aria-label="邀请 {person.name} 执 {mark(p)}" onclick={() => room.sit(p, person.id)}>
+                        {room.host ? '邀请' : '让座'}<span class="mini"><Mark player={p}/></span>
+                      </button>
+                    {/each}
+                  {/if}
+                  {#if room.host}{@render remove(person)}{/if}
+                </div>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="empty">没有匹配的成员。</p>
+      {/if}
+    </section>
+  {/if}
 {/if}
 
 <style>
   .profile, form, h3, .heading, .identity, .person, .actions, button, label {
     display: flex; align-items: center; gap: 7px; min-width: 0;
   }
-  section + section { margin-top: 16px; }
+  section + section { margin-top: 12px; }
   .profile { border-bottom: 1px solid var(--line); padding: 10px 0; color: var(--fg-2); }
   .profile strong, .nickname { color: var(--fg); font-weight: 600; }
   form { width: 100%; }
@@ -161,8 +167,7 @@
   .here { margin-left: auto; font-size: 13px; white-space: nowrap; color: var(--accent-strong); }
   .heading { justify-content: space-between; min-height: 34px; margin-bottom: 6px; }
   h3 { font-size: 14px; margin: 0; flex-wrap: wrap; }
-  small, p { color: var(--fg-2); font-weight: 400; font-size: 12px; }
-  p { line-height: 1.65; margin: 8px 0 0; }
+  p { color: var(--fg-2); font-size: 12px; line-height: 1.6; margin: 7px 0 0; }
   .places {
     display: grid; grid-template-columns: minmax(0, 1fr) auto;
     border: 1px solid var(--line); border-radius: var(--r-md); overflow: clip;

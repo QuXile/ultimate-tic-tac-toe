@@ -1,14 +1,67 @@
 import { expect, it } from 'vitest';
 import {
-  AI_LEVELS, BUILTIN_PRESETS, supportsModelPreset, createArchive, levelSettings, loadArchive, matchConfig, resolveAiSettings, saveArchive, presetSettings, gameRule as rule,
+  AI_LEVELS, ANY_OPENING, BUILTIN_PRESETS, createArchive, gameRule as rule, graphEncoder, levelSettings, loadArchive,
+  matchConfig, presetSettings, resolveAiSettings, resolveEvaluation, resolveModel, saveArchive, supportsModelPreset,
 } from '@uttt/core';
-import { resolveModel, resolveEvaluation } from '@uttt/core';
 import { matchIssue, modelsFor, seatIssue, selectSeatModel } from './catalog';
 import { matchesGraph } from './loader';
+import { runtimeDefines } from './build';
+import { parseManifest } from './manifest';
+import archive from './builtin/archive.json' with { type: 'json' };
+import type { Model } from './catalog';
+import graph from '@uttt/core/graph.json' with { type: 'json' };
+
+it('训练规则绑定到游戏的真实图尺寸，导出资产与随包清单的适用范围相符', () => {
+  const catalog: Model[] = JSON.parse(runtimeDefines.__UTTT_MODELS__);
+  const info: Record<string, Model> = JSON.parse(runtimeDefines.__UTTT_MODEL_DETAILS__);
+  for (const spec of Object.values(graph.rules)) {
+    const root = rule.create(presetSettings(spec.preset));
+    const input = graphEncoder(root)(root, rule.legal(root, root.grid));
+    expect(input.nodes.length).toBe(spec.nodes * graph.width);
+    expect(input.edges.length).toBe(spec.edges * 3);
+  }
+  for (const m of catalog) {
+    const family = info[m.id]?.asset?.split('/')[0] as keyof typeof graph.rules;
+    expect([...m.verified, ...m.experimental]).toContain(graph.rules[family].preset);
+  }
+});
+
+it('归档按资产编号区分同权重实验，手动选择与旧存档仍可使用，自动匹配只用常用模型', () => {
+  const all: Model[] = JSON.parse(runtimeDefines.__UTTT_MODELS__);
+  const info: Record<string, Model> = JSON.parse(runtimeDefines.__UTTT_MODEL_DETAILS__);
+  expect(new Set(archive.models.map(m => m.asset)).size).toBe(archive.models.length);
+  expect(all.filter(m => !m.archived).map(m => m.id)).toEqual([
+    'standard-dual-m11', 'standard-dual-m10-compact', 'scoring-dual-m6', 'scoring-dual-m6-compact',
+    'cross-lines-selfplay-002', 'line-lead-candidate-001',
+  ]);
+  for (const archived of archive.models) {
+    expect(all.some(m => m.id === archived.replacement && !m.archived)).toBe(true);
+    const model = all.find(m => m.id === archived.id);
+    if (!model) continue;
+    expect(model.archived).toBe(true);
+    expect(info[model.id]).toMatchObject({ sha256: archived.sha256, asset: archived.asset, archiveReason: archived.reason });
+    const settings = presetSettings(model.verified[0]!);
+    const list = modelsFor(settings, [model]);
+    for (const purpose of ['seat', 'rating', 'fairness', 'heatmap'] as const) {
+      expect(resolveModel(list, 'auto', purpose)).toBeUndefined();
+      expect(resolveModel(list, model.id, purpose)?.verified).toBe(true);
+      expect(resolveModel(modelsFor(settings, [model, ...all]), 'auto', purpose)?.id).toBe(archived.replacement);
+    }
+    const ai = rule.ais.find(a => a.id === 'gnn')!;
+    const seat = { kind: 'ai', aiId: ai.id, settings: resolveAiSettings(ai, { model: model.id, mode: 'puct' }) } as const;
+    const config = matchConfig(rule, settings, [seat, { kind: 'human' }]);
+    const restored = loadArchive(rule, saveArchive(createArchive(config)));
+    expect(restored.config.seats[0]).toEqual(seat);
+    expect(matchIssue(restored.config.seats, list)).toBeNull();
+    const [external] = parseManifest(JSON.stringify({ graph: 1, models: [model] }));
+    expect(external?.archived).toBeUndefined();
+    expect(external?.symmetric).toBe(false);
+  }
+});
 
 it('导入模型只提供图接口能表达的内置玩法', () => {
   expect(BUILTIN_PRESETS.filter(supportsModelPreset).map(p => p.id))
-    .toEqual(['standard-default', 'standard-balanced', 'scoring-default', 'scoring-cross-balanced']);
+    .toEqual(['standard-default', 'standard-balanced', 'scoring-default', 'scoring-cross-balanced', 'standard-lead']);
 });
 
 it('两个标准开局共用模型声明，连线数领先不使用标准模型', () => {
@@ -16,7 +69,20 @@ it('两个标准开局共用模型声明，连线数领先不使用标准模型'
   for (const id of ['standard-default', 'standard-balanced']) {
     expect(resolveModel(modelsFor(presetSettings(id), [model]))?.id).toBe(model.id);
   }
-  expect(modelsFor(presetSettings('standard-lead'), [model]).available).toEqual([]);
+  const lead = presetSettings('standard-lead');
+  const catalog: Model[] = JSON.parse(runtimeDefines.__UTTT_MODELS__);
+  const expected = 'line-lead-candidate-001';
+  for (const settings of [lead, { ...lead, ...ANY_OPENING }]) {
+    const bundled = modelsFor(settings, catalog);
+    for (const purpose of ['seat', 'rating', 'fairness', 'heatmap'] as const)
+      expect(resolveModel(bundled, 'auto', purpose)?.id).toBe(expected);
+  }
+  expect(modelsFor(rule.defaults(), catalog).available.some(m => m.id === expected)).toBe(false);
+  const trial = { ...model, id: 'trial', verified: [], experimental: ['standard-lead'] };
+  const list = modelsFor(lead, [{ ...model, experimental: [rule.meta.id] }, trial]);
+  expect(list.available.map(m => m.id)).toEqual(['trial']);
+  expect(resolveModel(list)).toBeUndefined();
+  expect(modelsFor({ ...lead, unavailable: 'end' }, [trial]).available).toEqual([]);
 });
 
 it('仅调整首步时可用模型、排序与验证状态不变，改变映射或结算条件需另行支持，异机读档保留模型选择', () => {
@@ -66,7 +132,7 @@ it('切换到纯价值模型时同步切换为搜索，旧的直接选点参数�
   expect(seatIssue({ ...seat, settings: switched }, list)).toBeNull();
 });
 
-it.each(['standard-default', 'scoring-default', 'scoring-cross-balanced'])('%s 切换模型时保持四档棋力，不覆盖自定搜索量', id => {
+it.each(['standard-default', 'scoring-default', 'scoring-cross-balanced', 'standard-lead'])('%s 切换模型时保持四档棋力，不覆盖自定搜索量', id => {
   const spec = { name: '内置', verified: [id], experimental: [] };
   const list = modelsFor(presetSettings(id), [{ ...spec, id: 'pure', heads: 'value' }, { ...spec, id: 'both' }]);
   const switched = modelsFor(presetSettings(id), [{ ...spec, id: 'pure', heads: 'value', verified: [] }, { ...spec, id: 'both' }]);

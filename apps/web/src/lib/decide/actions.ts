@@ -17,7 +17,7 @@ import { historyRows } from './panels';
 import { ctxOf, type Snap } from './snap';
 
 export function resetAsk(snap: Snap, next?: MatchConfig): string | null {
-  const moves = ctxOf(snap).branchLength;
+  const moves = ctxOf(snap).path.length;
   const others = snap.archive.branches.length - 1;
   if (!moves && !others && !snap.outcome) return null;
   const summary = next

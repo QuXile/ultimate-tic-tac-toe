@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { searchDefines } from '../native/bundle.js';
+import graph from './graph.json' with { type: 'json' };
 
 export function coreModule() {
   const bundle = buildSync({
@@ -50,10 +51,15 @@ export async function pool(file, count, workerData, take, save) {
   }
 }
 
+export function presetMoves(core, preset) {
+  const start = core.gameRule.create(core.presetSettings(preset));
+  return core.gameRule.legal(start, start.grid).map(m => m.board * start.grid.cells + m.cell);
+}
+
 export function reference(core, { plan, search } = {}) {
   const { createRng, symmetricPositions } = core;
   const rule = core.gameRule;
-  const preset = plan?.rule === 'scoring-uttt' ? 'scoring-default' : plan?.rule ?? 'standard-default';
+  const preset = Object.values(graph.rules).find(r => r.corpus === plan?.rule)?.preset ?? plan?.rule ?? graph.rules.standard.preset;
   const initial = rule.create({ ...core.presetSettings(preset), ...core.ANY_OPENING, ...plan?.settings }), { grid } = initial;
   const n = grid.cells;
   const moves = Array.from({ length: n * n }, (_, i) => ({ board: Math.floor(i / n), cell: i % n }));
@@ -126,9 +132,5 @@ export function reference(core, { plan, search } = {}) {
     if (plan?.strategy === 'cross') Object.assign(row, { local: state.local, spanning: state.spanning });
     return row;
   }
-  function presetMoves() {
-    const start = rule.create(core.presetSettings(preset));
-    return rule.legal(start, start.grid).map(id);
-  }
-  return { rule, initial, grid, id, maps: transforms, advance, play, presetMoves };
+  return { rule, initial, grid, id, maps: transforms, advance, play };
 }

@@ -6,31 +6,31 @@ import numpy as np
 import torch
 
 from data import predict
+from frames import solved_rows
 from networks import calibrated, load
 from workspace import folder, read
 
 
+TARGET_BATCH = 65_536
+
+
 def solved(path, data, split="train"):
-    if read(path / "config.json")["split"] != split:
-        raise ValueError(f"求解标签不属于 {split} 分区")
-    with np.load(path / "positions.npz") as source:
-        if data.digest != str(source["digest"]):
-            raise ValueError("求解结果与局面不匹配")
-        frames = torch.as_tensor(source["frames"], device=data.device)
-        ids = torch.as_tensor(source["ids"], device=data.device)
-        q = torch.as_tensor(source["labels"], device=data.device)
-    best = q.masked_fill(q == 0, 4).amin(1)
+    return proof_tensors(data, solved_rows(path, data, split))
+
+
+def proof_tensors(data, rows):
+    ids, frames, q, best, critical = (torch.as_tensor(v, device=data.device) for v in rows)
     values = torch.nn.functional.one_hot(best.long()-1, 3).float()
-    legal = (frames[:, :81] & 4) != 0
-    if q.shape[1] == 9:
-        if data.rule != "local-lines" or (legal.reshape(-1, 9, 9).any(2).sum(1) > 1).any():
-            raise ValueError("九格答案只适用于唯一目标宫")
-        q = q.repeat(1, 9) * legal
-    if not torch.equal(q > 0, legal):
-        raise ValueError("穷举未覆盖所有合法着")
     policy = best[:, None] == q
     policy = policy / policy.sum(1, keepdim=True)
-    return ids, frames, values, policy, q.amax(1) > best, q
+    return ids, frames, values, policy, critical, q
+
+
+def proof_batches(path, data):
+    # 直接标注只更新已有行，分块核对，避免把整份棋盘和浮点策略再放一遍显存。
+    rows = solved_rows(path, data)
+    for start in range(0, len(rows[0]), TARGET_BATCH):
+        yield proof_tensors(data, (r[start:start + TARGET_BATCH] for r in rows))
 
 
 def selfplay_targets(data, folder):
@@ -55,9 +55,9 @@ def selfplay_targets(data, folder):
     return meta, frames, outcomes, visits, counts
 
 
-def without_proven(data, ids, frames):
+def without_proven(data, packed, ids, frames):
     # 教师棋谱是原始朝向，自弈局面是规范朝向。重复时保留逐着已证明的教师局面。
-    boards = data.packed("train")[ids, :90].cpu().numpy()
+    boards = packed[ids, :90].cpu().numpy()
     variants = set()
     for transform in read(data.path / "d4.json"):
         order = np.r_[transform, 81 + np.array(transform[:9]) % 9]
@@ -156,6 +156,7 @@ def sibling_loss(logits, ids, start):
 
 @dataclass
 class TrainingSet:
+    frames: torch.Tensor
     values: torch.Tensor
     policies: torch.Tensor | None
     value_weight: torch.Tensor
@@ -165,24 +166,40 @@ class TrainingSet:
     size: int
     sibling_start: int | None
 
+    def policy(self, ids):
+        # 纯价值子局面的真实行号用于价值和配对，策略统一指向末尾的零行。
+        if len(self.policies) < len(self.values):
+            ids = ids.clamp_max(len(self.policies) - 1)
+        return self.policies[ids]
+
+
+def played_policy(data, cfg, n):
+    path = folder(cfg["played"])
+    meta = read(path / "labels.json")
+    file = path / "policy.u32"
+    if meta["digest"] != data.digest or meta["n"] != n or file.stat().st_size != n * 81 * 4:
+        raise ValueError("实着标签与棋谱不匹配")
+    # 分块转换整数票，避免主机同时保留整份整数和浮点数组。
+    target = torch.empty((n + int("successors" in cfg), 81), device=data.device)
+    with file.open("rb") as stream:
+        for rows in target[:n].split(TARGET_BATCH):
+            counts = np.fromfile(stream, np.uint32, count=rows.numel()).reshape(-1, 81)
+            rows.copy_(torch.from_numpy(counts.astype(np.float32)))
+    target[:n] /= target[:n].sum(1, keepdim=True)
+    target[n:].zero_()
+    return target
+
 
 def training_set(data, cfg):
+    packed = data.packed("train", cache=False)
+    parts = [packed]
     values, weights = data.training_targets()
     weights = weights.pow(cfg["weight"])
     weights /= weights.mean()
     wv, wp = weights * cfg["valueWeight"], weights
     n = len(values)
     proved_rows = torch.zeros(n, device=data.device, dtype=torch.bool)
-    policies = None
-    if cfg["heads"] == "dual":
-        path = folder(cfg["played"])
-        meta = read(path / "labels.json")
-        if meta["digest"] != data.digest or meta["n"] != n:
-            raise ValueError("实着标签与棋谱不匹配")
-        counts = np.fromfile(path / "policy.u32", np.uint32).reshape(n, 81)
-        policies = torch.as_tensor(counts.astype(np.float32), device=data.device)
-        policies /= policies.sum(1, keepdim=True)
-        del counts
+    policies = played_policy(data, cfg, n) if cfg["heads"] == "dual" else None
     for i, key in enumerate(cfg.get("teachers", [])):
         net, t = calibrated(key, "best", data.device)
         alpha = cfg["distill"] / len(cfg["teachers"])
@@ -192,7 +209,7 @@ def training_set(data, cfg):
                 policies.mul_(1-cfg["distill"])
         for start in range(0, n, 512):
             at = slice(start, start+512)
-            v, p = predict(net, data, data.packed("train")[at])
+            v, p = predict(net, data, packed[at])
             values[at].add_((v / t["value"]).softmax(1), alpha=alpha)
             if policies is not None:
                 policies[at].add_((p / t["policy"]).softmax(1), alpha=alpha)
@@ -203,7 +220,7 @@ def training_set(data, cfg):
                 raise ValueError("重搜分布与局面不匹配")
             ids = torch.as_tensor(rows["ids"], device=data.device)
             votes = torch.as_tensor(rows["policy" if "policy" in rows else cfg.get("target", "visits")], device=data.device)
-            if "packed" in rows and not torch.equal(data.packed("train")[ids], torch.as_tensor(rows["packed"],device=data.device)):
+            if "packed" in rows and not torch.equal(packed[ids], torch.as_tensor(rows["packed"],device=data.device)):
                 raise ValueError("重搜局面错位")
             proof = torch.as_tensor(rows["proof"], device=data.device) if "proof" in rows else torch.full_like(ids, 2)
         proved = proof != 2
@@ -218,29 +235,30 @@ def training_set(data, cfg):
     optimal = torch.zeros_like(proved_rows) if cfg.get("optimalWeight") else None
     for key in cfg.get("solved", []):
         path = folder(key)
-        ids, frames, v, p, critical, _ = solved(path, data)
-        can_hold = critical & (v[:, 1] > 0)
         if read(path / "config.json").get("extra", 0):
             if cfg.get("mix") or len(values) > n:
                 raise ValueError("扩展分支与自弈分开训练")
+            ids, frames, v, p, critical, _ = solved(path, data)
+            can_hold = critical & (v[:, 1] > 0)
             size += min(len(frames), cfg.get("branches", len(frames)))
-            data.frames["train"] = torch.cat((data.packed("train"), frames))
+            parts.append(frames)
             values = torch.cat((values, v))
-            policies = torch.cat((policies, p))
+            policies = torch.cat((policies[:n], p, policies[n:]))
             save_draw = torch.cat((save_draw, can_hold))
             if optimal is not None:
                 optimal = torch.cat((optimal, critical))
             wp = torch.cat((wp, critical.float()))
             wv = torch.cat((wv, torch.full_like(critical, cfg["valueWeight"], dtype=torch.float)))
         else:
-            if not torch.equal(frames, data.packed("train")[ids]):
-                raise ValueError("求解局面错位")
-            proved_rows[ids] = True
-            save_draw[ids] = can_hold
-            if optimal is not None:
-                optimal[ids] = critical
-            values[ids] = v
-            correct_policy(policies, ids, p, critical)
+            for ids, frames, v, p, critical, _ in proof_batches(path, data):
+                if not torch.equal(frames, packed[ids]):
+                    raise ValueError("求解局面错位")
+                proved_rows[ids] = True
+                save_draw[ids] = critical & (v[:, 1] > 0)
+                if optimal is not None:
+                    optimal[ids] = critical
+                values[ids] = v
+                correct_policy(policies, ids, p, critical)
     if "saveDrawWeight" in cfg:
         wp[save_draw] *= cfg["saveDrawWeight"]
     if cfg.get("mix"):
@@ -249,11 +267,11 @@ def training_set(data, cfg):
         overlap = np.fromfile(path / "overlap.i32", np.int32)
         proven = proved_rows[overlap].cpu().numpy()
         if proven.any():
-            keep = without_proven(data, overlap[proven], frames)
+            keep = without_proven(data, packed, overlap[proven], frames)
             frames, v, p, counts = (t[keep] for t in (frames, v, p, counts))
         pool = np.setdiff1d(pool, overlap[~proven])
         size = len(pool) + len(frames)
-        data.frames["train"] = torch.cat((data.packed("train"), frames))
+        parts.append(frames)
         values = torch.cat((values, v))
         policies = torch.cat((policies, p))
         w = counts.float().sqrt().clamp(max=4)
@@ -282,12 +300,11 @@ def training_set(data, cfg):
                 scores = reference_scores(ref, data, frames) if ref else None
                 siblings = SiblingPairs(source["parents"], labels, base, cfg["successorSamples"], scores)
         count = min(available, cfg.get("successorSamples", available))
-        data.frames["train"] = torch.cat((data.packed("train"), frames))
+        parts.append(frames)
         values = torch.cat((values, torch.nn.functional.one_hot(y.long(), 3).float()))
         weight = cfg["valueWeight"] * cfg.get("successorWeight", 1.)
         wv = torch.cat((wv, wv.new_full((available,), weight)))
         if policies is not None:
-            policies = torch.cat((policies, policies.new_zeros((available, 81))))
             wp = torch.cat((wp, wp.new_zeros(available)))
         if optimal is not None:
             optimal = torch.cat((optimal, optimal.new_zeros(available)))
@@ -306,5 +323,6 @@ def training_set(data, cfg):
         return rng.permutation(selected)
 
     optimal_weight = None if optimal is None else optimal.float() * cfg["optimalWeight"]
-    return TrainingSet(values, policies, wv, wp, optimal_weight, order, size + count,
+    frames = torch.cat(parts) if len(parts) > 1 else packed
+    return TrainingSet(frames, values, policies, wv, wp, optimal_weight, order, size + count,
                        base if siblings else None)

@@ -29,9 +29,9 @@
 </script>
 
 {#if entry && view.row}
-  <div class="summary">
-    <strong><Mark player={view.row.player} hollow={view.row.hollow} inline/>{summary}</strong>
-    {#if view.ranked.length > 1}
+  {#if view.ranked.length > 1}
+    <div class="summary">
+      <strong><Mark player={view.row.player} hollow={view.row.hollow} inline/>{summary}</strong>
       <select aria-label="选择对照落点" value={view.chosen === view.played ? '' : String(view.chosen)}
         onchange={e => view.pin(e.currentTarget.value ? Number(e.currentTarget.value) : undefined)}>
         <option value="">{view.chosen !== view.played ? '恢复默认' : '选择对照'}</option>
@@ -41,8 +41,8 @@
           {/if}
         {/each}
       </select>
-    {/if}
-  </div>
+    </div>
+  {/if}
   {#if disagreement && (!entry.loss || entry.ai?.loss !== 0)}
     <p class="warning">AI 首选中有已证较差的落点，建议已排除这些着法。</p>
   {/if}
@@ -126,7 +126,7 @@
       {#if rate && rate.source !== 'hidden'}
         {#if rate.ready}<RateBar {rate} compact/>{/if}
         {#if c.rates && c.estimate !== undefined}
-          {#if rate.source !== 'estimate' || rate.split}
+          {#if rate.source !== 'end' && (rate.source !== 'estimate' || rate.split)}
             <p class="raw">{c.rawRates ? '校准后' : 'AI 预测'} · {probabilityText(c.rates)}</p>
           {/if}
           {#if c.rawRates}<p class="raw">校准前 · {probabilityText(c.rawRates)}</p>{/if}
@@ -136,7 +136,7 @@
       {#if move.loss || move.grade === 'best' && !c.exact}
         <p>{explanation(move, entry.analysis, prefs.rating)}</p>
       {/if}
-      {#if view.distances && (c.exact || c.steps)}
+      {#if view.distances && (c.exact || c.steps) && !(rate && rate.source === 'end')}
         <p>{stepEvidence(c, true, view.solving)}{c.propagated ? ' 含反推证明。' : ''}</p>
       {:else if c.propagated}<p>含反推证明。</p>{/if}
       {#if checks || move.ai?.unstable}
@@ -152,7 +152,8 @@
   strong { font-size: var(--fs-md); font-weight: 600; text-wrap: pretty; }
   strong :global(svg) { margin-right: 4px; }
   select { flex: none; padding: 4px; font-size: var(--fs-xs); min-height: 28px; color: var(--accent-strong); }
-  table { width: 100%; table-layout: fixed; border-spacing: 0; margin-top: 12px; }
+  table { width: 100%; table-layout: fixed; border-spacing: 0; }
+  .summary + table, p + table { margin-top: 12px; }
   th, td { padding: 6px; vertical-align: middle; text-align: center; overflow-wrap: anywhere; }
   th:first-child { width: 76px; text-align: left; font-weight: 450; color: var(--fg-2); }
   thead th { background: var(--surface-2); font-weight: 600; transition: background-color var(--dur); }

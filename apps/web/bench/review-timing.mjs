@@ -25,7 +25,7 @@ async function benchmark() {
     input: { type: 'string' }, branch: { type: 'string' }, save: { type: 'string' }, step: { type: 'string' },
     size: { type: 'string' }, all: { type: 'boolean' }, reverse: { type: 'boolean' },
     preset: { type: 'string' }, nodes: { type: 'string' }, serial: { type: 'boolean' }, json: { type: 'boolean' },
-    quality: { type: 'boolean' }, games: { type: 'string' },
+    quality: { type: 'boolean' }, games: { type: 'string' }, strategy: { type: 'string' },
     tail: { type: 'string', default: '12' }, oracle: { type: 'string', default: '2000000' },
   } });
   const seed = Number(flags.seed), repeat = Number(flags.repeat ?? (flags.quality ? 2 : 3)), limit = Number(flags.ms);
@@ -35,6 +35,8 @@ async function benchmark() {
     throw Error('多局抽样、末段长度和对照求解量只用于 pnpm bench:quality。');
   if (flags.quality && step !== undefined && !flags.input && flags.games === undefined) flags.games = '1';
   if (flags.save && flags.quality) throw Error('导出棋局请用 pnpm bench:review --save 文件.json。');
+  if (flags.strategy !== undefined && (!flags.strategy || flags.engine !== 'mcts' || flags.save))
+    throw Error('--strategy 仅用于 MCTS 对照，请指定策略标识。');
   const size = Number(flags.size ?? 3);
   if (![3, 4, 5].includes(size)) throw Error('请检查 --size（3、4 或 5）。');
   if (!Number.isSafeInteger(seed) || !Number.isSafeInteger(repeat) || repeat < 1 ||
@@ -53,7 +55,7 @@ async function benchmark() {
   const api = await import(url);
   const { values, ok, errors } = api.checkedRating({
     ...api.ratingDefaults, engine: flags.engine === 'mcts' ? 'mcts' : 'gnn', mode: flags.engine === 'value' ? 'value' : 'puct',
-    limit: limit ? 'step' : 'work', stepMs: limit || 500,
+    limit: limit ? 'step' : 'work', stepMs: limit || 500, mcts: flags.strategy ?? api.ratingDefaults.mcts,
     ...(flags.nodes !== undefined && (Number(flags.nodes) === 0 ? { goal: 'off' } : { proofNodes: Number(flags.nodes) })),
   });
   if (!ok) throw Error(JSON.stringify(errors));

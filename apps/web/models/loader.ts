@@ -1,15 +1,17 @@
 import type { InferenceSession, Tensor } from 'onnxruntime-web';
 import layouts from './builtin/layout.json';
 import { builtinPredictor, resolveModel, GRAPH_WIDTH, type ModelLoader, type Predictor } from '@uttt/core';
-import { modelIssue, modelsFor, type Model, type ModelHeads } from './catalog';
+import schema from '@uttt/core/graph.json' with { type: 'json' };
+import { isSymmetricModel, modelIssue, modelsFor, type Model, type ModelHeads } from './catalog';
 
 type Runtime = typeof import('onnxruntime-web');
 
 export function matchesGraph({ inputNames, outputNames }: Pick<InferenceSession, 'inputNames' | 'outputNames'>, heads: ModelHeads) {
-  const dual = heads === 'dual';
-  return inputNames.includes('nodes') && inputNames.includes('edges') &&
-    (inputNames.length === 2 ? !dual : inputNames.length === 3 && inputNames.includes('cells')) &&
-    outputNames.includes('wdl') && (dual ? outputNames.length === 2 && outputNames.includes('policy') : outputNames.length === 1);
+  const { inputs, optionalInputs, outputs } = schema.heads[heads];
+  const allowed = [...inputs, ...optionalInputs];
+  return inputs.every(key => inputNames.includes(key)) && inputNames.every(key => allowed.includes(key)) &&
+    new Set(inputNames).size === inputNames.length &&
+    outputNames.length === outputs.length && outputs.every(key => outputNames.includes(key));
 }
 
 function predictor(ort: Runtime, session: InferenceSession, heads: ModelHeads): Predictor {
@@ -78,6 +80,8 @@ export function modelLoader(runtime: URL, read: (id: string) => Promise<Uint8Arr
     const layout = layouts[id as keyof typeof layouts];
     const predict = !record && layout && builtinPredictor(bytes, layout, model.heads === 'dual');
     const entry = predict ? { predict } : await openModel(runtime, bytes, model.name, model.heads);
+    // 能运行专用内核并不代表通过了对称性验证。回退到 ORT 也沿用同一份清单。
+    Object.assign(entry.predict, { symmetric: !record && isSymmetricModel(id) });
     sessions.set(id, entry);
     return entry.predict;
   };

@@ -13,9 +13,8 @@ export function serialReview(cores = processors) {
 
 export function initialWait(hidden: boolean, localAI: boolean, automatic: boolean, hint: boolean,
     yielded: boolean, cores = processors) {
-  if (hidden) return '页面不可见';
-  if (!hint && automatic && localAI && cores <= 4 && !yielded) return '棋手思考中';
-  return '';
+  if (hidden) return 'hidden';
+  if (!hint && automatic && localAI && cores <= 4 && !yielded) return 'thinking';
 }
 
 // 按完整批次让路。计入当前批次前的等待，限制连续对弈时普通任务的最长等待。

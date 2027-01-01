@@ -1,15 +1,11 @@
 <script lang="ts">
   import { checkSettings, describeSetting, EVALUATIONS, withDefaults, type Settings } from '@uttt/core';
   import { prefs } from '../prefs.svelte';
-  import { params } from '../params.svelte';
-  import { reveal } from '../motion';
-  import { game } from '../game.svelte';
   import SettingHelp from '../settings/SettingHelp.svelte';
   import SettingsForm from '../settings/SettingsForm.svelte';
   import PresetPicker from '../settings/PresetPicker.svelte';
   import { activeSettings, describeEvaluation, evaluationPresets } from '../settings/presets';
   import { settingsEqual } from '../settings/format';
-  import Icon from '../Icon.svelte';
 
   let { target, neural }: { target: 'fairness' | 'heatmap'; neural: boolean } = $props();
   const profile = $derived(EVALUATIONS[target]);
@@ -22,7 +18,6 @@
   const current = $derived(activeSettings(defs, values));
   const direct = $derived(neural && values[profile.search] === 'value');
   const builtin = $derived(evaluationPresets(defs, target, neural));
-  const paused = $derived(params.openingPaused[target]);
   const group = $derived(direct ? '预测方式' : '采样方式');
   const samplingHelp = $derived.by(() => {
     const items = compute.filter(def => def.visibleWhen?.(values) !== false)
@@ -34,13 +29,6 @@
     if (target === 'heatmap') items.push(['对称落点', '对称性成立时，对称落点共享结果。模型逐手对弈按格统计。']);
     return items;
   });
-
-  function viewResults() {
-    // 切回规则页时，编辑器的 target 会立即随当前标签变化。
-    const detail = target === 'fairness' ? 'fairness' : 'opening';
-    params.openPanel('rules');
-    params.showDetail(detail);
-  }
 
   function commit(changes: Settings) {
     const next = validate({ ...values, ...changes });
@@ -64,15 +52,4 @@
       ]}/>
     {/snippet}
   </SettingsForm>
-  {#if values[tolerance.key]}
-    <p class="tone-note">胜、和、负的近似 95% 抽样误差和近期波动{target === 'heatmap' ? '逐格' : '均'}达标后停止。</p>
-  {/if}
-{/if}
-{#if raw[profile.enabled] && game.room.ratesAllowed}
-  <div class="section-head" in:reveal>
-    <span class="tone-note">{paused ? '已暂停，可在规则页继续' : direct ? '直接预测，不计样本' : '在规则页评估'}</span>
-    <button class="minor" onclick={viewResults}>
-      {target === 'fairness' ? '查看公平性评估' : '查看首步热力图'}<Icon name="arrow" size={14}/>
-    </button>
-  </div>
 {/if}

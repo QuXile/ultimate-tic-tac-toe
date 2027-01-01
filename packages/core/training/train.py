@@ -78,17 +78,16 @@ def record(job, state):
 
 
 def train(job):
+    started = perf_counter()
     path, cfg = folder(job["id"]), job["config"]
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        torch.cuda.reset_peak_memory_stats()
     torch.set_num_threads(3)
     torch.manual_seed(cfg["seed"])
     data = Dataset(folder(cfg["dataset"]), device)
-    spec = {k: cfg[k] for k in ("arch", "width", "depth", "heads")}
-    spec["encoding"] = "graph-v1"
+    spec = job["network"]
     dual = spec["heads"] == "dual"
-    if not dual and any(cfg.get(k) for k in ("search", "solved", "mix")):
-        raise ValueError("重搜、残局与自弈方案需要双头网络")
-    job["network"] = spec
     net = create(data.rule, spec)
     if cfg.get("parent"):
         owner, base, ref = checkpoint(cfg["parent"], cfg.get("role", "best"))
@@ -123,7 +122,7 @@ def train(job):
     decay = cfg.get("emaDecay", 0)
     ema = AveragedModel(net, multi_avg_fn=get_ema_multi_avg_fn(decay)) if decay else None
     selected = ema.module if ema else net
-    history = []
+    history, best = [], 0
     if job.get("checkpoints"):
         ref = job["checkpoints"]["last"]
         file = path / ref["file"]
@@ -138,14 +137,21 @@ def train(job):
             ema.n_averaged.fill_(state["averaged"])
         opt.load_state_dict(state["optimizer"])
         schedule.load_state_dict(state["schedule"])
-        history = state["history"]
+        history, best = state["history"], state["best"]
+        # 清单与历史分别原子写入。两次写入之间中断，以已核对的检查点补全历史。
+        write(path / "history.json", dict(history=history, best=best))
         torch.set_rng_state(state["rng"])
         if device == "cuda":
             torch.cuda.set_rng_state(state["gpuRng"])
 
+    def remaining():
+        if cfg.get("patience") and len(history) - best >= cfg["patience"]:
+            return 0
+        return epochs - len(history)
+
     def compute(ids, release=True):
         net.zero_grad(set_to_none=release)
-        nodes = data.nodes("train", ids)
+        nodes = data.unpack(targets.frames.index_select(0, ids))
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda" and cfg.get("amp", True)):
             if dual:
                 wdl, policy = net(nodes, data.edges, data.cells)
@@ -155,7 +161,7 @@ def train(job):
         loss = cross_entropy(logits, targets.values[ids], reduction="none") * targets.value_weight[ids]
         if dual:
             bonus = targets.optimal_weight[ids] if targets.optimal_weight is not None else None
-            loss = loss + policy_loss(allowed(policy, nodes), targets.policies[ids], bonus) * targets.policy_weight[ids]
+            loss = loss + policy_loss(allowed(policy, nodes), targets.policy(ids), bonus) * targets.policy_weight[ids]
         if targets.sibling_start is not None and cfg["siblingWeight"]:
             pairs = sibling_loss(logits, ids, targets.sibling_start)
             loss = loss.sum() + cfg["siblingWeight"] * pairs
@@ -168,8 +174,13 @@ def train(job):
     print(spec, job["runtime"], "每轮", size, "个局面")
     (path / "checkpoints").mkdir(exist_ok=True)
     net.train()
-    backward = batched(compute, targets.values, batch, device == "cuda" and cfg.get("capture", True))
-    for epoch in range(len(history)+1, epochs+1):
+    capture = device == "cuda" and cfg.get("capture", True) and remaining() > 0
+    backward = batched(compute, targets.values, batch, capture)
+    if device == "cuda":
+        torch.cuda.synchronize()
+    timing = dict(prepare=perf_counter() - started, training=0., validation=0., checkpoint=0.)
+    while remaining() > 0:
+        epoch = len(history) + 1
         if (path / "pause").exists():
             raise InterruptedError
         start = perf_counter()
@@ -183,9 +194,12 @@ def train(job):
             schedule.step()
         loss = total.item() / size
         seconds = perf_counter()-start
+        timing["training"] += seconds
+        validating = perf_counter()
         row = dict(epoch=epoch, loss=loss, seconds=seconds, **measure(selected))
         if ema:
             row["unaveraged"] = measure(net)
+        timing["validation"] += perf_counter() - validating
         if not math.isfinite(row["score"]+loss):
             raise ValueError("非有限损失")
         history.append(row)
@@ -195,12 +209,16 @@ def train(job):
                      rng=torch.get_rng_state(), gpuRng=torch.cuda.get_rng_state() if device == "cuda" else None)
         if ema:
             state.update(trainModel=net.state_dict(), averaged=ema.n_averaged.item())
+        saving = perf_counter()
         record(job, state)
+        timing["checkpoint"] += perf_counter() - saving
         write(path / "progress.json", dict(epoch=epoch, epochs=epochs, seconds=seconds, best=best,
-                                           remainingSeconds=(epochs-epoch)*seconds))
+                                           remainingSeconds=remaining()*(perf_counter()-start), timing=timing))
         print(f"{epoch:2d}/{epochs} | 价值 {row['value']:.5f}  首选 {row.get('top1',0):.2%}  综合 {row['score']:.5f}"
               f"  {seconds:.1f}s  {size/seconds:.0f} 局面/秒  最佳 {best}", flush=True)
-        if cfg.get("patience") and epoch-best >= cfg["patience"]:
-            break
-    return dict(best=min(history, key=lambda r: r["score"]), epochs=len(history),
+    timing["total"] = perf_counter() - started
+    if device == "cuda":
+        job["runtime"].update(peakAllocatedMiB=torch.cuda.max_memory_allocated()/2**20,
+                              peakReservedMiB=torch.cuda.max_memory_reserved()/2**20)
+    return dict(best=history[best-1], epochs=len(history), sessionSeconds=timing,
                 samplesPerEpoch=size, trainingSeconds=sum(r["seconds"] for r in history))

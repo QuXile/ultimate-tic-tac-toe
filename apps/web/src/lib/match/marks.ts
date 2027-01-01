@@ -1,5 +1,6 @@
 import { GRADE_NAMES, type AiGrade, type Assessment, type RatingCandidate, type Settings, type SettingValue } from '@uttt/core';
 import { hasSteps } from '../ai/ratingSettings';
+import { readDistance } from '../decide/distance';
 
 export const resultNames = { win: '必胜', lower: '至少和', draw: '必和', upper: '至多和', loss: '必负' } as const;
 export type Solved = keyof typeof resultNames;
@@ -43,6 +44,28 @@ export function aiSymbol(row: Assessment): AiSymbol | 'missing' | undefined {
   return row.aiReason ?? aiMark(row);
 }
 
+export function lossBounds(loss: Assessment['loss'] | undefined) {
+  if (loss == null) return;
+  return typeof loss === 'number' ? { low: loss, high: loss } : loss;
+}
+
+function markReading(row: Assessment, settings?: Settings) {
+  const result = solved(row.actual);
+  return { result, symbol: aiSymbol(row), tempo: result ? tempoMark(row, settings) : undefined };
+}
+
+// 保留同一着的两路证据。只有显示时才按宽度或单标偏好隐藏方标，统计和导出始终读完整证据。
+export function stepReading(row: Assessment, settings?: Settings) {
+  const { actual, ai } = row;
+  const distances = !settings || hasSteps(settings);
+  return {
+    ...markReading(row, settings), grade: aiMark(row), base: ai?.grade,
+    distance: actual.exact && distances ? readDistance(actual.steps) : undefined,
+    proofLoss: lossBounds(row.loss), aiLoss: lossBounds(ai?.loss),
+  };
+}
+export type StepReading = ReturnType<typeof stepReading>;
+
 export function centerMarkSize(cell: number) {
   return Math.min(42, Math.round(cell * .61));
 }
@@ -61,9 +84,9 @@ export function hasBothMarks(row: Assessment, settings?: Settings) {
 }
 
 export function visibleMarks(row: Assessment, settings?: Settings, compact = false) {
-  const result = solved(row.actual);
-  const ai = !result || !compact && hasBothMarks(row, settings) ? aiSymbol(row) : undefined;
-  return { ai, result, tempo: result ? tempoMark(row, settings) : undefined };
+  const { symbol, result, tempo } = markReading(row, settings);
+  const ai = !result || !compact && settings?.['bothMarks'] === true ? symbol : undefined;
+  return { ai, result, tempo };
 }
 
 export function hasMark(row: Assessment) {

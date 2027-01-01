@@ -1,11 +1,28 @@
 import assert from 'node:assert/strict';
+import graph from './graph.json' with { type: 'json' };
+import defaults from './teachers.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { nativeFiles } from './native.mjs';
 import { reference } from './reference.mjs';
 
-const budget = { depth: 12, iterations: 196608, after: 36, late: { depth: 13, iterations: 262144 } };
-export const goals = { natural: 30000, opening: 25000, middle: 20000, tactical: 15000, repeat: 10000 };
+export const { goals, budget, minimaxChance } = defaults.standard;
+
+// 每二十局按份额的中点交错安排。五组复弈轮流推进，每组共二十局。
+export function schedule(goals, tactics) {
+  const rounds = Object.values(goals).reduce((n, v) => n + v) / 20;
+  const cycle = Object.entries(goals).flatMap(([kind, goal]) => {
+    const count = goal / rounds;
+    return Array.from({ length: count }, (_, n) => ({ kind, count, n, at: (n + .5) / count }));
+  }).sort((a, b) => a.at - b.at);
+  return index => {
+    const { kind, count, n } = cycle[index % cycle.length];
+    const rank = Math.floor(index / cycle.length) * count + n;
+    if (kind === 'tactical' && tactics) return { kind, rank, tactic: tactics[rank % tactics.length] };
+    if (kind !== 'repeat') return { kind, rank };
+    return { kind, rank, repeatGroup: Math.floor(rank / 100) * 5 + rank % 5, repeatIndex: Math.floor(rank / 5) % 20 };
+  };
+}
 
 export function configuration(source, core, backend) {
   assert(backend === 'wasm' || backend === 'native');
@@ -14,9 +31,9 @@ export function configuration(source, core, backend) {
     hash.update(readFileSync(new URL(name, import.meta.url), 'utf8').replaceAll('\r\n', '\n'));
   }
   return {
-    version: 1, rule: 'standard-default', settings: core.gameRule.defaults(), graph: 1,
+    version: 1, rule: graph.rules.standard.corpus, settings: core.gameRule.defaults(), graph: graph.version,
     backend, engine: hash.digest('hex'), seed: 126210000, goals, budget,
-    engines: ['minimax', 'mcts'], minimaxChance: 0.5, temperature: 0, exploration: 0.56,
+    engines: ['minimax', 'mcts'], minimaxChance, temperature: 0, exploration: 0.56,
   };
 }
 
@@ -31,8 +48,8 @@ export function configureBatch(plan, { games, seed, budget, minimaxChance = plan
     assert(Number.isInteger(budget.after) && budget.after >= 0);
   }
   if (minimaxChance !== plan.minimaxChance) {
-    assert(plan.strategy === 'cross' && Number.isFinite(minimaxChance) && minimaxChance >= 0 && minimaxChance <= 1,
-      '只有宫间采集可自定 Minimax 比例，范围 0 至 1');
+    assert(['cross', 'line'].includes(plan.strategy) && Number.isFinite(minimaxChance) && minimaxChance >= 0 && minimaxChance <= 1,
+      '宫间连线和连线数领先采集可自定 Minimax 比例，范围 0 至 1');
   }
   return { ...plan, version: 2, seed, goals, minimaxChance, budget: budget ?? plan.budget };
 }

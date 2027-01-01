@@ -1,9 +1,19 @@
 import {
+  METRICS,
   ordinalOf,
+  victoryLabels,
+  type Goals,
   type Player,
   type SaveRow,
   type Settings,
 } from '@uttt/core';
+
+export function victorySummary(goals: Goals) {
+  const wins = victoryLabels(goals);
+  const order = goals.ranking.map(key => METRICS[key]).join(' → ');
+  const ending = goals.limit ? goals.limit + ' 手' : '终局';
+  return [wins.length ? wins.join('或') + '即胜' : '', order ? ending + '比' + order : ''].filter(Boolean).join(' · ');
+}
 
 export function boardName(board: number): string {
   return `${ordinalOf(board)}宫`;

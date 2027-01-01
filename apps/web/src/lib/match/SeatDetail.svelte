@@ -92,7 +92,7 @@
       <p class="note">{ratings.permission || (prefs.rating['visibility'] === 'off'
         ? '评级已关闭，可在「分析」页为本局开启。' : '对局中已隐藏，终局后可查看。')}</p>
     {:else if !stats.analyzed}
-      <p class="note">{ratings.pending ? '分析中，等待本方结果。' : '暂无评级，可在「分析」页分析棋谱。'}</p>
+      <p class="note">{ratings.pending ? '分析中…' : '暂无评级'}</p>
     {:else}
       <p class="note">已分析 {stats.analyzed} / {moves.length} 步</p>
       <RatingStats {stats} onselect={step => ratings.inspect(step)}/>

@@ -92,7 +92,7 @@
   .answer:not(.primary) { border-color: var(--line); }
   @media (max-width: 690px) {
     .request { gap: 5px; padding: 5px 6px; font-size: 12px; }
-    .request :global(svg) { display: none; }
+    .request > :global(svg) { display: none; }
     .answer { font-size: 12px; padding: 4px 7px; }
     .detail { font-size: 12px; text-align: left; }
     .request:not(.compact) { flex-wrap: wrap; justify-content: flex-end; }

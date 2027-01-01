@@ -47,7 +47,10 @@ export async function bundleUrl(path, probes, define, plugins) {
     plugins,
     bundle: true, write: false, format: 'esm', platform: 'node',
     define: { ...searchDefines, ...define },
-    alias: { '@uttt/core': resolve(root, 'packages/core/src/index.ts') },
+    alias: {
+      '@uttt/core/graph.json': resolve(root, 'packages/core/training/graph.json'),
+      '@uttt/core': resolve(root, 'packages/core/src/index.ts'),
+    },
     stdin: {
       resolveDir: root,
       contents: `

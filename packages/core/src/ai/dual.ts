@@ -1,14 +1,15 @@
+import type { Position } from '../engine';
 import { strategySetting } from './strategy';
 import type { AIFactory, Rule } from '../rule';
 import type { Move, SettingDef } from '../types';
 import { randomRng } from '../rng';
 import { describeMove } from '../grid';
-import { gridOf, requireCurrent, searchSettings } from './util';
+import { requireCurrent, searchSettings } from './util';
 import { countLimit } from './mcts';
 import { minimaxLimits } from './minimax/settings';
 import { noteInfoSetting, readNoteInfo } from './searchInfo';
 
-export function dualAi<S>(rule: Rule<S>, simulation: AIFactory, search: AIFactory): AIFactory {
+export function dualAi(rule: Rule, simulation: AIFactory, search: AIFactory): AIFactory {
   const defs: readonly SettingDef[] = [
     strategySetting('mcts'), strategySetting('minimax', 'minimaxStrategy'),
     ...searchSettings('搜索量', { ...countLimit(), label: 'MCTS 模拟次数', type: 'int',
@@ -24,8 +25,8 @@ export function dualAi<S>(rule: Rule<S>, simulation: AIFactory, search: AIFactor
       const simulationSettings = { ...common, noteInfo: false };
       const minimaxSettings = { ...simulationSettings, strategy: minimaxStrategy };
       const note = readNoteInfo(options) ? context?.note : undefined;
-      function choose(state: S, a: Move, b: Move): Move {
-        const grid = gridOf(state);
+      function choose(state: Position, a: Move, b: Move): Move {
+        const { grid } = state;
         const progress = (rule.movesPlayed?.(state, grid) ?? 0) /
           (rule.maxMoves?.(state, grid) ?? grid.boards * grid.cells);
         const same = a.board === b.board && a.cell === b.cell;
@@ -36,12 +37,12 @@ export function dualAi<S>(rule: Rule<S>, simulation: AIFactory, search: AIFactor
       }
       return {
         async selectMove(state, player) {
-          requireCurrent(rule, state as S, player);
+          requireCurrent(rule, state, player);
           const run = (ai: AIFactory, settings: typeof common) => context?.run
             ? context.run({ aiId: ai.id, settings, state, player })
             : ai.create(settings, undefined, rng).selectMove(state, player);
           const [a, b] = await Promise.all([run(simulation, simulationSettings), run(search, minimaxSettings)]);
-          return choose(state as S, a, b);
+          return choose(state, a, b);
         },
       };
     },

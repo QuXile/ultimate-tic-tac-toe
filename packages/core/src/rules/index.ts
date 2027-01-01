@@ -55,7 +55,7 @@ function info(s: Position, _grid: Grid, outcome: Outcome | null): RuleInfo | nul
   };
 }
 
-export const gameRule = withAIs<Position>({
+export const gameRule = withAIs({
   ...commonRules,
   meta: { id: 'uttt', name: '终极井字棋', version: '3.0.0', description: '自定义落子、归属、计分和胜负条件。' },
   settings: () => gameSettings,

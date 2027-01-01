@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { activeOf, branchMoves } from './archive';
 import { loadArchive, saveArchive } from './storage/save';
 import { undoPlan } from './edit';
@@ -15,21 +15,36 @@ const tick = (ms: number) => vi.advanceTimersByTime(ms);
 
 function table(seats: Seats = [human, ai]) {
   const calls: { resolve(move: Move | null): void; reject(error: Error): void; cancel: () => void }[] = [];
+  const dispose = vi.fn();
   const host: AIHost = {
     request(): SearchHandle {
       const cancel = vi.fn();
       const result = new Promise<Move | null>((resolve, reject) => calls.push({ resolve, reject, cancel }));
       return { result, cancel, note: '分析' };
     },
-    dispose: vi.fn(),
+    dispose,
   };
   const game = new Session(rule, host, { ...config, seats }, { moveDelayMs: 400 });
+  onTestFinished(() => { if (!dispose.mock.calls.length) game.dispose(); });
   const steps = () => activeOf(game.state.archive);
   const respond = async (move: Move | null = game.snapshot().legal[0]!, index = calls.length - 1) => {
     calls[index]!.resolve(move);
     await Promise.resolve();
   };
   return { game, host, calls, steps, respond };
+}
+
+function started(seats: Seats, ...moves: Move[]) {
+  const match = table(seats);
+  expect(match.game.start().ok).toBe(true);
+  for (const move of moves) expect(match.game.play(move).ok).toBe(true);
+  return match;
+}
+
+function finished() {
+  const { game } = started([human, human]);
+  while (!game.progress().outcome) expect(game.play(game.snapshot().legal[0]!).ok).toBe(true);
+  return game;
 }
 
 it('开局、暂停和换手控制人类计时，取档与预览不改变时钟或光标', () => {
@@ -74,14 +89,10 @@ it('开局或继续时一并落子，失败不改变状态，成功只计入未�
   expect(game.state).toBe(paused);
   expect(game.play(mv(1, 0), 'paused').ok).toBe(true);
   expect(game.snapshot()).toMatchObject({ run: 'playing', stepThinkingMs: 123 });
-  game.dispose();
 });
 
 it('终局回看可以分支落子，保留原棋谱，可从另一条分支末尾继续分叉，推演不能派生分支', () => {
-  const { game } = table([human, human]);
-  game.start();
-  game.play(mv(0, 0));
-  while (!game.progress().outcome) expect(game.play(game.snapshot().legal[0]!).ok).toBe(true);
+  const game = finished();
   const original = branchMoves(game.state.archive);
   game.setSeat(1, ai);
   game.jumpTo(1);
@@ -103,13 +114,10 @@ it('终局回看可以分支落子，保留原棋谱，可从另一条分支末�
   game.createBranch(1, true);
   expect(game.forkMove(mv(0, 1), '1', 1).ok).toBe(false);
   expect(game.play(mv(0, 1), 'paused').ok).toBe(true);
-  game.dispose();
 });
 
 it('暂停只挡投递，最小间隔从上次落子算，回看光标不跟着 AI 移动', async () => {
-  const { game, calls, steps, respond } = table();
-  game.start();
-  game.play(mv(0, 0));
+  const { game, calls, steps, respond } = started([human, ai], mv(0, 0));
   tick(50);
   game.pause();
   game.setNote(0, '开局');
@@ -130,8 +138,7 @@ it('暂停只挡投递，最小间隔从上次落子算，回看光标不跟着 
 });
 
 it('AI 首步与慢搜索无需额外等候，修改最小间隔也能影响已算完的落子', async () => {
-  const { game, steps, respond } = table([ai, ai]);
-  game.start();
+  const { game, steps, respond } = started([ai, ai]);
   expect(game.play(mv(0, 1)).ok).toBe(false);
   await respond();
   expect(steps()).toBe(1);
@@ -143,13 +150,10 @@ it('AI 首步与慢搜索无需额外等候，修改最小间隔也能影响已�
   expect(steps()).toBe(2);
   game.setOptions({ moveDelayMs: 100 });
   expect(steps()).toBe(3);
-  game.dispose();
 });
 
 it('调整其他座位不重置思考和待落子，调整当前座位会取消并归零', async () => {
-  const { game, calls, steps, respond } = table();
-  game.start();
-  game.play(mv(0, 0));
+  const { game, calls, steps, respond } = started([human, ai], mv(0, 0));
   game.pause();
   tick(200);
   game.setSeat(0, ai);
@@ -175,8 +179,7 @@ it('调整其他座位不重置思考和待落子，调整当前座位会取消�
 
 it('切换记录搜索信息不重开搜索，落子时按最新开关写备注', async () => {
   const seat = (noteInfo: boolean) => ({ ...ai, aiId: 'mcts', settings: { noteInfo } });
-  const { game, calls, respond } = table([seat(false), seat(true)]);
-  game.start();
+  const { game, calls, respond } = started([seat(false), seat(true)]);
   tick(80);
   game.setSeat(0, seat(true));
   expect(game.clockMs()).toBe(80);
@@ -187,13 +190,10 @@ it('切换记录搜索信息不重开搜索，落子时按最新开关写备注'
   expect(calls).toHaveLength(2);
   tick(400);
   expect(game.state.archive.notes).toEqual({ '0-0': '分析' });
-  game.dispose();
 });
 
 it('换边保留落子时的座位，旧 AI 的答案不能代替新棋手落子', async () => {
-  const { game, respond, steps } = table();
-  game.start();
-  game.play(mv(0, 0));
+  const { game, respond, steps } = started([human, ai], mv(0, 0));
   game.swapSeats();
   expect(game.state.run).toBe('paused');
   expect(game.state.archive.config.seats).toEqual([ai, human]);
@@ -206,8 +206,7 @@ it('换边保留落子时的座位，旧 AI 的答案不能代替新棋手落子
 });
 
 it('代下与分支一起提交，落子身份随棋谱保存，旧搜索和用时不能落入新回合', async () => {
-  const { game, respond, calls } = table([ai, ai]);
-  game.start();
+  const { game, respond, calls } = started([ai, ai]);
   expect(game.substitute(mv(0, 0), true).ok).toBe(false);
   game.pause();
   await respond(mv(0, 1));
@@ -237,26 +236,29 @@ it('代下与分支一起提交，落子身份随棋谱保存，旧搜索和用�
   await respond(mv(2, 0), 2);
   expect(branchMoves(game.state.archive)).toEqual(['0-0', '0-2', '2-1']);
   expect(game.snapshot().staged).toBe(false);
-  game.dispose();
 });
 
-it('终局后自动换边与手动互换只执行一次', () => {
-  const { game } = table([human, human]);
-  game.setOptions({ alternate: true });
-  game.start();
-  while (!game.progress().outcome) expect(game.play(game.snapshot().legal[0]!).ok).toBe(true);
+it('终局后切换自动换边立即更新下一局，手动换边后不再重复', () => {
+  const game = finished();
   game.setSeat(1, ai);
-  expect(nextRound(game.progress()).seats).toEqual([ai, human]);
+  const saved = game.state.archive;
+  const changes: boolean[] = [];
+  game.subscribe(() => changes.push(game.snapshot().alternateNext));
+  for (const alternate of [true, false, false, true]) {
+    game.setOptions({ alternate });
+    expect(nextRound(game.progress()).seats).toEqual(alternate ? [ai, human] : [human, ai]);
+    expect(game.state.archive).toBe(saved);
+  }
+  expect(changes).toEqual([true, false, true]);
   game.swapSeats();
+  game.setOptions({ alternate: false });
+  game.setOptions({ alternate: true });
+  expect(changes).toEqual([true, false, true, false]);
   expect(nextRound(game.progress()).seats).toEqual([ai, human]);
-  game.dispose();
 });
 
 it('复盘试走和首手同时生效，退出后保留实战棋谱、暂停状态和已用时间', () => {
-  const { game } = table([human, human]);
-  game.start();
-  game.play(mv(0, 0));
-  game.play(mv(0, 1));
+  const { game } = started([human, human], mv(0, 0), mv(0, 1));
   tick(180);
   game.pause();
   const before = game.state;
@@ -274,12 +276,10 @@ it('复盘试走和首手同时生效，退出后保留实战棋谱、暂停状�
   expect(game.clockMs()).toBe(180);
   expect(branchMoves(game.state.archive)).toEqual(['0-0', '0-1']);
   expect(game.state.archive.branches).toEqual(before.archive.branches);
-  game.dispose();
 });
 
 it('推演耗时不计入原回合，退出后恢复原有计时', () => {
-  const { game } = table([human, human]);
-  game.start();
+  const { game } = started([human, human]);
   tick(800);
   game.play(mv(0, 0));
   tick(1200);
@@ -292,13 +292,10 @@ it('推演耗时不计入原回合，退出后恢复原有计时', () => {
   expect(game.clockMs()).toBe(1500);
   game.jumpTo(1);
   expect(game.snapshot().stepThinkingMs).toBe(800);
-  game.dispose();
 });
 
 it('换分支、进入推演和撤销时作废旧搜索，推演只允许玩家落子', async () => {
-  const { game, calls, respond } = table();
-  game.start();
-  game.play(mv(0, 0));
+  const { game, calls, respond } = started([human, ai], mv(0, 0));
   game.createBranch(1, true);
   await respond(mv(0, 1));
   expect(calls).toHaveLength(1);
@@ -313,8 +310,7 @@ it('换分支、进入推演和撤销时作废旧搜索，推演只允许玩家�
 });
 
 it('读档失败不干扰原搜索，读档成功取消旧搜索并在暂停时为 AI 准备落子', async () => {
-  const { game, calls, host, respond, steps } = table([ai, ai]);
-  game.start();
+  const { game, calls, host, respond, steps } = started([ai, ai]);
   const bad = { ...line(1), config: { ...config, ruleId: 'unknown' } };
   expect(() => Session.restore(rule, host, bad)).toThrow();
   expect(game.load(bad).ok).toBe(false);

@@ -4,13 +4,14 @@
   import { describeSetting, type SettingDef, type Settings, type SettingValue } from '@uttt/core';
   import Icon from '../Icon.svelte';
 
-  let { field, values, icon, error, extra, reading = false, disabled = false, locate, onchange, children }: {
+  let { field, values, icon, error, extra, reading = false, disabled = false, layout = 'inline', locate, onchange, children }: {
     field: SettingDef;
     values: Settings;
     icon?: ComponentProps<typeof Icon>['name'];
     error?: string;
     extra?: string;
     reading?: boolean;
+    layout?: 'inline' | 'plain' | 'stacked';
     disabled?: boolean;
     locate?: Attachment<HTMLElement>;
     onchange: (value: SettingValue, settled: boolean) => void;
@@ -21,7 +22,7 @@
   const value = $derived(values[field.key] ?? field.default);
   const toggle = $derived(field.type === 'bool');
   const note = $derived(describeSetting(field, values));
-  const range = $derived(field.min !== undefined && field.max !== undefined
+  const range = $derived((field.type === 'float' || field.type === 'int') && field.min !== undefined && field.max !== undefined
     ? field.min + ' – ' + field.max.toLocaleString('zh-CN') : '');
   const attrs = $derived({
     id, disabled, 'aria-invalid': !!error,
@@ -38,10 +39,12 @@
   }
 </script>
 
-<div class={['item', { reading, invalid: !!error }]}>
+<div class={['item', layout, { reading, invalid: !!error }]}>
   <div class="line" title={note || undefined}>
     {#snippet caption()}
-      <Icon name={icon ?? (toggle ? 'check' : field.type === 'select' ? 'adjust' : 'chart')} size={17}/>
+      {#if layout === 'inline'}
+        <Icon name={icon ?? (toggle ? 'check' : field.type === 'select' ? 'adjust' : 'chart')} size={17}/>
+      {/if}
       <span>
         {field.label}
         {#if range && !reading}<small class="range" aria-hidden="true">范围 {range}</small>{/if}
@@ -80,7 +83,7 @@
     <div id="{id}-note" class="notes">
       {#if note}<span class="sr-only">{note}</span>{/if}
       {#if range && !reading}<span class="sr-only">范围 {range}</span>{/if}
-      {#if error}<span class="tone-error" role="alert">{error} 本组更改尚未生效。</span>
+      {#if error}<span class="tone-error" role="alert">{error}{#if layout === 'inline'} 本组更改尚未生效。{/if}</span>
       {:else if extra}<span class="extra">{extra}</span>{/if}
     </div>
   {/if}
@@ -100,6 +103,10 @@
   }
   .reading .caption, .off { color: var(--fg-2); font-weight: 450; }
   strong { font-size: var(--fs-sm); font-weight: 600; max-width: 48%; text-align: right; overflow-wrap: anywhere; }
+  .stacked .line { display: grid; min-height: 0; gap: 6px; font-size: var(--fs-sm); }
+  .stacked :is(.caption, label) { color: var(--fg-2); }
+  .stacked strong { max-width: 100%; text-align: left; }
+  .stacked select { width: 100%; min-height: var(--control-h); }
   .invalid :is(input, select) { border-color: var(--danger); color: var(--danger); }
   :disabled { opacity: .5; cursor: not-allowed; }
   .notes { display: grid; font-size: var(--fs-xs); overflow-wrap: anywhere; }

@@ -156,7 +156,7 @@
               {/each}
             </div>
           {/if}
-          <p>按当前棋盘计分。{reading ? '' : '填 0 表示不计入总分。'}</p>
+          {#if !reading}<p>填 0 不计分。</p>{/if}
           {#each WEIGHTS as { key, label, metric }}
             {#if own || metric === 'local' || metric === 'cross'}
               <div class="row">
@@ -166,11 +166,10 @@
             {/if}
           {/each}
           {#if !own}
-            {@render dependency('判定归属后，还可给归属宫和全盘连宫计分。', '设置归属', showOwnership)}
-          {:else}
-            <p class="note">宫易主或失去归属时，归属宫和全盘连宫的分数随之更新。</p>
+            {@render dependency('占宫和连宫计分需判定归属。', '设置归属', showOwnership)}
+          {:else if !fixed && (s['boardWeight'] || s['macroWeight'])}
+            <p class="note">分数随宫的归属变化。</p>
           {/if}
-          <p class="note">宫内线完全在同一宫内，宫间线必须穿过宫界。{own ? '全盘连宫由归属同一方的宫连成。' : ''}</p>
           {#if s['winMacro'] && s['macroWeight']}
             {@render dependency('全盘连宫即胜时，连宫得分不影响胜负。', '调整获胜条件', () => reveal('wins'))}
           {/if}
@@ -184,7 +183,7 @@
             </div>
           {/if}
         {:else if part.name === 'wins'}
-          <p>落子后满足任一项即胜。全部关闭时只在终局分胜负。</p>
+          <p>满足任一项即胜，全关则只看终局。</p>
           {#if own}<div class="row">{@render toggle('winMacro', '全盘连宫')}</div>{/if}
           {#each goalRows as [key, metric] (key)}
             <div class="row">
@@ -194,24 +193,24 @@
           {/each}
           {#if !scored}{@render dependency('设置分值后，可按总分获胜。', '设置分值', () => reveal('weights'))}
           {:else if s['goalScore']}{@render dependency(score.formula, '调整分值', () => reveal('weights'))}{/if}
-          {#if !own}{@render dependency('按占宫数或全盘连宫判胜需要先判定归属。', '设置归属', showOwnership)}{/if}
+          {#if !own}{@render dependency('占宫和连宫判胜需判定归属。', '设置归属', showOwnership)}{/if}
         {:else}
           <h4>何时结算</h4>
-          <p>下一方无处可下时结算。{s['unavailable'] === 'end' ? '目标宫不可用时也直接结算。' : '目标宫不可用时可自由选宫。'}</p>
+          <p>下一方无处可下{s['unavailable'] === 'end' ? '或目标宫不可用' : ''}时结算。</p>
           <div class="row">
             {@render toggle('limit', '总手数达到')}
             {@render number('limit', '总手数上限', 1, !s['limit'])}
           </div>
           {#if own}<div class="row">{@render toggle('allOwned', '所有宫均有归属')}</div>{/if}
           <h4>按顺序比较</h4>
-          {#if primary.length}
-            <p>前一项相同才比较下一项。{!reading && primary.length > 1 ? '拖动或用箭头调整顺序。' : ''}</p>
-          {:else if !missingGoal}
-            <p>未添加比较项，无人即时获胜时直接采用下方结果。</p>
+          {#if primary.length > 1}
+            <p>相同再比下一项。{reading ? '' : '拖动或用箭头排序。'}</p>
+          {:else if !primary.length && !missingGoal}
+            <p>无人即时获胜时直接采用下方结果。</p>
           {/if}
           <ol>
             {#each primary as key, i (key)}
-              <li animate:reorder in:enter draggable={!reading} class={{ dragging: drag === key }}
+              <li animate:reorder in:enter draggable={!reading && primary.length > 1} class={{ dragging: drag === key }}
                 ondragstart={event => { drag = key; event.dataTransfer?.setData('text/plain', key); }}
                 ondragend={() => drag = undefined}
                 ondragover={event => { if (drag) event.preventDefault(); }}
@@ -219,8 +218,10 @@
                 <div class="rank">
                   <span>{i + 1}</span>{METRICS[key]}
                   {#if !reading}
-                    <button class="minor up" disabled={!i} aria-label={'上移' + METRICS[key]} onclick={() => move(key, i - 1)}><Icon name="down" size={16}/></button>
-                    <button class="minor" disabled={i === primary.length - 1} aria-label={'下移' + METRICS[key]} onclick={() => move(key, i + 1)}><Icon name="down" size={16}/></button>
+                    {#if primary.length > 1}
+                      <button class="minor up" disabled={!i} aria-label={'上移' + METRICS[key]} onclick={() => move(key, i - 1)}><Icon name="down" size={16}/></button>
+                      <button class="minor" disabled={i === primary.length - 1} aria-label={'下移' + METRICS[key]} onclick={() => move(key, i + 1)}><Icon name="down" size={16}/></button>
+                    {/if}
                     <button class="minor" aria-label={'移除' + METRICS[key]} onclick={() => rank(primary.filter(v => v !== key))}><Icon name="close" size={16}/></button>
                   {/if}
                 </div>
@@ -287,7 +288,7 @@
   .quantity input { min-width: 0; width: 100%; color: var(--fg); }
   .error, .quantity input:invalid, .row [aria-invalid=true] { color: var(--danger); border-color: var(--danger); }
   .error { width: 100%; font-size: var(--fs-xs); }
-  .presets { display: flex; gap: 6px; margin-bottom: 3px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
   .presets button { flex: 1 0 auto; justify-content: center; padding: 5px; min-height: 32px; font-size: var(--fs-sm); }
   .presets [aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
   .dependency { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
@@ -308,7 +309,9 @@
   .rank span { width: 24px; color: var(--accent-strong); font-weight: 650; }
   .rank .minor { padding: 7px; }
   .rank button:disabled { opacity: .32; }
-  .up { margin-left: auto; transform: rotate(180deg); }
+  .rank button:first-of-type { margin-left: auto; }
+  .up { transform: rotate(180deg); }
+  ol:empty, .add:empty { display: none; }
   .add { display: flex; flex-wrap: wrap; gap: 5px; margin-block: 4px; }
   .add button { font-size: var(--fs-xs); padding: 4px 7px; min-height: 30px; gap: 3px; }
   .add button:enabled { color: var(--accent-strong); }

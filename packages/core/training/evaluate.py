@@ -236,7 +236,7 @@ def exact_score(path, split, net, temp, data, children, references):
             legal = (frames[:, :81].cpu().numpy()[ids] & 4) != 0
             metrics.update(exact_choices(logits[ids], policy.cpu().numpy()[ids] > 0, outcome[ids], legal))
         if children:
-            from selfplay import candidate_frames
+            from native_bridge import candidate_frames
             positions = indices[useful].cpu().numpy()
             parents = frames[useful]
             answers = labels[useful].cpu().numpy()

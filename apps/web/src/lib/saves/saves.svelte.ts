@@ -4,6 +4,7 @@ import {
   loadArchive,
   removeSaves,
   saveArchive,
+  sameSaveVersion,
   checkVersion,
   saveRow,
   serializeSaves,
@@ -18,7 +19,7 @@ import {
 } from '@uttt/core';
 import { browserStorage, newId } from '../storage';
 import { params } from '../params.svelte';
-import { SaveSync } from './saveSync';
+import { PENDING_SAVE, SaveSync, withSaveLock } from './saveSync';
 import { downloadText, exportName } from '../download';
 
 const DEBOUNCE_MS = 200;
@@ -34,6 +35,8 @@ class Saves {
   #timer?: ReturnType<typeof setTimeout>;
   #queued?: { archive: Archive; rule: AnyRule; id: string };
   #rowId: string | null = null;
+  #dirty = false;
+  #pendingKeys = new Set<string>();
 
   readonly activeId = $derived(this.#list.activeId);
   readonly metas = $derived(canonicalOrder(this.#list.rows, this.activeId));
@@ -43,7 +46,20 @@ class Saves {
     this.#clearQueue();
     try {
       this.#list = this.#sync.read();
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(PENDING_SAVE)) continue;
+        try {
+          const text = localStorage.getItem(key);
+          if (text === null) continue;
+          this.#list = this.#sync.recover(this.#list, text, key.slice(PENDING_SAVE.length));
+          this.#pendingKeys.add(key);
+        } catch (error) {
+          // 隔离损坏的暂存，不影响其他标签页的恢复和当前存档的后续写入。
+          params.error('一份暂存进度未能恢复，原数据已保留。', String(error));
+        }
+      }
       this.#rowId = this.activeId;
+      if (this.#pendingKeys.size) this.#stage(this.#list);
     } catch (error) {
       params.error('无法读取本地存档，原数据已保留。请在关闭页面前导出本局。', String(error));
     }
@@ -60,10 +76,10 @@ class Saves {
     this.#rowId = newId();
   }
 
-  saveCopy(archive: Archive, rule: AnyRule): void {
+  async saveCopy(archive: Archive, rule: AnyRule) {
     this.flush();
     const meta = saveRow(archive, rule, newId(), Date.now());
-    const error = this.#persist(addSave(this.#list, meta));
+    const error = await this.#persist(list => addSave(list, meta));
     if (error) params.error('另存失败。请腾出空间后重试，或导出存档。', error);
     else params.notice('已创建副本，继续落子仍会更新原存档。');
   }
@@ -72,7 +88,7 @@ class Saves {
     const id = this.#rowId;
     if (!started || id === null || (this.activeId !== null && id !== this.activeId)) return;
     const stored = this.#list.rows.find(row => row.id === id)?.archive;
-    if (stored && sameArchive(stored, archive)) {
+    if (sameSaveVersion(stored, archive)) {
       this.#clearQueue();
       return;
     }
@@ -88,6 +104,20 @@ class Saves {
     const startedAt = this.#list.rows.find(item => item.id === id)?.startedAt ?? Date.now();
     const meta = saveRow(archive, rule, id, startedAt);
     this.#stage({ ...addSave(this.#list, meta), activeId: id });
+  }
+
+  suspend(): void {
+    this.flush();
+    if (!this.#dirty) return;
+    try {
+      const data = this.#sync.pending(this.#list);
+      if (!data) return;
+      const key = PENDING_SAVE + newId();
+      localStorage.setItem(key, data);
+      this.#pendingKeys.add(key);
+    } catch (error) {
+      params.error('进度未能保存，请导出存档。', String(error));
+    }
   }
 
   activate(id: string): void {
@@ -106,9 +136,13 @@ class Saves {
     }
   }
 
-  remove(ids: readonly string[]): boolean {
+  async remove(ids: readonly string[]) {
     this.flush();
-    const error = this.#persist(removeSaves(this.#list, ids), ids);
+    const before = this.#list;
+    const error = await this.#persist(list => {
+      if (list !== before || this.#queued) throw Error('对局进度已变化，请重新选择。');
+      return removeSaves(list, ids);
+    }, ids);
     if (error) params.error('删除失败，存档已保留。', error);
     return !error;
   }
@@ -124,7 +158,7 @@ class Saves {
     params.notice(`已导出 ${rows.length} 份存档。`);
   }
 
-  importJson(text: string): void {
+  importJson(text: string) {
     let entries: SavedGame[];
     try {
       const file = JSON.parse(text);
@@ -133,10 +167,10 @@ class Saves {
     } catch {
       return params.error('导入失败。请选择用当前版本导出的存档。');
     }
-    this.importGames(entries);
+    return this.importGames(entries);
   }
 
-  importGames(entries: readonly SavedGame[]): string | void {
+  async importGames(entries: readonly SavedGame[]) {
     const rows: SaveRow[] = [];
     const now = Date.now();
     for (const entry of entries) {
@@ -151,7 +185,7 @@ class Saves {
     }
     if (!rows.length) return params.error('导入失败。文件中没有可用的存档。');
     this.flush();
-    const error = this.#persist({ activeId: this.activeId, rows: [...rows, ...this.#list.rows] });
+    const error = await this.#persist(list => ({ activeId: list.activeId, rows: [...rows, ...list.rows] }));
     if (error) return params.error('导入失败。请允许浏览器保存数据，并确认剩余空间充足。');
     const skipped = entries.length - rows.length;
     params.notice(`已导入 ${rows.length} 份存档${skipped ? `，跳过 ${skipped} 份无效存档` : ''}。`);
@@ -164,9 +198,9 @@ class Saves {
     params.notice(`已导出存档「${name}」。`);
   }
 
-  retry(): void {
-    if (this.#queued) this.flush();
-    else this.#persist(this.#list);
+  async retry() {
+    this.flush();
+    await this.#persist();
     if (this.writeError) params.error('仍未能保存，请先导出。', this.writeError);
     else params.notice('对局进度已保存。');
   }
@@ -175,36 +209,36 @@ class Saves {
   #stage(list: SaveList): void {
     this.#list = list;
     this.#rowId = list.activeId;
-    this.#persist(list);
+    this.#dirty = true;
+    void this.#persist();
   }
 
-  #persist(next: SaveList, deleted?: readonly string[]): string | null {
+  async #persist(update?: (current: SaveList) => SaveList, deleted?: readonly string[]) {
     try {
-      this.#list = this.#sync.write(next, deleted);
-      if (this.activeId !== null) this.#rowId = this.activeId;
-      this.writeError = null;
+      await withSaveLock(() => {
+        // 等锁时可能已落下下一手。以此刻的本页列表为准，冲突另存后连同防抖中的进度换号。
+        const current = this.#list;
+        const saved = this.#sync.write(update ? update(current) : current, deleted);
+        if (saved.activeId !== null) {
+          if (this.#queued?.id === current.activeId) this.#queued.id = saved.activeId;
+          this.#rowId = saved.activeId;
+        }
+        this.#list = saved;
+        this.#dirty = false;
+        this.writeError = null;
+        for (const key of this.#pendingKeys) localStorage.removeItem(key);
+        this.#pendingKeys.clear();
+      });
       return null;
     } catch (error) {
       const reason = String(error);
-      if (next === this.#list && this.writeError !== reason) {
+      if (!update && this.writeError !== reason) {
         this.writeError = reason;
         params.error('进度仅保留在本页，请在关闭页面前导出存档。', reason);
       }
       return reason;
     }
   }
-}
-
-function sameArchive(a: Archive, b: Archive): boolean {
-  if (
-    a.cursor !== b.cursor || a.branch !== b.branch || a.swappedAtEnd !== b.swappedAtEnd ||
-    a.turnElapsedMs !== b.turnElapsedMs ||
-    a.levels.length !== b.levels.length || a.branches.length !== b.branches.length
-  ) return false;
-  if (a.levels === b.levels && a.branches === b.branches && a.config === b.config && a.notes === b.notes && a.trialOrigin === b.trialOrigin) {
-    return true;
-  }
-  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 export const saves = new Saves();

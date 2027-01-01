@@ -1,11 +1,9 @@
 """用已有逐着证明构造价值标签，不在子局面上猜测对方的策略。"""
 import numpy as np
-import torch
 
-from data import Dataset
-from selfplay import candidate_frames
+from frames import FrameStore, frame_rows, solved_rows
+from native_bridge import candidate_frames
 from solve import distinct_branches
-from targets import solved
 from workspace import folder, read, write
 
 
@@ -21,32 +19,39 @@ def proven_children(labels, ends, plies):
     return 3 - labels[ends == 0]
 
 
-def derive(job):
-    cfg = job["config"]
-    data = Dataset(folder(cfg["dataset"]), "cpu")
-    torch.set_num_threads(3)
-    batches = []
+def children_of(data, solved):
     summary = {}
-    for key in cfg["solved"]:
+    batches = []
+    for key in solved:
         path = folder(key)
         if read(path / "config.json").get("extra"):
             raise ValueError("派生局面需要可从原谱重放的直接求解标签")
-        ids, frames, _, _, critical, labels = solved(path, data)
-        if not critical.any():
-            continue
-        indices = ids[critical].numpy()
-        parents = frames[critical].numpy()
-        if not np.array_equal(data.packed("train")[indices].numpy(), parents):
-            raise ValueError("训练分区的父局面与求解结果不一致")
-        ends, plies, packed = candidate_frames(data, "train", indices, parents)
-        values = proven_children(labels[critical].numpy(), ends, plies)
-        row, move = np.nonzero(ends == 0)
-        batches.append((packed, values, indices[row], move.astype(np.uint8)))
-        summary[key] = dict(parents=len(indices), children=len(packed), terminal=int((ends > 0).sum()))
+        ids, frames, labels, _, critical = solved_rows(path, data)
+        if critical.any():
+            batches.append((ids[critical], frames[critical], labels[critical]))
+            summary[key] = dict(parents=int(critical.sum()))
     if not batches:
         raise ValueError("没有可区分着法优劣的父局面")
-    frames, values, parents, moves = (np.concatenate(items) for items in zip(*batches, strict=True))
+    # 在父局面上拼批，只重放一次。子局面通常多出数倍，避免再复制整批。
+    indices, parents, labels = (np.concatenate(items) for items in zip(*batches, strict=True))
     del batches
+    if not np.array_equal(frame_rows(data.path, "train")[indices], parents):
+        raise ValueError("训练分区的父局面与求解结果不一致")
+    ends, plies, frames = candidate_frames(data, "train", indices, parents)
+    values = proven_children(labels, ends, plies)
+    row, move = np.nonzero(ends == 0)
+    offset = 0
+    for source in summary.values():
+        section = ends[offset:offset+source["parents"]]
+        source.update(children=int((section == 0).sum()), terminal=int((section > 0).sum()))
+        offset += len(section)
+    return frames, values, indices[row], move.astype(np.uint8), summary
+
+
+def derive(job):
+    cfg = job["config"]
+    data = FrameStore(folder(cfg["dataset"]))
+    frames, values, parents, moves, summary = children_of(data, cfg["solved"])
     # 与求解扩展分支共用对称去重。额外隔离留出局面之后的全部合法走法。
     keep = distinct_branches(data.path, frames, np.ones(len(values), bool), cfg.get("exclude", []),
                              protect_children=True)

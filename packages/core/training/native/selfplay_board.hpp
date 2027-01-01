@@ -9,7 +9,7 @@ static bool prepareGame(const int *input, int words) {
   if (profile == CrossPlay) {
     if (request.cols != 3 || request.rows != 3 || request.k != 3 || !request.identity() ||
         !request.both(Never) || !request.end || request.ranking != ByMoves || request.fallback != 3) return false;
-  } else if (request.kernel(profile) == General) return false;
+  } else if (request.kernel(profile) == General && !request.lineLead(profile)) return false;
   grid.configure();
   return true;
 }
@@ -51,6 +51,20 @@ struct Board : Turn {
       }
       return -1;
     }
+    // 领先规则下，成线可能只追平。最后一格还可能通过比宫数取胜。
+    if (grid.lead) {
+      for (int bs = Turn::legal(); bs; bs &= bs - 1) {
+        const int b = first(bs), empty = boards[b].empty();
+        const bool last = open[side] == (1 << b) && !(empty & (empty - 1));
+        if (!last && !(grid.winning(own[side]) & (1 << b))) continue;
+        for (int cs = last ? empty : boards[b].wins(side); cs; cs &= cs - 1) {
+          Board child = *this;
+          const int move = 9 * b + first(cs);
+          if (child.play(move) == side + 1) return move;
+        }
+      }
+      return -1;
+    }
     for (int bs = Turn::legal() & grid.winning(own[side]); bs; bs &= bs - 1) {
       const int b = first(bs), cs = boards[b].wins(side);
       if (cs) return 9 * b + first(cs);
@@ -75,7 +89,10 @@ struct Board : Turn {
     float global[27] = {float(side == 0), 1, 0, 0, .6f, .6f, .6f, 1};
     global[21] = __builtin_popcount(own[side]) / 9.f;
     global[22] = __builtin_popcount(own[side ^ 1]) / 9.f;
-    if (grid.scoring) {
+    if (grid.lead) {
+      global[7] = 0;
+      global[10] = global[20] = 1;
+    } else if (grid.scoring) {
       global[1] = global[7] = 0;
       global[3] = global[10] = global[11] = global[17] = 1;
       global[12] = request.crossK != 0;

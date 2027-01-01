@@ -4,28 +4,29 @@ import { createReadStream, existsSync, globSync, mkdirSync, readFileSync, writeF
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as standard from './corpus.mjs';
-import * as scoring from './scoring.mjs';
+import { teachers } from './arena.mjs';
+import { packFrame } from './frames.mjs';
 import { coreModule } from './reference.mjs';
+import graph from './graph.json' with { type: 'json' };
 
 const seed = 12621001;
 const limit = 12;
 const cap = 32;
 export function forPlan(plan) {
-  if (plan.rule === 'scoring-uttt') return scoring;
-  if (plan.rule === 'scoring-cross-balanced') return scoring.cross;
-  if (plan.rule === 'standard-default') return standard;
-  throw Error('不支持的训练规则 ' + plan.rule);
+  const family = Object.keys(teachers).find(k => graph.rules[k].corpus === plan.rule);
+  if (!family) throw Error('不支持的训练规则 ' + plan.rule);
+  return teachers[family];
 }
 const splits = ['test', 'cal', 'val', 'train'];
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
-// 宫间采集前已冻结六手族的分区方式。每组复弈共享六手前缀，留出时只取一局。
-function partitionCross(rows) {
+// 采集前冻结六手族的分区方式。每组复弈共享六手前缀，留出时只取一局。
+function partitionByOpening(rows, domain) {
   const groups = new Map(), repeats = new Map();
   for (const row of rows) {
     const key = row.openingState;
     if (!groups.has(key)) {
-      const bucket = createHash('sha256').update('cross-v1/' + key).digest().readUInt32BE() % 100;
+      const bucket = createHash('sha256').update(domain + '-v1/' + key).digest().readUInt32BE() % 100;
       const split = bucket < 80 ? 'train' : bucket < 88 ? 'val' : bucket < 92 ? 'cal' : 'test';
       groups.set(key, { split, group: row.index });
     }
@@ -142,7 +143,8 @@ export function canonicalizer(maps) {
 }
 
 // 90 个格和宫各用一个字节保存 8–12 列。全局节点保留原始浮点值。
-function writer(dir, name, size) {
+function writer(dir, name, size, sampleSlots, graph) {
+  const votes = sampleSlots ? new Int32Array(sampleSlots * 3) : null;
   const file = join(dir, name + '.bin');
   const buffer = Buffer.alloc(200 * 1024);
   const table = new Int32Array(size * 8);
@@ -151,17 +153,25 @@ function writer(dir, name, size) {
     writeFileSync(file, buffer.subarray(0, bytes), { flag: count <= 1024 ? 'w' : 'a' });
   }
   return {
-    add(nodes, votes, r, ply, free, primary) {
-      const offset = (count % 1024) * 200;
-      for (let i = 0; i < 90; i++) {
-        const a = i * 40 + 8;
-        buffer[offset + i] = nodes[a] | nodes[a + 1] << 1 | nodes[a + 2] << 2 | nodes[a + 3] << 3 | nodes[a + 4] << 4;
-      }
-      buffer.set(new Uint8Array(nodes.buffer, nodes.byteOffset + (nodes.length - 27) * 4, 108), offset + 92);
-      table.set([...votes, r.index, ply, +free, +primary, r.group], count * 8);
+    vote(slot, y) {
+      // 全采按首次遇见的顺序落盘，票数可直接累加到对应行。抽样须保留未入选局面的票数。
+      if (votes) votes[slot * 3 + y]++;
+      else table[slot * 8 + y]++;
+    },
+    add(r, { state, ply, slot, y }, primary) {
+      packFrame(graph(state), buffer, (count % 1024) * 200);
+      const i = count * 8;
+      if (votes) table[i] = slot;
+      else if (name !== 'train') table[i + y] = 1;
+      else assert.equal(slot, count, '全采写入顺序与计票行号不符');
+      table[i + 3] = r.index;
+      table[i + 4] = ply;
+      table[i + 5] = +(state.nextBoard === null);
+      table[i + 6] = +primary;
+      table[i + 7] = r.group;
       if (++count % 1024 === 0) flush(buffer.length);
     },
-    close(votes) {
+    close() {
       if (count % 1024) flush(count % 1024 * 200);
       const data = table.subarray(0, count * 8);
       const wdl = [0, 0, 0];
@@ -228,15 +238,17 @@ export async function prepare(input, output, dense = false, reuse, exclude = [])
   if (existsSync(join(output, 'dataset.json'))) throw Error('数据集已存在，请另选输出目录。');
   const source = coreModule(), core = await import(source);
   const plan = read(join(input, 'collection.json'));
-  const { assertPlan, corpus } = forPlan(plan);
-  const cross = plan.rule === 'scoring-cross-balanced';
-  const points = plan.rule === 'scoring-uttt';
+  const family = forPlan(plan);
+  const { assertPlan, corpus } = family;
+  const domain = family === teachers['line-lead'] ? 'lead' : family === teachers['cross-lines'] ? 'cross' : null;
+  const points = family === teachers['local-lines'];
+  const spec = Object.values(graph.rules).find(r => r.corpus === plan.rule);
   assertPlan(plan, source, core, { replay: true });
   const { grid, initial, maps, check, complete, replay } = corpus(core, plan);
   const rule = core.gameRule, encode = core.graphEncoder(initial);
   const { nodes, edges } = encode(initial, rule.legal(initial, grid));
-  assert.equal(nodes.length, (cross ? 315 : points ? 163 : 171) * 40);
-  assert.equal(edges.length, (cross ? 1686 : points ? 774 : 822) * 3);
+  assert.equal(nodes.length, spec.nodes * core.GRAPH_WIDTH);
+  assert.equal(edges.length, spec.edges * 3);
   const text = readFileSync(games, 'utf8');
   const rows = text.trim().split(/\r?\n/).map(line => JSON.parse(line));
   rows.forEach(check);
@@ -245,8 +257,19 @@ export async function prepare(input, output, dense = false, reuse, exclude = [])
   if (reuse) {
     const split = read(join(reuse, 'split.json'));
     assert.deepEqual(read(join(reuse, 'paths.json')), rows.map(r => r.moves), '划分与棋谱不匹配');
-    rows.forEach((r, i) => { [r.split, r.group] = split[i]; });
-  } else if (cross) partitionCross(rows);
+    assert.equal(split.length, rows.length, '分区行数与棋谱不匹配');
+    const families = new Map(), groups = new Map();
+    for (const [i, row] of rows.entries()) {
+      [row.split, row.group] = split[i];
+      assert(Number.isSafeInteger(row.group) && row.group >= 0);
+      if (row.split === 'reserved') continue;
+      assert(splits.includes(row.split));
+      for (const [map, key] of [[families, row.openingState], [groups, row.group]]) {
+        assert(!map.has(key) || map.get(key) === row.split, '复用分区的关联局面跨组 ' + i);
+        map.set(key, row.split);
+      }
+    }
+  } else if (domain) partitionByOpening(rows, domain);
   else partition(rows, core.createRng(seed), points);
   const canonical = canonicalizer(maps);
   const external = new Set(), families = new Set();
@@ -258,11 +281,11 @@ export async function prepare(input, output, dense = false, reuse, exclude = [])
       if (full && ply >= 6) external.add(canonical(state));
       state = rule.apply(state, grid, { board: Math.floor(move / 9), cell: move % 9 });
     }
-    if (!full || cross) external.add(canonical(state));
+    if (!full || domain) external.add(canonical(state));
   });
   let removed = 0;
   if (families.size) for (const row of rows) {
-    if ((cross || row.split === 'train') && families.has(row.openingState)) {
+    if ((domain || row.split === 'train') && families.has(row.openingState)) {
       row.split = 'reserved';
       removed++;
     }
@@ -277,18 +300,21 @@ export async function prepare(input, output, dense = false, reuse, exclude = [])
   put('d4.json', JSON.stringify(maps));
   put('paths.json', JSON.stringify(rows.map(r => r.moves)));
   const scratch = new Float32Array(nodes.length);
+  const graphNodes = state => encode(state, rule.legal(state, grid), scratch).nodes;
   const held = new Map(), stats = {};
-  if (cross) for (const key of external) held.set(key, 'external');
+  if (domain) for (const key of external) held.set(key, 'external');
   for (const name of splits) {
     const train = name === 'train';
-    if (train && !cross) for (const key of external) held.set(key, 'external');
+    if (train && !domain) for (const key of external) held.set(key, 'external');
     const items = rows.filter(r => r.split === name);
     const total = items.reduce((s, r) => s + r.engines.length, 0);
-    const out = writer(output, name, train && dense ? total : items.length * limit);
-    const slots = new Map();
-    const votes = train ? new Int32Array(total * 3) : null;
+    const all = train && dense;
     const saved = train ? new Uint8Array(total) : null;
-    let collisions = 0, selected = 0, missingStart = 0;
+    const capacity = all ? total : items.length * limit;
+    const out = writer(output, name, capacity, train && !dense ? total : 0, graphNodes);
+    // 同一局面的手数相同。按手数分表避免大表扩容，每局沿用各层的候选容器。
+    const layers = Array.from({ length: initial.cells.length }, (_, ply) => ({ ply, index: new Map(), state: null, slot: 0, y: 0 }));
+    let unique = 0, collisions = 0, selected = 0, missingStart = 0;
     for (const r of items) {
       const rng = core.createRng(r.seed ^ seed);
       const positions = [];
@@ -296,47 +322,52 @@ export async function prepare(input, output, dense = false, reuse, exclude = [])
         if (ply < (train ? r.start : Math.max(r.start, 7))) return;
         const key = canonical(state);
         const y = r.winner === 2 ? 1 : r.winner === state.current ? 0 : 2;
-        if (held.has(key) && held.get(key) !== name) collisions++;
-        else if (train) {
-          // 对所有到达本局面的续弈先计票，抽帧只决定是否保留这个局面。
-          if (!slots.has(key)) slots.set(key, slots.size);
-          const slot = slots.get(key);
-          votes[slot * 3 + y]++;
-          positions.push({ ply, state, slot });
-        } else {
-          held.set(key, name);
-          positions.push({ ply, state, y });
+        const other = held.get(key);
+        if (other !== undefined && other !== name) {
+          collisions++;
+          return;
         }
+        const p = layers[ply];
+        p.state = state;
+        p.y = y;
+        positions.push(p);
+        if (train) {
+          let slot = p.index.get(key);
+          if (slot === undefined) {
+            slot = unique++;
+            p.index.set(key, slot);
+          }
+          out.vote(slot, y);
+          p.slot = slot;
+        } else held.set(key, name);
       });
       if (train && positions[0]?.ply !== r.start) missingStart++;
       if (!positions.length && train) continue;
-      if (!positions.length && cross) {
+      if (!positions.length && domain) {
         // 指定残局有时只有一手可采，若与优先留出的局面重合则保留整局，不挪用前缀。
         r.split = 'reserved';
         reserved.push(r);
         continue;
       }
       assert(positions.length, '留出对局没有可用位置 ' + r.index);
-      const chosen = train && dense ? positions : picks(positions, train, rng);
+      const chosen = all ? positions : picks(positions, train, rng);
       const primary = train ? -1 : rng.int(chosen.length);
       selected += chosen.length;
-      for (const [j, { ply, state, slot, y }] of chosen.entries()) {
-        if (train && saved[slot]) continue;
-        if (train) saved[slot] = 1;
-        const values = train ? [slot, 0, 0] : [+(y === 0), +(y === 1), +(y === 2)];
-        const graph = encode(state, rule.legal(state, grid), scratch);
-        out.add(graph.nodes, values, r, ply, state.nextBoard === null, j === primary);
+      for (const [j, p] of chosen.entries()) {
+        if (saved?.[p.slot]) continue;
+        if (saved) saved[p.slot] = 1;
+        out.add(r, p, j === primary);
       }
     }
     const byKind = {}, natural = new Map();
-    const counted = cross && !train ? items.filter(r => r.split === name) : items;
+    const counted = domain && !train ? items.filter(r => r.split === name) : items;
     for (const r of counted) {
       byKind[r.kind] = (byKind[r.kind] ?? 0) + 1;
       if (r.kind === 'natural') natural.set(r.group, (natural.get(r.group) ?? 0) + 1);
     }
     stats[name] = { games: counted.length, byKind, groups: new Set(counted.map(r => r.group)).size,
       families: new Set(counted.map(r => r.openingState)).size, naturalGroups: natural.size,
-      largestNaturalGroup: Math.max(0, ...natural.values()), collisions, missingStart, selected, ...out.close(votes) };
+      largestNaturalGroup: Math.max(0, ...natural.values()), collisions, missingStart, selected, ...out.close() };
     stats[name].largestNaturalShare = stats[name].largestNaturalGroup / (byKind.natural || 1);
     console.log(name, stats[name]);
   }

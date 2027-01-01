@@ -1,8 +1,9 @@
 import {
-  branchPath,
+  branchOptions,
   cellIndex,
   decodeMove,
   isTrial,
+  noteKeyAfter,
   previewPosition,
   ruleById,
   type Archive,
@@ -17,8 +18,8 @@ import {
 import { forkAtOf } from './clock';
 import { blockedIn, reasonIn } from './gate';
 
-export interface Snap extends Omit<Snapshot<unknown>, 'display'> {
-  readonly displayOutcome: Snapshot<unknown>['outcome'];
+export interface Snap extends Omit<Snapshot, 'display'> {
+  readonly displayOutcome: Snapshot['outcome'];
   readonly showAhead: boolean;
 }
 
@@ -43,42 +44,42 @@ interface BoardView {
 }
 
 interface PathStep {
-  readonly level: number;
   readonly option: Option;
-  readonly key: string;
   readonly move: Move;
-  readonly player: Player;
+  readonly id: number;
 }
 
 export interface Ctx {
   readonly snap: Snap;
-  readonly branchLength: number;
   readonly trial: boolean;
   readonly forkAt: number;
   readonly blocked: ReturnType<typeof blockedIn>;
   readonly legalAt: Readonly<Uint8Array>;
   readonly selectable: ReadonlySet<number>;
   readonly path: readonly PathStep[];
-  readonly placedAt: readonly (number | undefined)[];
+  readonly stepAt: Readonly<Uint16Array>;
+  readonly prefixes: readonly string[];
 }
 
-type Timeline = Pick<Ctx, 'path' | 'placedAt'> & { branch: string; cells: number };
-const timelines = new WeakMap<Archive['levels'], Timeline>();
+type Timeline = Pick<Ctx, 'path' | 'stepAt' | 'prefixes'> & { cells: number };
+const timelines = new WeakMap<readonly Option[], Timeline>();
 
 function timeline(archive: Archive, grid: Grid): Timeline {
-  const { levels, branch } = archive;
-  const old = timelines.get(levels);
-  if (old?.branch === branch && old.cells === grid.cells) return old;
-  const placedAt = new Array<number | undefined>(grid.boards * grid.cells);
-  const picks = branchPath(archive);
-  const path = picks.map((pick, level) => {
-    const option = levels[level]!.options[pick]!;
+  const options = branchOptions(archive);
+  const old = timelines.get(options);
+  if (old?.cells === grid.cells) return old;
+  const stepAt = new Uint16Array(grid.boards * grid.cells);
+  // prefixes[n] 表示落完第 n 手的完整路径，是这手的备注键，也是下一手的分析键。
+  const prefixes = [''];
+  const path = options.map((option, level) => {
     const move = decodeMove(option.move);
-    placedAt[cellIndex(grid, move.board, move.cell)] = level;
-    return { level, option, move, key: option.move, player: option.player };
+    const id = cellIndex(grid, move.board, move.cell);
+    stepAt[id] = level + 1;
+    prefixes.push(noteKeyAfter(prefixes[level]!, option.move));
+    return { option, move, id };
   });
-  const result = { branch, cells: grid.cells, path, placedAt };
-  timelines.set(levels, result);
+  const result = { cells: grid.cells, path, stepAt, prefixes };
+  timelines.set(options, result);
   return result;
 }
 
@@ -100,17 +101,17 @@ function context(snap: Snap): Ctx {
   const legalAt = new Uint8Array(size);
   for (const move of snap.legal) legalAt[cellIndex(grid, move.board, move.cell)] = 1;
 
-  const { path, placedAt } = timeline(archive, grid);
+  const { path, stepAt, prefixes } = timeline(archive, grid);
   return {
     snap,
-    branchLength: path.length,
     trial,
     forkAt: forkAtOf(archive),
     blocked: blockedIn(snap, trial),
     legalAt,
     selectable: new Set(snap.view.selectable),
     path,
-    placedAt,
+    stepAt,
+    prefixes,
   };
 }
 
@@ -126,17 +127,17 @@ export function boardCells(snap: Snap, allowInput = true, highlight = snap.archi
   let index = 0;
   for (let board = 0; board < grid.boards; board++) {
     for (let cell = 0; cell < grid.cells; cell++, index++) {
-      const level = ctx.placedAt[index];
+      const step = ctx.stepAt[index]!;
       // 分析时光标在实着前一手，后续浅色落子从实着之后开始，黄框内始终留空。
-      const visible = level !== undefined && (level < archive.cursor || showAhead && level >= highlight);
+      const visible = step > 0 && (step <= archive.cursor || showAhead && step > highlight);
       const available = !!ctx.legalAt[index];
       out[index] = {
         board, cell, index,
-        player: visible ? ctx.path[level]!.player : null,
-        step: visible ? level + 1 : null,
-        hollow: visible && hollowAt(ctx, level),
-        ahead: visible && level >= archive.cursor,
-        last: level === highlight - 1,
+        player: visible ? ctx.path[step - 1]!.option.player : null,
+        step: visible ? step : null,
+        hollow: visible && hollowAt(ctx, step - 1),
+        ahead: visible && step > archive.cursor,
+        last: step > 0 && step === highlight,
         available, legal: canPlay && available,
       };
     }

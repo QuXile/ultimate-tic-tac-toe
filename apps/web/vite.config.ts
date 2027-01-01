@@ -4,11 +4,11 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { searchDefines } from '@uttt/core/wasm';
-import { define as modelDefines, modelAssets, modelDir } from './models/build.ts';
+import { runtimeDefines, modelAssets, modelDir } from './models/build.ts';
 import { isolationHeaders } from './lan/headers.ts';
 import { runtimeDir } from './models/assets.ts';
 
-const define = { ...modelDefines, ...searchDefines };
+const define = { ...runtimeDefines, ...searchDefines };
 
 // 搜索线程从同一个入口启动，服务与规则需一起打进可由 Node 加载的模块。
 async function bundle(entry: 'middleware' | 'server') {

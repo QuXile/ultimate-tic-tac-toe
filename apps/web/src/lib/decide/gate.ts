@@ -59,8 +59,8 @@ export function reasonIn(ctx: Ctx, board: number, cell: number): Reason {
   }
 
   const index = cellIndex(grid, asBoardId(board), asCellId(cell));
-  const level = ctx.placedAt[index];
-  if (level !== undefined && level < snap.archive.cursor) {
+  const step = ctx.stepAt[index]!;
+  if (step > 0 && step <= snap.archive.cursor) {
     return { kind: 'occupied', message: '这一格已有棋子。' };
   }
   const ban = snap.view.boardBan[board]!;

@@ -1,0 +1,30 @@
+{
+  "task": "train",
+  "title": "宫间连线 · 从首轮微调末轮继续训练自弈 002",
+  "arch": "cross-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "dataset": "cross-lines/datasets/dense-002",
+  "played": "cross-lines/labels/played-001",
+  "solved": [
+    "cross-lines/labels/exact-deep-001"
+  ],
+  "seed": 28281284,
+  "epochs": 5,
+  "patience": 5,
+  "batch": 512,
+  "weight": 0.45,
+  "valueWeight": 1.35,
+  "selectionValue": 2,
+  "rates": [
+    0.00019,
+    0.000065
+  ],
+  "parent": "cross-lines/runs/routes-focus15-001",
+  "role": "last",
+  "mix": "cross-lines/datasets/routes-play-002",
+  "mixPolicy": 15,
+  "mixValue": 0.65,
+  "saveDrawWeight": 5
+}

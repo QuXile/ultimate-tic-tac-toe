@@ -7,7 +7,7 @@
   import SettingsForm from '../settings/SettingsForm.svelte';
   import Icon from '../Icon.svelte';
 
-  let { joining = false, panel = false }: { joining?: boolean; panel?: boolean } = $props();
+  let { panel = false }: { panel?: boolean } = $props();
 
   const room = game.room;
   const source = $derived<Settings>(room.view?.options ?? prefs.appSettings);
@@ -45,10 +45,10 @@
 
   function effectOf(field: SettingDef, values: Settings) {
     if (field.key === 'allowVoice' && !room.guest && values['allowVoice'] && room.talk.peers.length)
-      return '当前有 ' + room.talk.peers.length + ' 人在通话，关闭语音会结束全员通话。';
+      return '关闭后将结束 ' + room.talk.peers.length + ' 人的通话。';
     if (field.key === 'allowRates') {
-      if (values['allowHints'] && !values['allowRates']) return '当前只显示建议位置，不显示胜率或评级。';
-      if (!values['allowHints'] && values['allowRates']) return '当前可看胜率，实战结束后可查看评级。';
+      if (values['allowHints'] && !values['allowRates']) return '仅显示建议位置，隐藏胜率和评级。';
+      if (!values['allowHints'] && values['allowRates']) return '可看胜率，实战结束后显示评级。';
     }
     return '';
   }
@@ -59,17 +59,11 @@
     <p class="tone-note">正在连接房间，连接后可查看房主设置。</p>
   {:else}
     <div class="section-head">
-      {#if !panel}<h3 class="block-title"><Icon name="seats" size={18}/>{joining ? '我开房时的联机设置' : '联机设置'}</h3>{/if}
+      {#if !panel}<h3 class="block-title"><Icon name="seats" size={18}/>联机设置</h3>{/if}
       <SettingAccess locked={room.guest} label={scope}/>
     </div>
     {#if room.offline}
-      <p class="tone-warning">与房间的连接已断开，当前显示上次收到的设置。</p>
-    {:else if joining}
-      <p class="section-note">加入朋友的房间后，使用对方的设置。</p>
-    {:else if panel || game.shared}
-      <p class="section-note">新成员先观战。所有人都可以查看本局的分支和备注，只有房主保存对局进度。</p>
-    {:else}
-      <p class="section-note">开放自己的房间时生效，私人对战不受影响。</p>
+      <p class="tone-warning">已断线，显示上次收到的设置。</p>
     {/if}
     {#each groups as group}
       <div class="permissions">

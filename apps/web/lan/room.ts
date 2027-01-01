@@ -1,12 +1,12 @@
 import {
-  branchEndPosition, isTrial, previewPosition, type AIHost, type Player,
+  branchEndPosition, isTrial, previewPosition, sameArchiveContent, type AIHost, type Player,
 } from '@uttt/core';
 import { checkedConfig, checkedOptions, checkedSeat, importGame, RoomError } from './handoff';
 import { Members } from './members';
 import { Conversation } from './conversation';
-import { PrivateRoom } from './match';
+import { PrivateRoom, type MatchChange } from './match';
 import {
-  HOST, REQUEST_MS, emptyPlaces, gameVoters, guestMayPause, historyDecision, hostPlace, positionOf, type Command,
+  HOST, REQUEST_MS, emptyPlaces, gameVoters, guestMayPause, historyDecision, hostPlace, positionOf, proposalIssue, type Command,
   type GameCommand, type HistoryCommand,
   type Places, type Proposal, type RequestKind, type RoomView, type Setup, type Ticket,
 } from './protocol';
@@ -24,6 +24,7 @@ export class Room {
   get #session() { return this.#match.session; }
   #version = 1;
   #revision = 1;
+  #contentVersion = 1;
   #closed = false;
   readonly #waiting = new Set<() => void>();
 
@@ -38,15 +39,24 @@ export class Room {
     const archive = importGame(setup.archive, setup.started, setup.keepAI, this.#places);
     const seat = hostPlace(setup.archive.archive.config.seats, setup.keepAI);
     if (seat !== null) this.#places = seat === 0 ? [HOST, null] : [null, HOST];
-    this.#match = new PrivateRoom(archive.config, options, createHost, previous => {
-      const current = this.#session.state.archive;
-      if (!previous) this.#requests = [];
-      else if (current.branch !== previous.branch || current.levels !== previous.levels || current.config !== previous.config) {
+    this.#match = new PrivateRoom(archive.config, options, createHost, change => this.#onMatch(change), archive, setup.started);
+  }
+
+  #onMatch(change: MatchChange): void {
+    const current = this.#session.state.archive;
+    if (change.kind === 'round') {
+      this.#requests = [];
+      if (change.alternate) this.#places = [this.#places[1], this.#places[0]];
+      this.#contentVersion++;
+    } else {
+      const { previous } = change;
+      if (!sameArchiveContent(previous, current)) this.#contentVersion++;
+      if (current.branch !== previous.branch || current.levels !== previous.levels || current.config !== previous.config) {
         this.#requests = this.#requests.filter(r => r.action === 'sit' &&
           !(isTrial(current) && current.config.seats[r.player].kind === 'ai'));
       }
-      this.#changed(true);
-    }, archive, setup.started);
+    }
+    this.#changed(true);
   }
 
   #play(command: GameCommand): void {
@@ -80,14 +90,14 @@ export class Room {
   view(): RoomView {
     const game = this.#session.progress();
     return {
-      code: this.code, version: this.#version, revision: this.#revision, round: this.#match.round,
+      code: this.code, version: this.#version, revision: this.#revision, contentVersion: this.#contentVersion, round: this.#match.round,
       open: this.#members.open, members: this.#members.list, places: this.#places,
       options: this.#match.options, models: this.#match.models,
       requests: this.#requests, game,
     };
   }
 
-  async wait(version: number, signal: AbortSignal, id: number): Promise<boolean> {
+  async wait(version: number, signal: AbortSignal, id: number, contentVersion?: number): Promise<boolean> {
     const member = this.#members.get(id);
     if (member.watches >= 3) throw new RoomError('已在其他窗口加入该房间。');
     member.watches++;
@@ -95,7 +105,8 @@ export class Room {
       member.away = false;
       this.#changed();
     }
-    if (this.#version === version && !signal.aborted) {
+    const stale = () => this.#version !== version || (contentVersion !== undefined && contentVersion !== this.#contentVersion);
+    if (!stale() && !signal.aborted) {
       await new Promise<void>(resolve => {
         const wake = (): void => {
           this.#waiting.delete(wake);
@@ -110,7 +121,7 @@ export class Room {
     }
     member.watches--;
     member.seen = Date.now();
-    return this.#version !== version;
+    return stale();
   }
 
   afterWait(token: string): RoomView {
@@ -187,24 +198,18 @@ export class Room {
       case 'switch':
       case 'delete':
         return this.#propose(id, command);
-      case 'substitute': {
-        if (id !== HOST && (!seated || !guestMayPause(this.#match.options, game.progress())))
-          throw new RoomError('仅房主和有暂停权限的棋手可申请代下。');
-        const { board, cell, fork } = command;
-        if (typeof fork !== 'boolean' || (id !== HOST && fork && !this.#match.options.allowBranches))
-          throw new RoomError('无法申请创建分支。');
-        if (this.#requests.some(r => r.action !== 'sit')) throw new RoomError('请先处理已有的对局请求。');
-        this.#requireReady();
-        const snap = game.snapshot();
-        if (snap.run !== 'paused' || snap.trial || snap.outcome || snap.archive.config.seats[snap.current].kind !== 'ai' ||
-            !snap.legal.some(m => m.board === board && m.cell === cell)) throw new RoomError('当前无法替 AI 在此落子。');
-        return this.#ask(id, { action: 'substitute', board, cell, fork }, gameVoters(this.#places, id));
-      }
       case 'swap':
-        if (id !== HOST && !seated) throw new RoomError('观战时不能操作对局。');
-        if (isTrial(game.state.archive)) throw new RoomError('请先退出推演，再交换双方。');
-        if (this.#requests.some(r => r.action !== 'sit')) throw new RoomError('请先处理已有的对局请求。');
-        return this.#ask(id, { action: 'swap' }, gameVoters(this.#places, id));
+      case 'substitute': {
+        const issue = proposalIssue(this.view(), id, command.action, command.action === 'substitute' && command.fork);
+        if (issue) throw new RoomError(issue);
+        const voters = gameVoters(this.#places, id);
+        if (command.action === 'swap') return this.#ask(id, { action: 'swap' }, voters);
+        const { board, cell, fork } = command;
+        const snap = game.snapshot();
+        if (snap.run !== 'paused' || snap.outcome || snap.archive.config.seats[snap.current].kind !== 'ai' ||
+            !snap.legal.some(m => m.board === board && m.cell === cell)) throw new RoomError('当前无法替 AI 在此落子。');
+        return this.#ask(id, { action: 'substitute', board, cell, fork }, voters);
+      }
       case 'pause':
       case 'start':
         if (id !== HOST && (!seated || !guestMayPause(this.#match.options, game.progress()))) throw new RoomError('仅房主可操作。');
@@ -254,9 +259,11 @@ export class Room {
           return r.from === HOST || next.allowBranches ||
             (r.action !== 'fork' && r.action !== 'forkMove' && r.action !== 'trialMove' && r.action !== 'switch');
         });
+        const before = this.#version;
         this.#play({ action: 'options', options: next });
         if (prior.allowVoice && !next.allowVoice) this.talk.silence();
-        return this.#changed();
+        if (this.#version === before) this.#changed();
+        return;
       }
       case 'reset': {
         const { rules } = command;
@@ -268,10 +275,7 @@ export class Room {
       }
       case 'again': {
         this.#requireReady();
-        const swap = game.progress().alternateNext;
-        this.#play(command);
-        if (swap) this.#places = [this.#places[1], this.#places[0]];
-        return;
+        return this.#play(command);
       }
       default: throw new RoomError('操作无效。');
     }

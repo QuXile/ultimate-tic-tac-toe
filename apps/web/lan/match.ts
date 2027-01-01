@@ -5,8 +5,12 @@ import {
 import type { GameCommand } from './protocol';
 import { matchIssue, modelsFor } from '../models/catalog';
 
+export type MatchChange =
+  | { kind: 'progress'; previous: Archive }
+  | { kind: 'round'; alternate: boolean };
+
 export class PrivateRoom {
-  session: Session<unknown>;
+  session: Session;
   get models() { return this.session.models!; }
   round = 1;
 
@@ -14,7 +18,7 @@ export class PrivateRoom {
     config: MatchConfig,
     public options: RoomOptions,
     private readonly createHost: (ruleId: string) => AIHost,
-    private readonly changed: (previous?: Archive) => void,
+    private readonly changed: (change: MatchChange) => void,
     archive?: Archive,
     started = !!archive,
   ) {
@@ -36,26 +40,21 @@ export class PrivateRoom {
     game.subscribe(() => {
       const before = previous;
       previous = game.state.archive;
-      this.changed(before);
+      this.changed({ kind: 'progress', previous: before });
     });
     return game;
   }
 
-  replace(config: MatchConfig, archive?: Archive) {
+  replace(config: MatchConfig, archive?: Archive, alternate = false) {
     const next = this.#create(config, archive);
     this.session.dispose();
     this.session = next;
     this.round++;
-    this.changed();
+    this.changed({ kind: 'round', alternate });
   }
 
   act(command: GameCommand): ActionResult {
     const game = this.session;
-    const { archive } = game.state;
-    if (command.action === 'again' && !isTrial(archive)) {
-      const issue = matchIssue(archive.config.seats, this.models);
-      if (issue) return { ok: false, error: issue.message };
-    }
     switch (command.action) {
       case 'start': return game.start();
       case 'pause': return game.pause();
@@ -90,10 +89,12 @@ export class PrivateRoom {
         game.setOptions(command.options);
         return { ok: true };
       case 'again': {
-        if (isTrial(game.state.archive)) return { ok: false, error: '请先退出推演，再重新开始。' };
         const current = game.progress();
+        if (isTrial(current.archive)) return { ok: false, error: '请先退出推演，再重新开始。' };
         if (!current.outcome && !current.error) return { ok: false, error: '本局还未结束。' };
-        this.replace(nextRound(current));
+        const issue = matchIssue(current.archive.config.seats, this.models);
+        if (issue) return { ok: false, error: issue.message };
+        this.replace(nextRound(current), undefined, current.alternateNext);
         return this.session.start();
       }
     }

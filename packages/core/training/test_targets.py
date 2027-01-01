@@ -8,12 +8,24 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from cli import settings
 from evaluate import after_moves, decision_loss, exact_choices, merged_cases, paired_decisions, web_order
+from frames import solved_rows
 from solve import distinct_branches, unsolved_ids
 from successors import proven_children
 from targets import SiblingPairs, policy_loss, sibling_loss, training_set
 import workspace
+
+
+def tiny_data(played, frames, votes):
+    n = len(frames)
+    data = SimpleNamespace(device="cpu", digest="digest", frames={"train": frames},
+                           training_targets=lambda: (torch.full((n, 3), 1/3), torch.ones(n)),
+                           packed=lambda split, **kw: data.frames[split])
+    path = workspace.folder(played)
+    path.mkdir(parents=True)
+    workspace.write(path / "labels.json", dict(digest=data.digest, n=n))
+    np.broadcast_to(np.asarray(votes, np.uint32), (n, 81)).tofile(path / "policy.u32")
+    return data
 
 
 class ProofTargets(unittest.TestCase):
@@ -35,21 +47,37 @@ class ProofTargets(unittest.TestCase):
         self.assertGreater(x.grad[1, 2], 0.)
         self.assertLess(x.grad[1, 0], 0.)
 
+    def test_compact_proofs_check_every_cell_before_expansion(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            data = SimpleNamespace(digest="digest", rule="local-lines")
+            workspace.write(path / "config.json", dict(split="train"))
+            frame = np.zeros((1, 200), np.uint8)
+            frame[0, 27:29] = 4
+
+            def read(*values):
+                labels = np.array([list(values) + [0] * (9-len(values))])
+                np.savez(path / "positions.npz", ids=[0], frames=frame, digest=data.digest, labels=labels)
+                return solved_rows(path, data)
+
+            _, _, expanded, best, critical = read(2, 1)
+            np.testing.assert_array_equal(expanded[0], [0]*27 + [2, 1] + [0]*52)
+            self.assertEqual((best[0], critical[0]), (1, True))
+            for bad in ((1, 0), (1, 2, 3), (2, 4), (2, -1), (1, 1.5)):
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "合法着"):
+                    read(*bad)
+            frame.fill(0)
+            with self.assertRaisesRegex(ValueError, "无合法着"):
+                read(0)
+
+    @patch("targets.TARGET_BATCH", 1)
     def test_only_complete_critical_training_proofs_receive_weight(self):
         with TemporaryDirectory() as tmp, patch.object(workspace, "ROOT", Path(tmp)):
             cfg = dict(heads="dual", weight=.5, valueWeight=1., seed=1, optimalWeight=.75,
                        played="standard/labels/played", solved=["standard/labels/direct", "standard/labels/extra"])
             frames = torch.zeros((3, 200), dtype=torch.uint8)
             frames[:, :3] = 4
-            data = SimpleNamespace(device="cpu", digest="digest", frames={"train": frames},
-                                   training_targets=lambda: (torch.full((3, 3), 1/3), torch.ones(3)),
-                                   packed=lambda split: data.frames[split])
-            played = workspace.folder(cfg["played"])
-            played.mkdir(parents=True)
-            workspace.write(played / "labels.json", dict(digest=data.digest, n=3))
-            counts = np.zeros((3, 81), dtype=np.uint32)
-            counts[:, :3] = [1, 0, 3]
-            counts.tofile(played / "policy.u32")
+            data = tiny_data(cfg["played"], frames, [1, 0, 3] + [0]*78)
             for extra, key in enumerate(cfg["solved"]):
                 path = workspace.folder(key)
                 path.mkdir()
@@ -60,6 +88,7 @@ class ProofTargets(unittest.TestCase):
                          frames=frames[:2].numpy())
             targets = training_set(data, cfg)
             torch.testing.assert_close(targets.optimal_weight, torch.tensor([.75, 0., 0., .75, 0.]))
+            torch.testing.assert_close(targets.values[1], torch.tensor([0., 0., 1.]))
             torch.testing.assert_close(targets.policies[0, :3], torch.tensor([.925, .075, 0.]))
             torch.testing.assert_close(targets.policies[2, :3], torch.tensor([.25, 0., .75]))
             self.assertEqual(targets.policy_weight[-1], 0.)
@@ -79,13 +108,7 @@ class ProofTargets(unittest.TestCase):
                        played="standard/labels/a", successors="standard/labels/b",
                        successorSamples=2, successorWeight=.75)
             base = torch.zeros((2, 200), dtype=torch.uint8)
-            data = SimpleNamespace(device="cpu", digest="digest", frames={"train": base},
-                                   training_targets=lambda: (torch.full((2, 3), 1/3), torch.ones(2)),
-                                   packed=lambda split: data.frames[split])
-            played = workspace.folder(cfg["played"])
-            played.mkdir(parents=True)
-            workspace.write(played / "labels.json", dict(n=2, digest=data.digest))
-            np.ones((2, 81), dtype=np.uint32).tofile(played / "policy.u32")
+            data = tiny_data(cfg["played"], base, 1)
             destination = workspace.folder(cfg["successors"])
             destination.mkdir()
             for split in ("val", "train"):
@@ -106,7 +129,10 @@ class ProofTargets(unittest.TestCase):
             self.assertEqual(len(set(sample)), targets.size)
             self.assertTrue({0, 1}.issubset(sample))
 
-            data.frames["train"] = base
+            self.assertIs(data.frames["train"], base)
+            self.assertEqual(len(targets.frames), 5)
+            self.assertEqual(len(targets.policies), 3)
+            self.assertFalse(targets.policy(torch.tensor([2, 4, 3])).any())
             np.savez(destination / "values.npz", split="train", digest=data.digest, values=y,
                      parents=[0, 0, 0], frames=np.zeros((3, 200), dtype=np.uint8))
             targets = training_set(data, dict(cfg, siblingWeight=.8))
@@ -207,30 +233,6 @@ class ProofTargets(unittest.TestCase):
             keep = distinct_branches(root, frames, np.ones(6, bool), [ext], protect_children=True)
             np.testing.assert_array_equal(keep, [False, False, False, False, True, False])
 
-    def test_invalid_weight_rejected_before_task_creation(self):
-        for value in ("true", "null", "-0.5", "NaN", "1e309", "bad"):
-            args = SimpleNamespace(action="train", rule="standard", key=None, title="", recipe="routes",
-                                   set=["optimalWeight=" + value])
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "optimalWeight"):
-                settings(args)
-
-    def test_sibling_settings_reject_unpaired_inputs(self):
-        for opt in ("siblingWeight=-1", "siblingWeight=true", "siblingWeight=NaN", "successorSamples=3",
-                    "batch=33", "batch=0"):
-            options = dict(siblingWeight="1", successors="standard/labels/a", successorSamples="4")
-            key, value = opt.split("=")
-            options[key] = value
-            args = SimpleNamespace(action="train", rule="standard", key=None, title="", recipe="routes",
-                                   set=[f"{k}={v}" for k, v in options.items()])
-            with self.subTest(option=opt), self.assertRaisesRegex(ValueError, "siblingWeight"):
-                settings(args)
-
-    def test_sibling_reference_requires_paired_samples(self):
-        args = SimpleNamespace(action="train", rule="standard", key=None, title="", recipe="routes",
-                               set=["siblingReference=standard/runs/routes-main-001"])
-        with self.assertRaisesRegex(ValueError, "siblingReference"):
-            settings(args)
-
     def test_analysis_uses_the_movers_score_and_terminal_result(self):
         # 分别由先手和后手落子。末行只能保和，模型高估了实际会输的一手。
         ends = np.full((3, 81), -1)
@@ -274,14 +276,6 @@ class ProofTargets(unittest.TestCase):
         cases["b"][1][1, 1] = 2
         with self.assertRaisesRegex(ValueError, "冲突"):
             merged_cases(cases)
-
-    def test_web_limits_must_be_valid_for_rating_settings(self):
-        for opt in ("webVisits=[1]", "webVisits=[0,0]", "webVisits=[3]", "webVisits=[16385]",
-                    "webVisits=[true]", "webVisits=[]", "workers=0", "workers=true", "children=false"):
-            args = SimpleNamespace(action="evaluate", rule="standard", key=None, title="", recipe=None,
-                                   set=["webVisits=[0,32]", opt])
-            with self.subTest(opt=opt), self.assertRaisesRegex(ValueError, "webVisits|workers|children"):
-                settings(args)
 
     def test_web_order_preserves_ties_and_rejects_bad_legal_sets(self):
         labels = np.array([[0, 1, 0, 3], [3, 0, 2, 0]])

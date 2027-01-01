@@ -25,7 +25,8 @@ template<int W> struct Norm {
 template<int W, int H> struct Matrix {
   static_assert(H % 16 == 0);
   float blocks[H/16][W][16];
-  void pack() {
+  // 每个模型只打包一次，按矩阵形状复用，避免为每种规则展开整套复制循环。
+  __attribute__((noinline, minsize)) void pack() {
     float original[W][H];
     __builtin_memcpy(original, blocks, sizeof(original));
     for (int b = 0; b < H/16; ++b) for (int k = 0; k < W; ++k)
@@ -69,16 +70,21 @@ template<int D> struct RouteLayer {
   float mixBias[D];
 };
 
-template<int D, int L, int Channels = 32> struct RouteModel {
-  float lines[8][9];
-  Matrix<Channels,D> project;
-  float bias[D];
-  RouteLayer<D> layers[L];
+// 规则只决定输入特征。相同宽度的指引网络复用逐层传播和两个输出头。
+template<int D> struct RouteHeads {
   Norm<4*D> valueNorm;
   float valueWeight[4*D][2*D], valueBias[2*D], wdl[2*D][3], offset[3];
   Norm<D> policyNorm;
   Matrix<D,D> hidden;
   float hiddenBias[D], score[D];
+};
+
+template<int D, int L, int Channels = 32> struct RouteModel {
+  float lines[8][9];
+  Matrix<Channels,D> project;
+  float bias[D];
+  RouteLayer<D> layers[L];
+  RouteHeads<D> heads;
 
   void pack() {
     project.pack();
@@ -88,7 +94,7 @@ template<int D, int L, int Channels = 32> struct RouteModel {
       p.send.pack();
       p.mix.pack();
     }
-    hidden.pack();
+    heads.hidden.pack();
   }
 };
 
@@ -96,6 +102,7 @@ static union {
   Model model;
   RouteModel<64,5> full;
   RouteModel<64,5,48> cross;
+  RouteModel<64,5,64> lead;
   RouteModel<48,4> light;
   RouteModel<64,5,72> standard;
   RouteModel<48,5,72> standardLight;
@@ -105,7 +112,8 @@ static_assert(sizeof(cross) == (207683 + 72) * 4);
 static_assert(sizeof(light) == (98547 + 72) * 4);
 static_assert(sizeof(standard) == (209219 + 72) * 4);
 static_assert(sizeof(standardLight) == (119283 + 72) * 4);
-enum Kernel { Graph, LocalFull, LocalLight, StandardFull, StandardLight, Cross };
+static_assert(sizeof(lead) == (208707 + 72) * 4);
+enum Kernel { Graph, LocalFull, LocalLight, StandardFull, StandardLight, Cross, Lead };
 static Kernel kernel;
 
 struct Edge { int source, dest, type; };
@@ -122,6 +130,7 @@ EXPORT(pack) void pack(int kind) {
   if (kernel == LocalFull) return full.pack();
   if (kernel == LocalLight) return light.pack();
   if (kernel == Cross) return cross.pack();
+  if (kernel == Lead) return lead.pack();
   if (kernel == StandardFull) return standard.pack();
   if (kernel == StandardLight) return standardLight.pack();
   for (auto &p : model.layers) {
@@ -308,12 +317,9 @@ static void heads(int n, float value, float policy, const int *cells, int size) 
 static float maxOf(float a, float b) { return a > b ? a : b; }
 
 template<int Channels>
-static void routeFeatures(float f[][Channels]) {
+static void lineFeatures(float f[][Channels], float *room, float (*made)[2] = nullptr) {
   constexpr bool cross = Channels == 48;
   constexpr int lines = cross ? 224 : 72;
-  float room[9]{}, gain[9]{}, block[9]{}, sum[9][2]{}, close[9]{}, reply[9]{};
-  const float *global = input[C+9+lines];
-  const float first = global[13], margin = __builtin_nearbyintf((global[34]-global[35])*lines);
   for (int i = 0; i < C; ++i) {
     auto &a = f[i];
     a[0] = input[i][8];
@@ -331,6 +337,10 @@ static void routeFeatures(float f[][Channels]) {
       me += a[0] != 0;
       other += a[1] != 0;
     }
+    if (made) {
+      auto &b = made[edge[0].source/9];
+      b[0] += me == 3; b[1] += other == 3;
+    }
     static constexpr int fields[4][4] = {{9,8,6}, {7,10}, {5}};
     const int j = fields[me][other];
     if (j) for (int k = 0; k < 6; k += 2) {
@@ -344,6 +354,20 @@ static void routeFeatures(float f[][Channels]) {
     auto &a = f[i];
     a[4] = b == target;
     a[5] *= a[2]; a[6] *= a[2];
+  }
+}
+
+template<int Channels>
+static void routeFeatures(float f[][Channels]) {
+  constexpr bool cross = Channels == 48;
+  constexpr int lines = cross ? 224 : 72;
+  float room[9]{}, gain[9]{}, block[9]{}, sum[9][2]{}, close[9]{}, reply[9]{};
+  lineFeatures(f, room);
+  const float *global = input[C+9+lines];
+  const float first = global[13], margin = __builtin_nearbyintf((global[34]-global[35])*lines);
+  for (int i = 0; i < C; ++i) {
+    const int b = i/9, target = edges[4*(i%9)+2].dest-C;
+    auto &a = f[i];
     a[11] = room[b]/9;
     const float left = room[target] - a[4]*a[2];
     a[12] = left/9;
@@ -375,6 +399,68 @@ static void routeFeatures(float f[][Channels]) {
       a[44] = end > 0; a[45] = end-a[44];
       a[46] = a[44] && diff < 0; a[47] = a[44] && !diff && first;
     }
+  }
+}
+
+// 连线数领先。头 11 项与计分规则相同，末尾两组分别描述本宫和目标宫。
+static void leadFeatures(float f[][64], const float (&lines)[8][9]) {
+  float room[9]{}, made[9][2]{}, board[9][14]{}, block[9]{}, other[9]{};
+  lineFeatures(f, room, made);
+  float score = 0, space = 0;
+  for (int b = 0; b < 9; ++b) {
+    auto &h = board[b];
+    __builtin_memcpy(h, input[C+b]+8, 3*sizeof(float));
+    h[3] = room[b]/9;
+    h[4] = made[b][0]; h[5] = made[b][1]; h[6] = h[4]-h[5]; h[13] = room[b] == 1;
+    space += room[b]; score += h[0]-h[1];
+    for (int i = 9*b; i < 9*b+9; ++i) {
+      auto &a = f[i];
+      a[17] = h[6]+a[5];
+      a[11] = (a[17] > 0) - h[0]; a[12] = h[1] - (a[17] < 0);
+      a[13] = (a[6] > h[6]) - h[1]; a[14] = h[0] - (a[6] < h[6]);
+      a[15] = a[11]+a[12]; a[16] = a[13]+a[14];
+      h[9] += a[11]; h[10] += a[13];
+      h[11] = maxOf(h[11], a[15]); h[12] = maxOf(h[12], a[16]);
+      block[b] = maxOf(block[b], a[6]);
+      if (!a[4]) other[b] = maxOf(other[b], a[6]);
+    }
+  }
+  // through[b][d] 是经过 b、可在 d 夺宫连线的威胁数。追平会拆线。
+  int through[9][9]{}, risk[9]{}, total = 0;
+  for (const auto &line : lines) {
+    int mine = 0, rival = 0, dest = -1;
+    for (int b = 0; b < 9; ++b) if (line[b]) {
+      mine += board[b][0] != 0;
+      rival += board[b][1] != 0;
+      if (board[b][10]) dest = b;
+    }
+    const bool threat = rival == 2 && dest >= 0;
+    total += threat;
+    for (int b = 0; b < 9; ++b) if (line[b]) {
+      board[b][7] += mine == 2;
+      board[b][8] += rival == 2;
+      if (threat) { through[b][dest]++; risk[b]++; }
+    }
+  }
+  for (int i = 0; i < C; ++i) {
+    const int b = i/9, c = i%9, d = edges[4*c+2].dest-C;
+    auto &a = f[i], &back = f[9*c+b];
+    const auto &h = board[b];
+    a[18] = space == 1 && a[2];
+    a[19] = (a[11] && h[7]) || (a[18] && score+a[15] > 0);
+    const float left = room[d]-a[4]*a[2];
+    a[20] = !left && a[2] && !a[18] && !a[19];
+    a[21] = left/9; a[22] = left == 1;
+    a[23] = a[4] ? other[d] : block[d];
+    const float delta = board[d][6]+a[4]*a[5];
+    a[24] = a[2] && !a[18] && !a[19] && !a[20] && delta >= 0 && a[23] > delta;
+    const bool cut = a[15] || (a[13] && h[10] == 1);
+    a[25] = a[24]*(through[d][d] - a[12]*through[b][d]) + a[20]*(total - cut*risk[b]);
+    a[26] = back[0]; a[27] = back[1]; a[28] = back[2];
+    a[29] = back[11]; a[30] = back[13]; a[31] = back[15];
+    a[32] = score/3; a[33] = input[170][13]; a[34] = input[170][38]; a[35] = space/81;
+    __builtin_memcpy(a+36, h, sizeof(h));
+    __builtin_memcpy(a+50, board[d], sizeof(h));
   }
 }
 
@@ -518,13 +604,11 @@ static void propagate(const RouteLayer<D> &p, float x[][D], float z[][D], float 
   for (int i = 0; i < C; ++i) for (int k = 0; k < D; ++k) x[i][k] += msg[i][k];
 }
 
-template<int D, int L, int Channels>
-static float *inferRoute(const RouteModel<D,L,Channels> &route, float value, float policy, int legalOnly) {
-  float f[C+1][Channels]{}, x[C+1][D], z[C+1][D]{}, msg[C+1][D];
-  if constexpr (Channels == 72) standardFeatures(f, route.lines);
-  else routeFeatures(f);
-  dense(C, f, route.project, route.bias, x);
-  for (const auto &p : route.layers) propagate(p, x, z, msg);
+template<int D>
+static float *runRoute(const RouteLayer<D> *layers, int depth, const RouteHeads<D> &route,
+                       float x[][D], float value, float policy, int legalOnly) {
+  float z[C+1][D]{}, msg[C+1][D];
+  for (int i = 0; i < depth; ++i) propagate(layers[i], x, z, msg);
   float summary[4*D]{}, v[2*D];
   int ids[C], count = 0, size = 0;
   for (int i = 0; i < C; ++i) {
@@ -568,10 +652,21 @@ static float *inferRoute(const RouteModel<D,L,Channels> &route, float value, flo
   return output;
 }
 
+template<int D, int L, int Channels>
+static float *inferRoute(const RouteModel<D,L,Channels> &route, float value, float policy, int legalOnly) {
+  float f[C+1][Channels]{}, x[C+1][D];
+  if constexpr (Channels == 72) standardFeatures(f, route.lines);
+  else if constexpr (Channels == 64) leadFeatures(f, route.lines);
+  else routeFeatures(f);
+  dense(C, f, route.project, route.bias, x);
+  return runRoute(route.layers, L, route.heads, x, value, policy, legalOnly);
+}
+
 EXPORT(infer) float *infer(int n, int e, float value, float policy, int legalOnly) {
   if (kernel == LocalFull) return inferRoute(full, value, policy, legalOnly);
   if (kernel == LocalLight) return inferRoute(light, value, policy, legalOnly);
   if (kernel == Cross) return inferRoute(cross, value, policy, legalOnly);
+  if (kernel == Lead) return inferRoute(lead, value, policy, legalOnly);
   if (kernel == StandardFull) return inferRoute(standard, value, policy, legalOnly);
   if (kernel == StandardLight) return inferRoute(standardLight, value, policy, legalOnly);
   int ids[C+10], size = 0;

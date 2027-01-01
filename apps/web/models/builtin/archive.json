@@ -1,0 +1,151 @@
+{
+  "models": [
+    {
+      "id": "routes-all-index-001",
+      "asset": "standard/models/routes-all-index-001",
+      "sha256": "70dac781016c3b6a7357442b2b24a652d841616bf740e60c6f62c748096fc497",
+      "replacement": "standard-dual-m11",
+      "reason": "保留标准规则候选模型的评测引用。"
+    },
+    {
+      "id": "routes-ema-index-001",
+      "asset": "standard/models/routes-ema-index-001",
+      "sha256": "400a4f2f63253ca6c42cdfc25d80e8a2d4e69e5868e07f281766cc33214ee1fb",
+      "replacement": "standard-dual-m11",
+      "reason": "保留标准规则候选模型的评测引用。"
+    },
+    {
+      "id": "routes-fullhard-index-001",
+      "asset": "standard/models/routes-fullhard-index-001",
+      "sha256": "b22b1fb25e2dc633aafd468068f8ce8c8e23b481d3be327bf2f689564a217bc5",
+      "replacement": "standard-dual-m11",
+      "reason": "保留标准规则候选模型的评测引用。"
+    },
+    {
+      "id": "routes-hard-index-001",
+      "asset": "standard/models/routes-hard-index-001",
+      "sha256": "881936633aa9fe8c900cded2a3af2205a9798d82f72aff10095e5589af28f100",
+      "replacement": "standard-dual-m11",
+      "reason": "保留标准规则候选模型的评测引用。"
+    },
+    {
+      "id": "routes-mid-index-001",
+      "asset": "standard/models/routes-mid-index-001",
+      "sha256": "91071434b963c9d69de1a52f1b629866a6cb84211e97443c2ea5a2fd0ff6f214",
+      "replacement": "standard-dual-m11",
+      "reason": "保留标准规则候选模型的评测引用。"
+    },
+    {
+      "id": "routes-sibling-index-001",
+      "asset": "standard/models/routes-sibling-index-001",
+      "sha256": "4df7c85f3afdbbb06ff61c263908744c65f6a3d990f2238b22a50190c2e1f86c",
+      "replacement": "standard-dual-m11",
+      "reason": "保留标准规则候选模型的评测引用。"
+    },
+    {
+      "id": "routes-value-index-001",
+      "asset": "standard/models/routes-value-index-001",
+      "sha256": "161a28e234c3d0653ef847fec61fa7425d6b3f80c90df7fd69b66dbba1ce8fd5",
+      "replacement": "standard-dual-m11",
+      "reason": "保留标准规则候选模型的评测引用。"
+    },
+    {
+      "id": "standard-dual-m10",
+      "asset": "standard/models/standard-dual-m10",
+      "sha256": "7064147f46a2834731efcde7b4f9e56448a53354b03c2d6df59d8bde81143f9a",
+      "replacement": "standard-dual-m11",
+      "reason": "保留难例筛选来源与 M11 对照。"
+    },
+    {
+      "id": "standard-dual-m5",
+      "asset": "standard/models/standard-dual-m5",
+      "sha256": "b282f79c7eba504e07c93e29d29cb9849152118c0b8e2eb824ed5ebe3db8288f",
+      "replacement": "standard-dual-m11",
+      "reason": "保留早期双头网络及评测对照。"
+    },
+    {
+      "id": "standard-dual-m6",
+      "asset": "standard/models/standard-dual-m6",
+      "sha256": "dccadf2ef05eef101f93901b10329f66cd84b95895ad0c8877490c10ad287bff",
+      "replacement": "standard-dual-m11",
+      "reason": "保留早期双头网络及评测对照。"
+    },
+    {
+      "id": "standard-dual-m8",
+      "asset": "standard/models/standard-dual-m8",
+      "sha256": "ba1fe7c40ca286892e3834f3c07111b019a29967bf47acc3670d91063cae3a04",
+      "replacement": "standard-dual-m11",
+      "reason": "保留早期双头网络及评测对照。"
+    },
+    {
+      "id": "standard-dual-m9-linear",
+      "asset": "standard/models/standard-dual-m9-linear",
+      "sha256": "057aed6234fa3ec3509fdd2457885cb14f7698293e85c4aea3b72d88fbbab46b",
+      "replacement": "standard-dual-m11",
+      "reason": "保留早期双头网络及评测对照。"
+    },
+    {
+      "id": "standard-dual-m9-uniform",
+      "asset": "standard/models/standard-dual-m9-uniform",
+      "sha256": "7117fdbf2ce0b556dced33120fbc6e2f41ffb82f78d8c95770f207af5c60d83f",
+      "replacement": "standard-dual-m11",
+      "reason": "保留早期双头网络及评测对照。"
+    },
+    {
+      "id": "standard-value-m1",
+      "asset": "standard/models/standard-value-m1",
+      "sha256": "041661069d792040b876d291614da75343df1328fb6fa94e20e4b76d560fbfe5",
+      "replacement": "standard-dual-m11",
+      "reason": "保留纯价值网络及历史棋局兼容性。"
+    },
+    {
+      "id": "standard-value-m3-base-12605",
+      "asset": "standard/models/standard-value-m3-base-12605",
+      "sha256": "ffb5249302a4ed2fb76c23c84f2cd1577fb8df98e10d7006763dc0d59b2d8ddc",
+      "replacement": "standard-dual-m11",
+      "reason": "保留纯价值网络及历史棋局兼容性。"
+    },
+    {
+      "id": "standard-value-m4",
+      "asset": "standard/models/standard-value-m4",
+      "sha256": "8559006e240b6f2fdfb50896d26def5736a37db0a320f0c4b69348842b2091a9",
+      "replacement": "standard-dual-m11",
+      "reason": "保留纯价值网络及历史棋局兼容性。"
+    },
+    {
+      "id": "scoring-dual-m5",
+      "asset": "local-lines/models/scoring-dual-m5",
+      "sha256": "e242fe5c298d4309d7301b45eebc92a0a8fc66619515c024f475780178c96d53",
+      "replacement": "scoring-dual-m6",
+      "reason": "保留早期双头网络及评测对照。"
+    },
+    {
+      "id": "scoring-dual-trial-play34-late",
+      "asset": "local-lines/models/scoring-dual-trial-play34-late",
+      "sha256": "3667121985dfc8be21304df0b9087632669a98e491b397e696060cc765052a0c",
+      "replacement": "scoring-dual-m6",
+      "reason": "保留宫内训练对照。"
+    },
+    {
+      "id": "scoring-dual-trial-wide34-late",
+      "asset": "local-lines/models/scoring-dual-trial-wide34-late",
+      "sha256": "fce16b1eec280cb4f4d42dd23bd6242d0c3615504504c829a1678e9641774465",
+      "replacement": "scoring-dual-m6",
+      "reason": "保留宫内训练对照。"
+    },
+    {
+      "id": "scoring-value-m3",
+      "asset": "local-lines/models/scoring-value-m3",
+      "sha256": "976b03ac55adf597cb61b87e64bb20ec8adab74a1dadb96c0267c3e54ce5e1ae",
+      "replacement": "scoring-dual-m6",
+      "reason": "保留纯价值网络及历史棋局兼容性。"
+    },
+    {
+      "id": "cross-lines-routes-raw-001",
+      "asset": "cross-lines/models/routes-raw-001",
+      "sha256": "627e5695d4257e73359e6eafc871f1f31385f91d8cf1f441240700be50ed7bf0",
+      "replacement": "cross-lines-selfplay-002",
+      "reason": "宫间自弈教师，保留用于复现。"
+    }
+  ]
+}

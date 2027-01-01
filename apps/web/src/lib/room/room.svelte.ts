@@ -1,8 +1,8 @@
-import { HOST, PLAYERS, PRIVATE_IP, ROOM_PATH, emptyPlaces, gameVoters, guestMayPause, positionOf, unpackRoom, type Member, type Proposal, type Command, type LanLink, type LanStatus, type RoomPacket, type RoomView, type Setup, type Ticket } from '../../../lan/protocol';
-import { isTrial, STORAGE_PREFIX, type Player, type Seat } from '@uttt/core';
+import { HOST, PLAYERS, PRIVATE_IP, ROOM_PATH, emptyPlaces, gameVoters, guestMayPause, positionOf, proposalIssue, type Member, type Proposal, type Command, type LanLink, type LanStatus, type RoomPacket, type RoomView, type Setup, type Ticket } from '../../../lan/protocol';
+import { isTrial, STORAGE_PREFIX, type Player } from '@uttt/core';
 import { browserStorage } from '../storage';
 import { params } from '../params.svelte';
-import { settingsEqual } from '../settings/format';
+import { nextView } from './sync';
 import { Talk } from './talk.svelte';
 
 const mode = document.querySelector<HTMLMetaElement>('meta[name="uttt-lan"]')?.content;
@@ -56,13 +56,6 @@ function message(error: unknown): string {
 
 const nicknameKey = STORAGE_PREFIX + 'name';
 const key = (code: string, origin: string): string => STORAGE_PREFIX + 'room:' + origin + ':' + code;
-
-function stableSeat(current: Seat, incoming: Seat): Seat {
-  if (current.kind === 'human' && incoming.kind === 'human') return current;
-  if (current.kind === 'ai' && incoming.kind === 'ai' && current.aiId === incoming.aiId &&
-      settingsEqual(current.settings, incoming.settings)) return current;
-  return incoming;
-}
 
 interface Events {
   receive(view: RoomView, previous: RoomView | null, restored: boolean): void;
@@ -150,7 +143,11 @@ export class RoomClient {
   }
 
   get canSubstitute(): boolean {
-    return !this.view || !this.waiting && !this.negotiating && (this.host || this.canPause);
+    return !this.view || !proposalIssue(this.view, this.id, 'substitute', false);
+  }
+
+  get canSwap(): boolean {
+    return !this.view || !proposalIssue(this.view, this.id, 'swap', false);
   }
 
   controls(player: Player): boolean {
@@ -267,37 +264,39 @@ export class RoomClient {
     void this.#listen(ticket, this.#watch.signal);
   }
 
-  #accept(packet: RoomPacket): void {
+  #accept(packet: RoomPacket): boolean {
     const previous = this.view;
-    if (previous && packet.version <= previous.version) return;
-    const view = unpackRoom(packet, previous);
-    if (previous && settingsEqual(previous.options, view.options)) view.options = previous.options;
-    if (packet.game && previous?.round === view.round) {
-      // 收到新步数时，保留没有变化的设置，避免冲掉正在输入的草稿。
-      const { archive } = view.game;
-      const { settings, seats } = previous.game.archive.config;
-      const x = stableSeat(seats[0], archive.config.seats[0]);
-      const o = stableSeat(seats[1], archive.config.seats[1]);
-      const config = { ...archive.config, settings, seats: x === seats[0] && o === seats[1] ? seats : [x, o] as const };
-      view.game = { ...view.game, archive: { ...archive, config } };
-    }
+    if (packet.code !== this.ticket?.code) return false;
+    const view = nextView(packet, previous);
+    if (!view) return false;
+    if (view === previous) return true;
     this.view = view;
     if (!view.options.allowVoice && previous?.options.allowVoice) this.talk.endVoice('房主已关闭语音。');
     this.#events.receive(view, previous, this.#restored);
     if (!previous) this.panel = !this.#restored;
     this.#restored = false;
+    return true;
+  }
+
+  async #receive(packet: RoomPacket, ticket: Ticket, signal: AbortSignal): Promise<void> {
+    if (this.#accept(packet)) return;
+    // 命令响应与长轮询可能交错。缺失对应棋谱时保留旧画面，重新取一次完整快照。
+    const full = await request<RoomPacket>({ action: 'watch', ...ticket, version: 0 }, signal, this.origin);
+    if (!signal.aborted && this.ticket === ticket && !this.#accept(full)) throw new Rejected('无法同步棋谱，请重新加入房间。');
   }
 
   async #listen(ticket: Ticket, signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
+        const known = this.offline ? null : this.view;
         const update = await request<RoomPacket | null>({
-          action: 'watch', ...ticket, version: this.view?.version ?? 0, revision: this.view?.revision,
+          action: 'watch', ...ticket, version: known?.version ?? 0,
+          revision: known?.revision, contentVersion: known?.contentVersion,
         }, signal, this.origin);
         if (signal.aborted) return;
         if (this.offline || !this.view) this.talk.connect(ticket, this.origin);
         this.offline = false;
-        if (update) this.#accept(update);
+        if (update) await this.#receive(update, ticket, signal);
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof Rejected) {
@@ -319,9 +318,12 @@ export class RoomClient {
     if ((command.action === 'sit' || command.action === 'swap' || 'branch' in command) &&
         params.banner?.kind === 'notice' && !params.banner.step) params.dismiss();
     try {
-      const update = await request<RoomPacket>({ action: 'act', ...ticket, revision: view.revision, command }, undefined, this.origin);
+      const update = await request<RoomPacket>({
+        action: 'act', ...ticket, revision: view.revision, contentVersion: view.contentVersion, command,
+      }, undefined, this.origin);
       if (this.ticket !== ticket) return false;
-      this.#accept(update);
+      await this.#receive(update, ticket, this.#watch!.signal);
+      if (this.ticket !== ticket) return false;
       if (command.action === 'rename') this.#remember(command.name);
       return true;
     } catch (error) {

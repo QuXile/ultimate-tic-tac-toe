@@ -41,7 +41,7 @@ export function reviewExample(): SavedGame {
 }
 
 // 内置示例与 bench:review 的模拟时钟都不表示棋手实际用时。真实棋谱仍由 saveArchive 保留 0 毫秒。
-export function saveUntimedExample<S>(game: Session<S>): SavedGame {
+export function saveUntimedExample(game: Session): SavedGame {
   const archive = game.frozenArchive();
   const levels = archive.levels.map(({ options }) => ({
     options: options.map(({ thinkingMs: _time, ...option }) => option),

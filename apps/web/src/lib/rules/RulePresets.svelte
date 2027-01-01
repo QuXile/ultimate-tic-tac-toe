@@ -17,6 +17,15 @@
   const saved = $derived(prefs.presets['rules'] ?? []);
   const current = $derived(invalid ? undefined : currentPreset([...BUILTIN_PRESETS, ...saved], changes));
   const canSave = $derived(!reading && !invalid && !current);
+  let browse: HTMLButtonElement;
+
+  function closeEditor(close: () => void) {
+    close();
+    // 保存后入口会收起，此时将焦点留在刚保存的预设上。
+    queueMicrotask(() => {
+      if (!canSave && document.activeElement === document.body) browse?.focus({ preventScroll: true });
+    });
+  }
 </script>
 
 {#snippet library(creating: boolean, close: () => void)}
@@ -30,9 +39,9 @@
 <div class="control">
   <SidePage title="规则预设库" icon="rules" width={760} library>
     {#snippet trigger(props)}
-      <button {...props} class="browse">
+      <button {...props} class="browse" bind:this={browse}>
         <Icon name="rules" size={16}/><span>规则预设</span>
-        {#key current?.id}<strong class="truncate" in:reveal>{current?.name ?? '自定义'}</strong>{/key}
+        {#key current?.id}<strong class="truncate" title={current?.name} in:reveal>{current?.name ?? '自定义'}</strong>{/key}
         <Icon name="chevronLeft" size={14}/>
       </button>
     {/snippet}
@@ -43,11 +52,15 @@
   {:else}
     <SidePage title="保存当前规则" icon="save" width={440} library clickOnly>
       {#snippet trigger(props)}
-        <button {...props} class="add" disabled={!canSave} title={invalid ? '请先修正规则' : current ? '已保存，可在预设库中查看' : '保存为新预设'}>
-          <Icon name="plus" size={15}/>保存预设
-        </button>
+        {#if canSave || props['aria-expanded']}
+          <button {...props} class="add" disabled={!canSave} title="保存为新预设">
+            <Icon name="plus" size={15}/>保存预设
+          </button>
+        {:else if !invalid}
+          <span class="tone-note">{live ? '修改用于新局' : '修改即时生效'}</span>
+        {/if}
       {/snippet}
-      {#snippet children(close)}{@render library(true, close)}{/snippet}
+      {#snippet children(close)}{@render library(true, () => closeEditor(close))}{/snippet}
     </SidePage>
   {/if}
 </div>
@@ -59,11 +72,9 @@
   .browse :global(svg:first-child) { color: var(--accent-strong); }
   .browse:focus-visible :global(svg:last-child) { transform: translateX(-3px); color: var(--accent-strong); }
   strong { margin-right: auto; font-weight: 600; color: var(--fg); }
-  .add { width: var(--value-w); justify-content: center; color: var(--accent-strong); gap: 5px; }
-  .add:disabled { color: var(--fg-2); }
+  .add { color: var(--accent-strong); gap: 5px; }
   @container (max-width: 364px) {
     button { font-size: 12px; padding-inline: 6px; gap: 5px; }
-    .add { width: auto; }
     .browse :global(svg:first-child) { display: none; }
   }
 </style>

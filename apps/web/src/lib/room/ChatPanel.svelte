@@ -121,14 +121,14 @@
       <button class="hangup" aria-label="退出语音" title="退出语音" onclick={() => talk.endVoice()}><Icon name="hangup" size={18}/></button>
     </div>
     {#if !canSpeak}
-      <details class="tip">
-        <summary>当前页面只能收听，如何开麦？</summary>
+      <p class="tip">
+        当前仅可收听。
         {#if window.isSecureContext}
-          请用支持麦克风的系统浏览器打开链接，并在系统中允许浏览器使用麦克风。
+          开麦请用系统浏览器，并允许使用麦克风。
         {:else}
-          手机请用系统浏览器打开设备信任的 HTTPS 邀请链接。电脑也可用 Windows 版粘贴当前链接加入。
+          开麦请用受信任的 HTTPS 链接，或在 Windows 版粘贴当前链接加入。
         {/if}
-      </details>
+      </p>
     {/if}
   {/if}
   <div class="messages">
@@ -137,8 +137,8 @@
       {#if !talk.lines.length}
         <div class="empty">
           <Icon name="chat" size={28}/>
-          <strong>{chat ? '和房间里的朋友打个招呼吧' : '房主已关闭文字聊天'}</strong>
-          <span>消息对全房间可见，关房后清空</span>
+          <strong>{chat ? '暂无消息' : '房主已关闭文字聊天'}</strong>
+          {#if chat}<span>全员可见 · 关房后清空</span>{/if}
         </div>
       {:else}
         <p class="tip">全员可见 · 最多保留 {HISTORY_LIMIT} 条 · 关房后清空</p>
@@ -179,7 +179,7 @@
   {#if chat}
     <form onsubmit={send}>
       <input type="text" aria-label="聊天消息" bind:this={input} bind:value={talk.draft} maxlength={MESSAGE_LIMIT}
-        enterkeyhint="send" autocomplete="off" placeholder="发消息给房间里的所有人" />
+        enterkeyhint="send" autocomplete="off" placeholder="发给所有人" />
       {#if talk.draft.length > MESSAGE_LIMIT - 30}
         <small class="num">{MESSAGE_LIMIT - talk.draft.length}</small>
       {/if}
@@ -207,7 +207,6 @@
   .join:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
   .off, .tip, .author { color: var(--fg-3); font-size: 12px; }
   .tip { margin: 0; text-align: center; padding: 8px 14px; }
-  summary { cursor: pointer; color: var(--accent-strong); }
   .close { margin-right: -6px; }
   .roster {
     position: absolute; z-index: 1; inset: 49px 10px auto; max-height: 65%; padding: 12px; flex-wrap: wrap;
@@ -239,7 +238,7 @@
   .unread, .call, .status { animation: menu-in var(--dur) var(--settle); }
   .unread { --enter-from: 4px; }
   .stone { width: 14px; }
-  bdi { color: var(--fg-2); font-weight: 600; }
+  bdi { min-width: 0; overflow-wrap: anywhere; color: var(--fg-2); font-weight: 600; }
   article p { max-width: 88%; overflow-wrap: anywhere; padding: 7px 11px; margin: 0; font-size: 14px; background: var(--surface-2); border-radius: 2px var(--r-md) var(--r-md); }
   .mine p { background: var(--accent-soft); border-radius: var(--r-md) 2px var(--r-md) var(--r-md); }
   .unread { position: absolute; bottom: 8px; right: 16px; padding-inline: 10px; background: var(--surface); box-shadow: var(--shadow-2); color: var(--accent-strong); border: 1px solid var(--line); }

@@ -6,8 +6,8 @@ import { now, Reply, search } from '../wasm';
 import { requireCurrent } from '../util';
 import type { MinimaxConfig } from './settings';
 
-export function minimaxSearch<S extends Position>(
-  rule: Rule<S>, state: S, player: Player, config: MinimaxConfig, rng: Rng,
+export function minimaxSearch(
+  rule: Rule, state: Position, player: Player, config: MinimaxConfig, rng: Rng,
   onReport?: (report: MinimaxSearchReport) => void,
 ): Move {
   requireCurrent(rule, state, player);

@@ -21,7 +21,7 @@
 <div class="guide">
   <div>
     <h3>{routing && routing !== 'same' ? routingName(routing) : '落在哪一格，对方就去哪一宫'}</h3>
-    <p>点击左图中的格子，虚线框会标出对方的目标宫。{note('unavailable')}</p>
+    <p>左图选格，右图标出对方的目标宫。{note('unavailable')}</p>
   </div>
   {#key game.config.settings}
     <RouteMap {grid} {routing} {example}/>
@@ -29,7 +29,7 @@
   <div class="goal">
     <h3>如何获胜</h3>
     <p>宫内连成 {grid.k} 子算一条线。{note('ownership')}</p>
-    {#if goals.crossK}<p>宫间连线需要连成 {goals.crossK} 子，且跨过至少一道宫界。</p>{/if}
+    {#if goals.crossK}<p>宫间连线需跨过宫界，连成 {goals.crossK} 子。</p>{/if}
     {#if !goals.winMacro && (goals.macroWeight || goals.ranking.includes('macro'))}
       <p>全盘连宫要求同一方的 {goals.macroK} 个宫连成一线。</p>
     {/if}
@@ -48,14 +48,9 @@
 <style>
   .guide {
     margin-left: var(--panel-x); width: calc(100cqi - var(--panel-x) * 2); padding-bottom: var(--panel-y);
-    display: grid; align-content: start; gap: clamp(14px, 2vh, 24px);
+    display: grid; align-content: start; gap: 12px;
   }
   h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
-  p { color: var(--fg-2); margin: 6px 0 0; line-height: 1.7; }
-  .goal { padding-top: 16px; border-top: 1px solid var(--line); }
-  @media (max-height: 810px), (max-width: 1100px) {
-    .guide { gap: 12px; }
-    .goal { padding-top: 12px; }
-    p { margin-top: 4px; }
-  }
+  p { color: var(--fg-2); margin: 4px 0 0; line-height: 1.6; }
+  .goal { padding-top: 12px; border-top: 1px solid var(--line); }
 </style>

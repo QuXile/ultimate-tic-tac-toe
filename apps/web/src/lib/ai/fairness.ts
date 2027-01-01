@@ -1,5 +1,5 @@
 import {
-  ANY_OPENING, addTally, cellIndex, emptyTally, fairnessRates, randomUint32,
+  addTally, cellIndex, emptyTally, fairnessRates, randomUint32,
   type AnyRule, type EstimateHandle, type EstimateHost, type FairnessTally, type ModelPrediction,
   type Move, type Settings, type WinRateBudget, type WinRateEstimate,
 } from '@uttt/core';
@@ -116,10 +116,9 @@ class Analysis {
 
   constructor(private readonly kind: 'fairness' | 'heatmap') {}
 
-  watch(rule: AnyRule, draft: Settings, budget: WinRateBudget, goal: number, active = true,
+  watch(rule: AnyRule, settings: Settings, budget: WinRateBudget, goal: number, active = true,
       waitFor?: (elapsed: number) => string): void {
     const map = this.kind === 'heatmap';
-    const settings = map ? { ...draft, ...ANY_OPENING } : draft;
     const values = rule.settings().map(d => d.visibleWhen?.(settings) === false ? d.default : settings[d.key] ?? d.default);
     const key = JSON.stringify([rule.meta.id, rule.meta.version, values, budget]);
     const cached = this.#cache.get(key);

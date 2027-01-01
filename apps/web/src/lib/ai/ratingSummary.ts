@@ -1,21 +1,18 @@
 import type { Assessment, Player, Settings } from '@uttt/core';
 import { lossText, points } from '../match/ratingText';
-import { aiGrades, aiMark, specialMarks, tempoMark, type AiMark, resultKinds, solved, type Solved } from '../match/marks';
+import { aiGrades, specialMarks, type AiMark, resultKinds, stepReading, type Solved, type StepReading } from '../match/marks';
 
 type Sample = { low: number; high: number; step: number };
 export type StatMark = AiMark | Solved | NonNullable<Assessment['tempo']>;
 
 // 统计和定位按实着拥有的全部证据分类，不受棋谱单标、双标或可用宽度影响。
-export function recordMarks(value: Assessment, step: number, record: (key: StatMark, step: number) => void, settings?: Settings) {
-  if (value.ai) {
-    record(value.ai.grade, step);
+export function recordMarks({ base, grade, result, tempo }: StepReading, step: number, record: (key: StatMark, step: number) => void) {
+  if (base) {
+    record(base, step);
     // 特殊首选仍计入首选，五档合计等于实际计分步数。
-    const special = aiMark(value);
-    if (special && special !== value.ai.grade) record(special, step);
+    if (grade && grade !== base) record(grade, step);
   }
-  const result = solved(value.actual);
   if (result) record(result, step);
-  const tempo = tempoMark(value, settings);
   if (tempo) record(tempo, step);
 }
 
@@ -48,12 +45,10 @@ export function ratingSummary(entries: readonly (Assessment | undefined)[], rows
     if (!value || rows[i]?.player !== player) continue;
     last = i + 1;
     analyzed++;
-    recordMarks(value, last, record, settings);
-    if (value.ai) ai.push({ low: value.ai.loss, high: value.ai.loss, step: last });
-    if (value.loss !== null) {
-      const { low, high } = typeof value.loss === 'number' ? { low: value.loss, high: value.loss } : value.loss;
-      proof.push({ low, high, step: last });
-    }
+    const reading = stepReading(value, settings);
+    recordMarks(reading, last, record);
+    if (reading.aiLoss) ai.push({ ...reading.aiLoss, step: last });
+    if (reading.proofLoss) proof.push({ ...reading.proofLoss, step: last });
   }
   const counts = (grade: AiMark) => ({ grade, count: marks.get(grade)!.count });
   const grades = aiGrades.filter(key => marks.has(key)).map(counts);

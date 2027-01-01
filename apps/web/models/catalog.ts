@@ -7,6 +7,8 @@ export interface Model extends ModelSupport {
   network?: { arch: string; encoding: string; width: number; depth: number };
   sha256?: string;
   asset?: string;
+  archiveReason?: string;
+  replacement?: string;
   local?: boolean;
   bytes?: number;
   parameters?: number;

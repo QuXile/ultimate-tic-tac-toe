@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { gameRule as rule } from '../rules';
 import { scoring } from '../test/game';
 import { refineAnalysis } from '../review';
@@ -10,6 +10,11 @@ const ruleId = rule.meta.id;
 const settings = scoring;
 const state = rule.create(settings);
 const moves = rule.legal(state, rule.grid(settings));
+const rating = {
+  method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
+  proofNodes: 1_000, share: 0, stepMs: 0, totalMs: 0,
+} as const;
+const seed = { id: moves[0]!.board * state.grid.cells + moves[0]!.cell, low: 0, high: 1 };
 const search = { state, player: state.current, settings: { budget: 'time', timeLimitMs: 100, noteInfo: true }, aiId: 'dual' };
 
 function local(load?: Parameters<typeof runSearchWorker>[1]) {
@@ -32,22 +37,46 @@ function local(load?: Parameters<typeof runSearchWorker>[1]) {
   return { ruleId, createChannel, channels };
 }
 
+function review(config = settings) {
+  const env = local();
+  const host = new WorkerRatingHost(env, config);
+  onTestFinished(() => host.dispose());
+  return { host, channels: env.channels };
+}
+
+// 让 Wasm 检查几次截止时刻再中断。繁忙时 5 毫秒的实际预算可能在首节点之前就已耗尽。
+async function startTrail(host: WorkerRatingHost) {
+  let tick = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => ++tick);
+  try {
+    const proof = await host.extend(state, seed, 'steps', 10);
+    expect(proof?.nodes).toBeGreaterThan(0);
+    expect(proof?.timedOut).toBe(true);
+  } finally { clock.mockRestore(); }
+}
+
 it('房间换用同一线程时隔离棋手搜索树，关闭旧房间不影响新用户', async () => {
+  // 空盘的对称首步只模拟一次。固定两手后的局面和随机源，让两组遇到同一棵可复用的子树。
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.25);
+  onTestFinished(() => random.mockRestore());
   const env = local();
   const pool = new AIWorkerPool(1, env.createChannel);
   const one = pool.host(ruleId), two = pool.host(ruleId);
-  const options = { ...search, aiId: 'mcts', settings: { budget: 'work', iterations: 16384, noteInfo: true } };
   const reply = (s: typeof state, m: typeof moves[number]) => {
     const other = rule.apply(s, s.grid, m);
     return rule.apply(other, s.grid, rule.legal(other, s.grid)[0]!);
   };
-  const after = reply(state, (await one.request(options).result)!);
-  const next = two.request({ ...options, state: after });
+  const options = { ...search, state: reply(state, moves[0]!), aiId: 'mcts',
+    settings: { budget: 'work', iterations: 4096, noteInfo: true } };
+  const moved = await one.request(options).result;
+  const continuation = { ...options, state: reply(options.state, moved!) };
+  const next = two.request(continuation);
   one.dispose();
   expect(env.channels).toHaveLength(1);
-  const moved = await next.result;
+  expect(rule.legal(continuation.state, state.grid)).toContainEqual(await next.result);
   expect(next.note).not.toContain('沿用');
-  const same = two.request({ ...options, state: reply(after, moved!) });
+  expect(await two.request(options).result).toEqual(moved);
+  const same = two.request(continuation);
   await same.result;
   expect(same.note).toContain('沿用');
   two.dispose();
@@ -55,19 +84,13 @@ it('房间换用同一线程时隔离棋手搜索树，关闭旧房间不影响�
 });
 
 it('串行初评即使先解出全部结果，AI 仍完成自己的估算', async () => {
-  const env = local();
   const config = { ...settings, limit: 2, rows: 2, cols: 2 };
-  const host = new WorkerRatingHost(env, config);
-  try {
-    const initial = rule.create(config);
-    const result = await host.analyze(initial, {
-      method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
-      proofNodes: 10_000, share: 1, stepMs: 0, totalMs: 0,
-    }, 0);
-    expect(result.proved).toBe(result.choices.length);
-    expect(result.units).toBeGreaterThan(0);
-    expect(result.choices.every(c => c.second !== undefined)).toBe(true);
-  } finally { host.dispose(); }
+  const { host } = review(config);
+  const initial = rule.create(config);
+  const result = await host.analyze(initial, { ...rating, proofNodes: 10_000, share: 1 }, 0);
+  expect(result.proved).toBe(result.choices.length);
+  expect(result.units).toBeGreaterThan(0);
+  expect(result.choices.every(c => c.second !== undefined)).toBe(true);
 });
 
 it('等候线程时被取消的房间不会收到别人的回包，也不会堵住后续房间', async () => {
@@ -119,10 +142,7 @@ it('换座后，已取消的搜索不能把走法或备注交给下一手', asyn
 it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交半步结果', async () => {
   const env = local();
   const host = new WorkerRatingHost(env, settings);
-  const options = {
-    method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
-    proofNodes: 1_000, share: 0, stepMs: 0, totalMs: 0,
-  } as const;
+  const options = rating;
   await host.prepare(options, true);
   const activity: boolean[] = [];
   const onEstimating = (active: boolean) => activity.push(active);
@@ -158,73 +178,59 @@ it('评级并行与顺序求解覆盖相同的合法落点，取消不能提交�
 
 it('评级仅在通道冷启动时预热，空闲回收后在下一手计时前重建', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const env = local(), host = new WorkerRatingHost(env, settings);
-  const options = {
-    method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
-    proofNodes: 1_000, share: 0, stepMs: 50, totalMs: 0,
-  } as const;
-  try {
-    await host.prepare(options);
-    const seed = { id: moves[0]!.board * state.grid.cells + moves[0]!.cell, low: 0, high: 1 };
-    await host.extend(state, seed, 'steps', 10);
-    const sends = env.channels.map(channel => vi.spyOn(channel, 'send'));
-    await host.prepare(options);
-    for (const send of sends) expect(send).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(60_000);
-    expect(env.channels).toHaveLength(0);
-    await host.prepare({ ...options, proofNodes: 0 });
-    expect(env.channels).toHaveLength(1);
-    await host.prepare(options);
-    expect(env.channels).toHaveLength(2);
-    const next = vi.spyOn(env.channels[1]!, 'send');
-    const mirror = state.grid.cells ** 2 - 1 - seed.id;
-    const resumed = await host.extend(state, { ...seed, id: mirror }, 'steps', 5);
-    expect(resumed?.bounds[mirror]).toBeDefined();
-    expect(next.mock.calls[0]?.[0]).toMatchObject({ request: { candidate: { trail: expect.any(Uint8Array) } } });
-  } finally {
-    host.dispose();
-    vi.useRealTimers();
-  }
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { host, channels } = review();
+  const options = { ...rating, stepMs: 50 };
+  await host.prepare(options);
+  await startTrail(host);
+  const sends = channels.map(channel => vi.spyOn(channel, 'send'));
+  await host.prepare(options);
+  for (const send of sends) expect(send).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(60_000);
+  expect(channels).toHaveLength(0);
+  await host.prepare({ ...options, proofNodes: 0 });
+  expect(channels).toHaveLength(1);
+  await host.prepare(options);
+  expect(channels).toHaveLength(2);
+  const next = vi.spyOn(channels[1]!, 'send');
+  const mirror = state.grid.cells ** 2 - 1 - seed.id;
+  const resumed = await host.extend(state, { ...seed, id: mirror }, 'steps', 5);
+  expect(resumed?.bounds[mirror]).toBeDefined();
+  expect(next.mock.calls[0]?.[0]).toMatchObject({ request: { candidate: { trail: expect.any(Uint8Array) } } });
 });
 
 it.each([true, false])('暂停后沿用已保存的求解路径，取消的串行初评不再启动估算，共享内存 %s', async shared => {
   vi.stubGlobal('crossOriginIsolated', shared);
-  const env = local(), host = new WorkerRatingHost(env, settings);
-  const options = {
-    method: { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
-    proofNodes: 1_000, share: .5, stepMs: 50, totalMs: 0,
-  } as const;
-  try {
-    const seed = { id: moves[0]!.board * state.grid.cells + moves[0]!.cell, low: 0, high: 1 };
-    await host.extend(state, seed, 'steps', 5);
-    const solver = env.channels[0];
-    const old = host.analyze(state, options, 50);
-    host.cancel();
-    await expect(old).rejects.toThrow('已取消');
-    await host.prepare(options, true);
-    expect(env.channels).toHaveLength(1);
-    expect(env.channels[0] === solver).toBe(shared);
-    const send = vi.spyOn(env.channels[0]!, 'send');
-    await host.extend(state, seed, 'steps', 5);
-    expect(send.mock.calls[0]?.[0]).toMatchObject({ request: { candidate: { trail: expect.any(Uint8Array) } } });
-    const result = await host.analyze(state, options, 0);
-    expect(result.proofStop).toBe('nodes');
-    expect(result.estimateMs).toBeGreaterThanOrEqual(0);
-    expect(result.proofMs).toBeGreaterThanOrEqual(0);
-  } finally {
-    host.dispose();
-    vi.unstubAllGlobals();
-  }
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const { host, channels } = review();
+  const options = { ...rating, share: .5, stepMs: 50 };
+  await startTrail(host);
+  // 下一次续算连首个节点都来不及展开时，也要保留上次的路径。
+  expect((await host.extend(state, seed, 'steps', 0))?.nodes).toBe(0);
+  const solver = channels[0];
+  const old = host.analyze(state, options, 50);
+  host.cancel();
+  await expect(old).rejects.toThrow('已取消');
+  await host.prepare(options, true);
+  expect(channels).toHaveLength(1);
+  expect(channels[0] === solver).toBe(shared);
+  const send = vi.spyOn(channels[0]!, 'send');
+  await host.extend(state, seed, 'steps', 5);
+  expect(send.mock.calls[0]?.[0]).toMatchObject({ request: { candidate: { trail: expect.any(Uint8Array) } } });
+  const result = await host.analyze(state, options, 0);
+  expect(result.proofStop).toBe('nodes');
+  expect(result.estimateMs).toBeGreaterThanOrEqual(0);
+  expect(result.proofMs).toBeGreaterThanOrEqual(0);
 });
 
 it('空闲复查只发布同强度的整轮估计，保留初看、求解证据与初评用时，前台可中断', async () => {
   const host = new WorkerRatingHost(local(async () => async ({ cells }) =>
     ({ wdl: Float32Array.of(0, .1, .2), policy: new Float32Array(cells.length) })), settings);
   for (const method of [
-    { engine: 'mcts', strategy: 'auto', iterations: 256, weakIterations: 32 },
+    rating.method,
     { engine: 'gnn', model: 'test', visits: 4, symmetric: true, exploration: 1 },
   ] as const) {
-    const options = { method, proofNodes: 0, share: 0, stepMs: 0, totalMs: 0 };
+    const options = { ...rating, method, proofNodes: 0 };
     const first = await host.analyze(state, options, 0);
     const bounds: [number, number, number][] = [];
     bounds[first.choices[0]!.id] = [.5,.5,20];

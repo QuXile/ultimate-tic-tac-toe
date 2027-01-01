@@ -42,9 +42,8 @@ interface MctsOptions {
   readonly now?: () => number;
 }
 
-export function mctsSearch<S>(rule: Rule<S>, state: S, options: MctsOptions) {
-  const s = state as Position;
-  if (rule.outcome(state, s.grid)) throw new Error('对局已结束，无法搜索。');
+export function mctsSearch(rule: Rule, s: Position, options: MctsOptions) {
+  if (rule.outcome(s, s.grid)) throw new Error('对局已结束，无法搜索。');
   const time = options.now ?? now;
   const start = time();
   const limit = options.timeLimitMs ?? 0;
@@ -65,7 +64,7 @@ export function resolveMctsBudget(settings: Settings, limit = countLimit()) {
   return { iterations: amount, timeLimitMs };
 }
 
-export function mctsAi<S>(rule: Rule<S>): AIFactory {
+export function mctsAi(rule: Rule): AIFactory {
   const limit = countLimit();
   const defs = [strategySetting('mcts'), ...searchSettings('模拟次数', { ...limit, type: 'int', label: '每步模拟次数',
     description: '增加次数会占用更多时间和内存。' }), ...tuning];
@@ -82,8 +81,7 @@ export function mctsAi<S>(rule: Rule<S>): AIFactory {
       const note = readNoteInfo(settings) ? context?.note : undefined;
 
       return {
-        selectMove(state: unknown, player: Player): Move {
-          const s = state as S;
+        selectMove(s: Position, player: Player): Move {
           requireCurrent(rule, s, player);
           const result = mctsSearch(rule, s, {
             iterations, strategy: settings['strategy'],

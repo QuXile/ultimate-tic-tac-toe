@@ -85,7 +85,7 @@
 
 <div class="branch num">
   <div class="scope">
-    <strong>分支 {game.branchName} · 统计至第 {step} 步</strong>
+    <strong>分支 {game.branchName} · 截至第 {step} 步</strong>
     <span>已分析 {covered} / {step} 步</span>
     <span>实着结果已证 {proved} 步</span>
   </div>
@@ -121,7 +121,7 @@
         <tbody>
           <tr class="section"><td>{sides[0].ai.count} 步</td><th scope="row">AI 评级</th><td>{sides[1].ai.count} 步</td></tr>
           {#each aiGrades as grade}
-            {@render distribution(grade, aiLabel(grade), false)}
+            {#if sides.some(s => s.marks.has(grade))}{@render distribution(grade, aiLabel(grade), false)}{/if}
           {/each}
           {#each specialMarks as grade}
             {#if sides.some(s => s.marks.has(grade))}{@render distribution(grade, aiLabel(grade), false, true)}{/if}
@@ -134,7 +134,7 @@
           <tr class="section"><td>含界限 {sides[0].solvedCount} 步</td><th scope="row">求解结果</th><td>含界限 {sides[1].solvedCount} 步</td></tr>
           {#if sides.some(s => s.solvedCount)}
             {#each resultKinds as result}
-              {@render distribution(result, resultNames[result], true)}
+              {#if sides.some(s => s.marks.has(result))}{@render distribution(result, resultNames[result], true)}{/if}
             {/each}
             {#if sides.some(s => s.fastest)}{@render distribution('fastest', '最快胜', true, true)}{/if}
             {#if sides.some(s => s.longest)}{@render distribution('longest', '最长抵抗', true, true)}{/if}
@@ -144,7 +144,7 @@
       {/if}
     </table>
     {#if hasAi || hasProof}
-      <p>点击次数可逐一回看该方的对应着法。AI 和求解损失分别统计，平均值保留已证范围。</p>
+      <p>点击次数可回看对应着法。</p>
     {:else}
       <p>暂无可比较的估分或求解结果。</p>
     {/if}

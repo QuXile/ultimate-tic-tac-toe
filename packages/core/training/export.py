@@ -1,5 +1,4 @@
 import json
-import re
 import shutil
 
 import numpy as np
@@ -8,6 +7,8 @@ import onnxruntime as ort
 import torch
 
 from weights import layouts
+from graph_spec import GRAPH, check_network
+from validation import export_identifier
 from workspace import PROJECT, check, folder, manifest, read, sha, write
 
 
@@ -36,7 +37,10 @@ def parity(file, web, data):
         raise ValueError("导出模型未保留图输入")
     paths = read(data.path / "paths.json")
     maps = read(data.path / "d4.json")
-    rows = data.table("val")[:512]
+    symmetry = GRAPH["symmetry"]
+    if len(maps) != symmetry["transforms"]:
+        raise ValueError("对称映射不完整")
+    rows = data.table("val")[:symmetry["samples"]]
     originals, rotated = [], []
     errors = []
     for i, x in enumerate(data.nodes("val", np.arange(len(rows))).cpu()):
@@ -46,7 +50,7 @@ def parity(file, web, data):
         errors.append([abs(a.numpy() - b).max() for a, b in zip(prediction, outputs, strict=True)])
         game, ply = rows[i, 3:5]
         moves = paths[game][:ply]
-        m = maps[i % 7 + 1]
+        m = maps[i % (len(maps) - 1) + 1]
         probs = prediction[0].softmax(0).tolist()
         original = dict(moves=moves, probs=probs)
         rotation = dict(moves=[m[a] for a in moves], probs=probs)
@@ -64,29 +68,24 @@ def parity(file, web, data):
 
 def export(job, data, net, details):
     path, cfg = folder(job["id"]), job["config"]
-    model = cfg.get("identifier", data.rule + "-" + path.name)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", model):
-        raise ValueError("请用 identifier 指定模型名，小写字母、数字、短横线或下划线")
+    model = export_identifier(data.rule, path.name, cfg)
     job["network"] = spec = manifest(cfg["model"])["network"]
     dest = path / "export"
     dest.mkdir()
     file = dest / (model + ".onnx")
     web = Web(net.cpu().eval(), details["temperature"])
     inputs = dict(nodes=data.template.cpu(), edges=data.edges.cpu())
-    names = ["wdl"]
+    contract = check_network(data.rule, spec)
     axes = {"nodes": {0: "N"}, "edges": {0: "E"}}
     if spec["heads"] == "dual":
         inputs["cells"] = data.cells.cpu()
-        names.append("policy")
         axes.update(cells={0: "C"}, policy={0: "C"})
     torch.onnx.export(web, tuple(inputs.values()), file, dynamo=False, opset_version=18,
-                      input_names=list(inputs), output_names=names, dynamic_axes=axes)
+                      input_names=contract["inputs"], output_names=contract["outputs"], dynamic_axes=axes)
     onnx.checker.check_model(str(file))
     result = parity(file, web, data)
     cfg.update(checkpoint=cfg["model"], weights=details["sha256"], onnx="export/"+file.name)
-    preset = data.info["plan"]["rule"]
-    if preset == "scoring-uttt":
-        preset = "scoring-default"
+    preset = GRAPH["rules"][data.rule]["preset"]
     t = details["temperature"]
     info = f'价值温度 {t["value"]:.4f}'
     if spec["heads"] == "dual":
@@ -105,7 +104,7 @@ def export(job, data, net, details):
     if index:
         write(path / "layout.json", index)
         result["layoutSha256"] = sha(path / "layout.json")
-    write(dest / "manifest.json", {"graph": 1, "models": [entry]})
+    write(dest / "manifest.json", {"graph": GRAPH["version"], "models": [entry]})
     write(path / "metrics.json", dict(details, **result))
     return dict(result, model=model, sha256=entry["sha256"])
 
@@ -118,15 +117,26 @@ def promote(key):
     dest = PROJECT / "apps/web/models/builtin"
     table = read(dest / "manifest.json")
     entry, = read(src / "manifest.json")["models"]
+    if (entry.get("asset") != key or entry.get("sha256") != asset["result"]["sha256"] or
+            entry["id"] != export_identifier(key.split("/")[0], folder(key).name, asset["config"])):
+        raise ValueError("候选清单与导出记录不符")
     target = dest / (entry["id"] + ".onnx")
     if target.exists() or any(m["id"] == entry["id"] for m in table["models"]):
         raise ValueError("同名模型已存在，请使用新标识")
     table["models"].append(entry)
-    shutil.copyfile(src / target.name, target)
+    layout_file = dest / "layout.json"
+    previous = layout_file.read_bytes().decode("utf-8")
+    output = target.open("xb")
     try:
+        with output, (src / target.name).open("rb") as source:
+            shutil.copyfileobj(source, output)
         index = layouts(dest, table["models"])
-        write(dest / "layout.json", json.dumps(index, separators=(",", ":")) + "\n")
-        write(dest / "manifest.json", table)
+        write(layout_file, json.dumps(index, separators=(",", ":")) + "\n")
+        try:
+            write(dest / "manifest.json", table)
+        except BaseException:
+            write(layout_file, previous)
+            raise
     except BaseException:
         target.unlink()
         raise

@@ -74,6 +74,47 @@ function cases(b) {
         }
       });
     }
+    if (size === 5) {
+      const snap = session.snapshot();
+      const at = snap.archive.cursor - 12;
+      const branch = snap.archive.branch;
+      const state = b.position(rule, snap.archive, grid, at);
+      const next = b.optionOn(snap.archive, branch, at).move;
+      const move = rule.legal(state, grid).find(m => b.encodeMove(m) !== next);
+      if (!move || !session.forkMove(move, branch, at).ok) throw Error('无法创建图表对照分支');
+      const side = session.snapshot();
+      const main = { ...side, archive: { ...side.archive, branch, cursor: snap.archive.cursor } };
+      tests.set(`长分支图表 ${snap.archive.cursor} / ${at + 1} 步往返 20 次`, () => {
+        for (let i = 0; i < 20; i++) {
+          b.chartView(main, rule, [], []);
+          b.chartView(side, rule, [], []);
+        }
+      });
+      let raw = null, writes = 0;
+      const sync = new b.SaveSync({
+        getItem: () => raw,
+        setItem: (_, text) => { raw = text; writes++; },
+      }, () => { throw Error('单标签不应产生冲突'); });
+      const row = b.saveRow(side.archive, rule, 'sample', 0, 1);
+      const list = sync.write(b.addSave(sync.read(), row));
+      for (let i = 0; i < 20; i++) sync.write(list);
+      console.log('写入分支存档并重复提交 20 次，实际写入', writes, '次，每次', Buffer.byteLength(raw), '字节');
+      session.switchBranch(branch);
+    }
+    const length = session.snapshot().archive.cursor;
+    for (let i = 1; i < length; i += 11) session.setNote(i, '备注 ' + i);
+    const frames = Array.from({ length: length + 1 }, (_, step) => {
+      session.jumpTo(step);
+      return { ...session.snapshot(), showAhead: !!(step % 2) };
+    });
+    tests.set(`带备注棋谱和棋盘 ${size}×${size} 共 ${length} 步 / 翻步 800 次`, () => {
+      for (let i = 0; i < 800; i++) {
+        const snap = { ...frames[i % frames.length] };
+        b.historyRows(snap);
+        b.boardCells(snap);
+        b.boardsOf(snap);
+      }
+    });
     session.dispose();
   }
   return tests;
@@ -84,7 +125,11 @@ const probes = `
   export { estimateWinRateMcts } from './packages/core/src/winRate'
   export { mctsSearch, MCTS_TUNING_DEFAULTS } from './packages/core/src/ai/mcts'
   export * as wasm from './packages/core/src/ai/wasm'
-  export { boardCells, boardsOf } from './apps/web/src/lib/decide'
+  export { boardCells, boardsOf, historyRows } from './apps/web/src/lib/decide'
+  export { addSave, saveRow, position, optionOn } from '@uttt/core'
+  export { encodeMove } from './packages/core/src/grid'
+  export { chartView } from './apps/web/src/lib/chart/view'
+  export { SaveSync } from './apps/web/src/lib/saves/saveSync'
 `;
 const builds = [];
 for (const path of [process.argv[2], '.'].filter(Boolean)) builds.push({ path, engine: await load(path, probes) });

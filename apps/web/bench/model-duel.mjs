@@ -6,13 +6,13 @@ import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { build } from 'esbuild';
 import { benchmarkLayouts, modelSource } from './engine.mjs';
 import { searchDefines } from '@uttt/core/wasm';
-import { arenaRules } from '../../../packages/core/training/arena.mjs';
+import { arenaRules, pairedScores } from '../../../packages/core/training/arena.mjs';
 import { pool, workerCount } from '../../../packages/core/training/reference.mjs';
 
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
-function model(root, key, layouts) {
-  if (key === 'mcts' || key === 'minimax') return { id: key };
+function model(root, key, layouts, strategy) {
+  if (key === 'mcts' || key === 'minimax') return { id: key, strategy };
   const { dir, entry, layout } = modelSource(resolve(root, key));
   layouts[entry.id] = layout;
   if (entry.heads !== 'dual') throw Error('网页对战需要双头模型');
@@ -21,11 +21,8 @@ function model(root, key, layouts) {
 
 function summary(pairs, createRng) {
   const games = pairs.flatMap(p => p.games);
-  const counts = side => [0, 2, 1].map(i => games.filter(g => g.result === i && (side == null || g.side === side)).length);
-  const scores = pairs.map(p => p.games.reduce((v, g) => v + [0.5, 0, 0.25][g.result], 0));
+  const stats = pairedScores(games, createRng);
   const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
-  const rng = createRng(378912);
-  const boot = Array.from({ length: 5000 }, () => mean(scores.map(() => scores[rng.int(scores.length)]))).sort((a, b) => a - b);
   const players = [0, 1].map(i => {
     const turns = games.flatMap(g => g.turns.filter(t => t[0] === i));
     const visits = turns.map(t => t[2]).sort((a, b) => a - b);
@@ -36,13 +33,12 @@ function summary(pairs, createRng) {
       timedVisitsMedian: timed[Math.floor(timed.length / 2)] ?? null,
       missWin: count(-2), winsAvailable: count(-2) + count(2), missDefense: count(-1), defenses: count(-1) + count(1) };
   });
-  return { pairs: pairs.length, wdl: counts(), asX: counts(0), asO: counts(1), score: mean(scores),
-    ci95: [boot[125], boot[4874]], players };
+  return { ...stats, players };
 }
 
 if (isMainThread) {
   const [out, root] = process.argv.slice(2);
-  const { config, id } = read(resolve(out, 'manifest.json'));
+  const { config, id, models: bindings } = read(resolve(out, 'manifest.json'));
   const { ms = 0, level, start, games, seed } = config;
   const { preset } = arenaRules(id);
   const starts = read(resolve(root, config.openings, 'openings.json'));
@@ -50,7 +46,7 @@ if (isMainThread) {
       !Number.isInteger(start) || start < 0 || games % 2 || games < 2 || start + games / 2 > starts.length)
     throw Error('请提供有效时限或档位、偶数局数和足够的换边起点');
   const layouts = {};
-  const models = [config.model, config.opponent].map(key => model(root, key, layouts));
+  const models = ['model', 'opponent'].map(field => model(root, config[field], layouts, bindings?.[field]?.strategy));
   if (models[0].id === models[1].id && config.model !== config.opponent)
     throw Error('两份不同模型共用了模型标识。请用不同的 identifier 导出，避免误用同一权重。');
   const threads = Math.min(config.workers ?? Math.min(8, workerCount()), games / 2);
@@ -95,18 +91,18 @@ if (isMainThread) {
   const neural = api.levelSettings(presetLevel ?? STRONGEST, profile, 'dual');
   const runtime = resolve(import.meta.dirname, '../node_modules/onnxruntime-web/dist/ort.wasm.min.mjs');
   const load = modelLoader(pathToFileURL(runtime), id => readFile(resolve(models.find(m => m.id === id).dir, id + '.onnx')));
-  const players = await Promise.all(models.map(async ({ id, dir, backend }, index) => {
+  const players = await Promise.all(models.map(async ({ id, dir, backend, strategy }, index) => {
     // 与两席独立的网页线程一样，每个棋手保留自己的 Wasm 搜索树。
     const { mctsSearch, minimaxSearch, neuralSearch } = index ? await import(url + '#other') : api;
     if (!dir && id === 'minimax') return (s, rng, timeLimitMs, cache) => {
       let report;
       const move = minimaxSearch(rule, s, s.current, {
-        maxDepth: fixed.depth, nodeLimit: presetLevel && fixed.nodeLimit, temperature: fixed.temperature, timeLimitMs, cache,
+        maxDepth: fixed.depth, nodeLimit: presetLevel && fixed.nodeLimit, temperature: fixed.temperature, strategy, timeLimitMs, cache,
       }, rng, info => { report = info; });
       return { move, visits: report.nodes, reused: report.reused, timedOut: report.timedOut };
     };
     if (!dir && id === 'mcts') return (s, rng, timeLimitMs, cache) =>
-      mctsSearch(rule, s, { ...api.MCTS_TUNING_DEFAULTS, ...fixed, moveOnly: true, rng, timeLimitMs, cache });
+      mctsSearch(rule, s, { ...api.MCTS_TUNING_DEFAULTS, ...fixed, strategy, moveOnly: true, rng, timeLimitMs, cache });
     const predict = await load(id, rule, settings);
     if ((predict.kernel ?? 'onnxruntime-web') !== backend) throw Error(id + ' 的推理内核与评测配置不一致');
     return (s, rng, timeLimitMs, cache) =>

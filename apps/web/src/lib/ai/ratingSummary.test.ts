@@ -1,4 +1,5 @@
 import { assessMoves } from '@uttt/core';
+import { rawAnalysis } from '../test/analysis';
 import { expect, it } from 'vitest';
 import { ratingSummary } from './ratingSummary';
 
@@ -6,8 +7,7 @@ it('双方的次数与首次定位只使用统计范围内本方的实着，快�
   const choices = [24, 12, 10].map((steps, id) => ({
     id, steps, low: 0, high: 0, score: 0, exact: true, estimate: .09 - id * .04,
   }));
-  const [longest, other] = assessMoves({ choices, proved: 3, nodes: 1, elapsedMs: 1, units: 128, weakUnits: 1 },
-    { reversal: .1, tolerance: .06 });
+  const [longest, other] = assessMoves(rawAnalysis(choices, 128, 1), { reversal: .1, tolerance: .06 });
   const entries = [other, longest, undefined, other, longest, longest, longest];
   const rows = entries.map((_, i) => ({ player: i % 2 ? 1 as const : 0 as const }));
   const first = ratingSummary(entries, rows, 0, 6);

@@ -1,6 +1,6 @@
 import type { Assessment, RatedStep, Settings } from '@uttt/core';
 import { recordMarks, type StatMark } from '../ai/ratingSummary';
-import { aiGrades, aiLabel, keySource, resultKinds, resultNames, specialMarks } from './marks';
+import { aiGrades, aiLabel, keySource, resultKinds, resultNames, specialMarks, stepReading } from './marks';
 import { conflictChoice, uniqueSave } from './ratingText';
 
 export type CandidateOrder = 'advice' | 'rate' | 'proof' | 'estimate';
@@ -73,10 +73,12 @@ export function reviewGroups(entries: readonly (RatedStep | undefined)[], settin
       push('missing', step);
       continue;
     }
-    recordMarks(e, step, push, settings);
+    const reading = stepReading(e, settings);
+    recordMarks(reading, step, push);
     // 一次确切的损失能还原原本可得的结果。仅有损失下界时不猜测错失了胜还是和。
-    if (typeof e.loss === 'number' && e.loss > 0) {
-      push(e.actual.low + e.loss === 1 ? 'lostWin' : 'lostDraw', step);
+    const loss = reading.proofLoss;
+    if (loss && loss.low === loss.high && loss.low > 0) {
+      push(e.actual.low + loss.low === 1 ? 'lostWin' : 'lostDraw', step);
     }
     // 关键局面还包括实战漏掉的唯一胜着或救着，与 AI 的「关键着」分开。
     const only = e.choices.find(row => row.grade === 'best');

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { victoryLabels, METRICS } from '@uttt/core';
+  import { victorySummary } from '../settings/format';
   import Board, { type BoardNote } from './Board.svelte';
   import BoardStatus from './BoardStatus.svelte';
   import Icon from '../Icon.svelte';
@@ -14,13 +14,7 @@
   const archive = $derived(snap.archive);
   const grid = $derived(snap.grid);
   const rule = $derived(game.rule);
-  const summary = $derived.by(() => {
-    const goals = game.goals;
-    const wins = victoryLabels(goals);
-    const order = goals.ranking.map(key => METRICS[key]).join(' → ');
-    const ending = goals.limit ? goals.limit + ' 手' : '终局';
-    return [wins.length ? wins.join('或') + '即胜' : '', order ? ending + '比' + order : ''].filter(Boolean).join(' · ');
-  });
+  const summary = $derived(victorySummary(game.goals));
   const description = $derived(rule.describeSettings(archive.config.settings));
   const canAsk = $derived(!ratings.unavailable);
   let note = $state.raw<BoardNote | null>(null);
@@ -48,7 +42,7 @@
     if (preview === null) beforePreview = undefined;
     else beforePreview ??= { location: current, left: frame.scrollLeft, top: frame.scrollTop };
     const last = preview ?? ((analyzing || game.reviewing || snap.displayOutcome) && game.track.cursor);
-    const selector = last ? '.cell.last' : !analyzing && ratings.pick ? '.cell.suggested'
+    const selector = last ? '.cell.last' : !analyzing && ratings.hint.id !== undefined ? '.cell.suggested'
       : oneBoard === undefined ? '.macro' : '.board.playable';
     const target = frame.querySelector(selector);
     if (!target) return;
@@ -93,7 +87,7 @@
     {:else}
       <div class="advice" role="group" aria-label="落子建议">
         <button title={ratings.unavailable ?? (asking ? '收起本手建议' : `${engine} · 分析当前局面`)}
-          class={{ active: asking, busy: asking && !ratings.advice }}
+          class={{ active: asking, busy: asking && !ratings.hint.ready }}
           disabled={!canAsk} aria-pressed={asking} onclick={() => asking ? ratings.dismiss() : ratings.request()}>
           <Icon name="hint"/>{asking ? '收起建议' : '落子建议'}
         </button>

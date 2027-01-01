@@ -1,16 +1,18 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
   import { ratings } from './ratings.svelte';
+  import { taskControl } from './taskState';
 
   let { initial = false, compact = false }: { initial?: boolean; compact?: boolean } = $props();
-  const action = $derived(initial ? (ratings.paused ? '继续' : '暂停') : ratings.idleControl);
-  const label = $derived(action + (initial ? '分析' : '深入分析'));
+  const action = $derived(initial ? taskControl(ratings.paused) : taskControl(ratings.idlePaused, !!ratings.idleError));
+  const actions = { pause: '暂停', resume: '继续', retry: '重试' };
+  const label = $derived(actions[action] + (initial ? '分析' : '深入分析'));
 </script>
 
 <button class={{ primary: initial, compact }} aria-label={label} title={label}
   onclick={() => initial ? ratings.pause() : ratings.toggleIdle()}>
-  {#key action}<Icon name={action === '暂停' ? 'pause' : 'play'} size={15}/>{/key}
-  <span>{action}</span>
+  {#key action}<Icon name={action === 'pause' ? 'pause' : 'play'} size={15}/>{/key}
+  <span>{actions[action]}</span>
 </button>
 
 <style>

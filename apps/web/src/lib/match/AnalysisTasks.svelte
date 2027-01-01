@@ -2,7 +2,7 @@
   import AnalysisControl from '../ai/AnalysisControl.svelte';
   import AnalysisSignal from '../ai/AnalysisSignal.svelte';
   import AnalysisProgress from '../ai/AnalysisProgress.svelte';
-  import { processed } from '../ai/idleAnalysis';
+  import { queueMeters, taskAction, taskNames } from '../ai/taskState';
   import { ratings } from '../ai/ratings.svelte';
   import DetailColumns from '../DetailColumns.svelte';
   import Icon from '../Icon.svelte';
@@ -18,27 +18,18 @@
   const target = $derived(current ? step : 'branch');
   const complete = $derived(ratings.count === ratings.limit);
   const initial = $derived(current ? ratings.needsInitial(step) : !complete);
-  const result = $derived(initial ? '' : (current ? ratings.stepQueues(step) : ratings.branchQueues).result);
-  const capped = $derived(result === '已达上限');
-  const finished = $derived(!initial && (!ratings.canDeepen || !!result && !capped));
-  const action = $derived(capped ? '调整上限' : finished ? result === '已稳定' ? '已稳定' : '已完成' :
-    initial ? '分析' : '深入分析');
+  const result = $derived(initial ? undefined : (current ? ratings.stepQueues(step) : ratings.branchQueues).result);
+  const action = $derived(taskAction(initial, ratings.canDeepen, result));
   const activity = $derived(ratings.activity);
-  const idle = $derived(ratings.idleActivity);
-  const updating = $derived(ratings.manual || idle.state === 'busy' || idle.state === 'paused' || idle.state === 'error');
+  const updating = $derived(ratings.updating);
   const plan = $derived(ratings.workload);
 
   // 不随后台调度的每个片段切换标题。两路都在计算时分别报告处理量。
   const meters = $derived.by(() => {
-    if (ratings.refresh) return [{ name: '重新估算', ...ratings.refresh }];
-    if (!ratings.pending && updating && plan?.job && !ratings.manualStep) {
-      const tasks = [];
-      if (plan.ai?.job) tasks.push({ name: plan.proof?.job ? '复查' : 'AI 复查', processed: processed(plan.ai), total: plan.ai.total });
-      if (plan.proof?.job) tasks.push({ name: plan.ai?.job ? '求解' : '精确求解', processed: processed(plan.proof), total: plan.proof.total });
-      return tasks;
-    }
+    if (ratings.refresh) return [{ name: taskNames.refresh, ...ratings.refresh }];
+    if (!ratings.pending && updating && plan?.job && !ratings.manualStep) return queueMeters(plan.ai, plan.proof);
     if (!ratings.pending && ratings.manualStep) return [];
-    return [{ name: complete && !ratings.pending ? '初评完成' : '初评', processed: ratings.count, total: ratings.limit }];
+    return [{ name: complete && !ratings.pending ? '初评完成' : taskNames.initial, processed: ratings.count, total: ratings.limit }];
   });
   const stateLabel = $derived(activity.state === 'error' ? '计算出错' :
     activity.state === 'waiting' || activity.state === 'paused' ? activity.text :
@@ -47,9 +38,9 @@
     .filter(Boolean).join('\n'));
 
   function run() {
-    if (capped) params.editAi('rating', 'budget');
-    else if (initial) ratings.start(target);
-    else ratings.deepen(target);
+    if (action.id === 'adjust') params.editAi('rating', 'budget');
+    else if (action.id === 'initial') ratings.start(target);
+    else if (action.id === 'deepen') ratings.deepen(target);
   }
 </script>
 
@@ -92,8 +83,7 @@
           <option value="branch">当前分支</option>
         </select>
       {/if}
-      <button class="primary" onclick={run} disabled={finished}
-        title={result || (initial ? '只分析未完成的步骤' : '沿用已有结果和剩余用时，优先核实实着与最优结果')}>{action}</button>
+      <button class="primary" onclick={run} disabled={action.disabled} title={action.title}>{action.label}</button>
     {/if}
   </div>
   {#if meters.length && (ratings.pending || updating)}

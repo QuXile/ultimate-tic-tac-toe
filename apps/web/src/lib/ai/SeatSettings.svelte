@@ -56,8 +56,8 @@
   const level = $derived(currentPreset(builtin, search));
   const parameterHelp = $derived.by(() => {
     const items: [string, string][] = [
-      ['思考预设', '内置的四档预设固定每步搜索量，耗时随设备和局面变化。极致档可能需要较长时间。调整参数后可保存为自己的预设。'],
-      ['恢复参数', '恢复当前算法的计算量和选点偏好。策略、模型和记录搜索信息的开关保持不变。'],
+      ['思考预设', '内置四档按每步搜索量区分，耗时取决于设备和局面。调整后可另存预设。'],
+      ['恢复参数', '重置计算量和选点偏好，保留策略、模型和搜索记录开关。'],
     ];
     if (valueOnly) {
       items.push(['纯价值模型怎么选点', '模型只判断局势。首步之后，引擎先检查一步胜负，再按连线机会和对手可用的应手分配搜索次数。']);
@@ -65,9 +65,9 @@
       items.push(['初级怎么选点', '双头模型本身已学到走法偏好。初级只访问 4 次，并提高温度，给次优走法更多机会。']);
     }
     if (factory && factory.id === 'dual') {
-      items.push(['两种建议不一致时', '两种算法同时思考，各选出一个落点。程序会按对局进度随机选用其中一个。越接近收官，采纳 Minimax 的机会越大。复制到评估时只带上 MCTS 部分。']);
+      items.push(['混合决策', '两路并行，按对局进度随机采纳其中一路，越接近收官越倾向 Minimax。复制到评估时只用 MCTS。']);
     }
-    items.push(['和评估的关系', '棋手自行选点。建议、胜率和评级共用局面分析。概率校准不会改变棋手的选点。']);
+    items.push(['局面分析', '建议、胜率和评级共用分析结果，概率校准不影响棋手选点。']);
     if (factory && !unavailable) items.push(['复制设置', '复制到另一席时也会复制记录搜索信息的开关。' + (factory.id === 'minimax'
       ? '评估不支持 Minimax。' : '每步限时可复制到局面分析，每步用量可复制到公平性和首步热力图的逐手对弈。')]);
     return items;
@@ -120,9 +120,10 @@
     <div class="section-head">
       <h3 class="block-title"><Icon name="person" size={18}/>落子方式</h3>
       <SettingHelp title="落子方式" items={[
-        ['MCTS 和 Minimax', 'MCTS 反复模拟后续对局，比较各个落点的表现。Minimax 逐层考虑对方的最佳应对，适合分析攻防。混合决策会同时运行两者。'],
-        ['神经网络', '需要模型支持当前规则。纯价值模型判断局势，配合搜索选点。双头模型还会给出走法偏好，可以直接选点。'],
-        ['对局中更换棋手', '人类和 AI 之间切换时，对局暂停，已有棋谱保留。修改正在思考的 AI 参数后，它会重新搜索。'],
+        ['MCTS 和 Minimax', 'MCTS 模拟后续对局，Minimax 逐层考虑对方的最佳应对。混合决策同时运行两者。'],
+        ['神经网络', '纯价值模型配合搜索选点。双头模型还会给出走法偏好，可以直接选点。'],
+        ['对局中更换棋手', '人类和 AI 之间切换时暂停对局，保留棋谱。改动 AI 参数会重启当前搜索。'],
+        ['计算位置', '私人对战在本机计算，联机棋手由房间服务器计算。'],
         ...logging ? [[logging.label, describeSetting(logging, values)] as const] : [],
       ]}/>
       <SwapSeats/>
@@ -130,7 +131,7 @@
     {#if !editable}
       <div class="section-head">
         <strong>{factory ? factory.name : '人类'}</strong>
-        <SettingAccess locked label={game.room.guest ? '只读 · 房主设置' : game.speculating ? '推演中只读' : '回看中只读'}/>
+        <SettingAccess locked label={game.room.guest ? '仅房主可修改' : game.speculating ? '退出推演后可修改' : '回到实战末尾后可修改'}/>
       </div>
     {/if}
     <AiChoice label={playerName(target) + '由谁落子'}
@@ -139,7 +140,6 @@
       read={(id, field) => (factory && id === factory.id ? values : saved(id).settings)[field.key]}
       onselect={choose}/>
     {#if !pending && factory}
-      <p class="tone-note">{valueOnly ? '纯价值模型通过搜索比较走法。' : factory.description}{factory.id !== 'random' ? (!game.shared ? '在本机计算。' : '在房间服务器计算。') : ''}</p>
       {#if logging}
         <InlineSetting field={logging} {values} icon="note" reading={!canEditParams} {disabled}
           onchange={noteInfo => commit({ noteInfo })}/>
@@ -152,11 +152,8 @@
       {/if}
     {:else if !pending && game.room.host && game.room.occupant(target) && editable}
       <p class="section-note">切换到 AI 后，当前棋手会回到观战席，对局暂停。</p>
-    {:else if !pending && !game.shared && editable}
-      <p class="section-note">由玩家落子。切换到 AI 时，对局会暂停。</p>
-    {/if}
-    {#if !editable && !game.room.guest}
-      <p class="section-note">{game.speculating ? '退出推演后可调整棋手。' : '回到实战最新一步后可调整棋手。'}</p>
+    {:else if !pending && editable && game.projection.run === 'playing'}
+      <p class="section-note">切换到 AI 将暂停对局。</p>
     {/if}
   </section>
   {#if game.shared && !game.reviewing && !game.speculating}
@@ -169,7 +166,7 @@
           <h3 class="block-title">思考参数</h3>
           <SettingHelp title="思考参数" items={parameterHelp}/>
           {#if canEditParams}
-            <SettingAccess label={game.shared ? '全房间' : '当前座位'}/>
+            {#if game.shared}<SettingAccess label="全房间"/>{/if}
             <button class="minor" title="恢复 {factory.name} 的默认参数" disabled={disabled || settingsEqual(defaults, values)}
               onclick={() => commit(defaults)}>
               <Icon name="reset" size={14}/>恢复参数
@@ -183,7 +180,7 @@
             accepts={valueOnly ? settings => settings['mode'] !== 'policy' : undefined}
             {disabled} describe={describeAi} onapply={commit}/>
           {#if level?.name === '极致'}
-            <p class="tone-warning">极致档可能需要较长时间，可在搜索上限中增加限时。</p>
+            <p class="tone-warning">极致档耗时较长，可在搜索上限中加限时。</p>
           {/if}
         {:else}
           <span class="section-note">思考预设 · {level?.name ?? '自定义'}</span>

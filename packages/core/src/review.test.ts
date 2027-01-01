@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { moveOf } from './engine';
 import { ANY_OPENING } from './mechanics/opening';
 import { presetSettings } from './presets';
@@ -377,29 +377,24 @@ it('引导搜索和终局搜索的证明取交集，不能用冲突的结果覆�
   expect(() => merge(0)).toThrow('证明冲突');
 });
 
+const standard = presetSettings('standard-default');
+const initial = gameRule.create(standard);
+const search = { engine: 'mcts', strategy: 'auto', iterations: 4096, weakIterations: 128 } as const;
+
 it('极短预算按整轮分配，探测与第二组等量时可直接比较，不能再充当妙手基准', async () => {
-  const settings = presetSettings('standard-default');
-  const state = gameRule.create(settings);
-  const method = { engine: 'mcts', strategy: 'auto', iterations: 4096, weakIterations: 128 } as const;
   const clock = vi.spyOn(performance, 'now').mockReturnValue(10);
-  try {
-    // 固定时钟，触发剩余预算不足以再开两个 16 次模拟组的分支。
-    const short = await estimateMoves(state, settings, method, 10.2, 831);
-    const two = await estimateMoves(state, settings, method, 0, 831, undefined, { recheck: 32 });
-    expect(short).toMatchObject({ stop: 'short', units: 32, weakUnits: 0 });
-    expect(short.values).toEqual(two.values);
-    expect(short.values.every(v => v?.second !== undefined && v.weak === undefined)).toBe(true);
-  } finally {
-    clock.mockRestore();
-  }
+  onTestFinished(() => { clock.mockRestore(); });
+  // 固定时钟，触发剩余预算不足以再开两个 16 次模拟组的分支。
+  const short = await estimateMoves(initial, standard, search, 10.2, 831);
+  const two = await estimateMoves(initial, standard, search, 0, 831, undefined, { recheck: 32 });
+  expect(short).toMatchObject({ stop: 'short', units: 32, weakUnits: 0 });
+  expect(short.values).toEqual(two.values);
+  expect(short.values.every(v => v?.second !== undefined && v.weak === undefined)).toBe(true);
 });
 
 it('两轮校准共用同一批原始模拟，重评保留终局证明与步数', async () => {
-  const settings = presetSettings('standard-default');
-  const state = gameRule.create(settings);
-  const method = { engine: 'mcts', strategy: 'auto', iterations: 4096, weakIterations: 128 } as const;
-  const estimates = await estimateMoves(state, settings, method, 0, 831);
-  const ids = ratingIds(state);
+  const estimates = await estimateMoves(initial, standard, search, 0, 831);
+  const ids = ratingIds(initial);
   const raw = combineRatings(ids, undefined, estimates, 0);
   const calibrated = projectAnalysis(raw, true, true);
   for (const c of calibrated.choices) {

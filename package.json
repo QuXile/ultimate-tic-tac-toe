@@ -8,6 +8,7 @@
   "description": "终极井字棋，支持自定义规则、AI 对弈、分支复盘和局域网联机",
   "scripts": {
     "test": "vitest run",
+    "test:training": "node packages/core/training/cli.mjs test",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit --project apps/web",
     "dev": "pnpm --filter @uttt/web dev",
@@ -24,6 +25,7 @@
     "bench:openings": "node apps/web/bench/openings.mjs",
     "tune": "node apps/web/bench/duel.mjs",
     "bench:model": "node apps/web/bench/models.mjs",
+    "bench:parity": "node apps/web/bench/models.mjs --builtin",
     "bench:review": "node apps/web/bench/review-timing.mjs",
     "bench:quality": "node apps/web/bench/review-timing.mjs --quality",
     "bench:rooms": "node apps/web/bench/room-search.mjs",

@@ -1,12 +1,11 @@
 import type { AIFactory, Rule } from '../../rule';
 import { randomRng } from '../../rng';
-import type { Position } from '../../engine';
 import { minimaxInfoText, readNoteInfo, type MinimaxSearchReport } from '../searchInfo';
 import { TEMPERATURE, readNumber } from '../util';
 import { MINIMAX_SETTINGS, resolveMinimaxBudget } from './settings';
 import { minimaxSearch } from './search';
 
-export function minimaxAi<S extends Position>(rule: Rule<S>): AIFactory {
+export function minimaxAi(rule: Rule): AIFactory {
   return {
     id: 'minimax', name: 'Minimax',
     description: '向前搜索多步，选择对本方有利的落子。',
@@ -21,7 +20,7 @@ export function minimaxAi<S extends Position>(rule: Rule<S>): AIFactory {
       const report = note ? (info: MinimaxSearchReport) => note(minimaxInfoText(info)) : undefined;
       return {
         selectMove(state, player) {
-          return minimaxSearch(rule, state as S, player, config, rng, report);
+          return minimaxSearch(rule, state, player, config, rng, report);
         },
       };
     },

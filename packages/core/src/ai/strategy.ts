@@ -35,7 +35,7 @@ export interface Strategy {
 
 // 两种算法都经过换边对照的玩法。只改首步不改变适用范围。
 const tested = {
-  line: ['standard-default', 'standard-cancel'],
+  line: ['standard-default', 'standard-cancel', 'standard-lead'],
   claim: ['conquest-default', 'conquest-retake', 'conquest-first'],
   points: ['scoring-default'],
   cross: ['scoring-cross-balanced'],

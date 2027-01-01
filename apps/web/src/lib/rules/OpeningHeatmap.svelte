@@ -147,8 +147,8 @@
     </div>
     <div class="progress">
       <span>已评 {report.covered} / {total}{direct || continuous ? '' : ' · 达标 ' + report.settled}</span>
-      {#if masks}
-        <label title="用斜线标记首步不可选的格子"><input type="checkbox" bind:checked={tools.showLimits} disabled={!slashes}/>标出受限格</label>
+      {#if masks && slashes}
+        <label title="用斜线标记首步不可选的格子"><input type="checkbox" bind:checked={tools.showLimits}/>标出受限格</label>
       {/if}
     </div>
   </div>
@@ -156,10 +156,10 @@
     {#if budget.neural}
       {game.modelName(budget.neural.model)}{direct ? '直接预测。' : '先预测，满 ' + MIN_OPENING_SAMPLES + ' 局后显示对弈结果。'}
     {:else}
-      {budget.movePlayouts ? 'MCTS 逐手对弈' : 'MCTS 快速模拟'}{continuous ? '，持续采样。' : '，达标即停。'}
+      {budget.movePlayouts ? 'MCTS 逐手对弈。' : 'MCTS 快速模拟。'}
     {/if}
     {#if report.groups.length && report.groups.length < total}
-      {total} 格按对称性合并为 {report.groups.length} 组{direct ? '，每组预测一次。' : '。'}
+      {total} 格按对称性合并为 {report.groups.length} 组。
     {/if}
   </p>
   <div class="key tone-note"><span>当前查看</span><span>{editing ? '同步修改的位置' : '对称或并列位置'}</span></div>
@@ -217,8 +217,8 @@
   .legend, .progress, .info small { color: var(--fg-2); font-size: var(--fs-xs); }
   .legend i { height: 6px; flex: 1; background: linear-gradient(90deg, var(--mark-1), var(--surface)); }
   .legend i:last-of-type { background: linear-gradient(90deg, var(--surface), var(--mark-0)); }
-  label { cursor: pointer; min-height: 24px; }
-  label:has(:disabled) { color: var(--fg-3); cursor: default; }
+  .progress { min-height: 24px; }
+  label { cursor: pointer; }
   input { margin: 0; accent-color: var(--primary); }
   .map {
     width: min(100% - 4px, var(--map-height, 324px) * var(--aspect)); aspect-ratio: var(--aspect);
@@ -239,7 +239,7 @@
   .actions button[aria-pressed=true] { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
   .picks {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 4px;
-    height: 56px; align-content: start; overscroll-behavior: contain; scrollbar-gutter: auto;
+    max-height: 56px; align-content: start; overscroll-behavior: contain; scrollbar-gutter: auto;
   }
   .picks button { padding: 2px; min-height: 26px; border: 0; color: var(--fg-2); background: var(--surface-2); font-size: var(--fs-xs); white-space: nowrap; }
   .picks button:hover, .picks button[aria-current] { color: var(--accent-strong); background: var(--accent-soft); }

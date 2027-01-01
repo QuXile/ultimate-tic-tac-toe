@@ -182,6 +182,7 @@ static int run(double exploration, int batch, double temperature, bool timed) {
   if (rootMoves.count == 1 && (request.job == Mcts || request.job == Minimax)) request.work = 1;
   if (reply.kernel == Scoring || (request.job == Minimax && !grid.scoring && grid.small())) {
     prepareSmall(grid.scoring);
+    if (grid.lead) prepareLead();
     if (request.job == Minimax) prepareBounds(grid.scoring);
   }
   if (request.job == Minimax) {

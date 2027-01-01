@@ -35,7 +35,7 @@
     const verdict = analysis.entry && consequence(analysis.selected, analysis.entry.analysis);
     if (verdict || result) return [verdict, result].filter(Boolean).join(' · ');
     const grade = aiReading(analysis.selected);
-    return [estimate || grade ? ['AI', estimate, grade].filter(Boolean).join(' ') : '', result].filter(Boolean).join(' · ');
+    return estimate || grade ? ['AI', estimate, grade].filter(Boolean).join(' ') : '';
   });
   const view = $derived(preview?.view ?? snap.view);
   const destinations = $derived(view.selectable);
@@ -48,8 +48,8 @@
     if (room.hostAway) return '等待房主重连';
     if (preview || note) return '';
     if (ratings.asking) {
-      if (!ratings.advice) return ratings.engine + ' 正在分析落点…';
-      if (!ratings.pick) return '暂时无法比较，可增加计算量后重试';
+      if (!ratings.hint.ready) return ratings.engine + ' 正在分析落点…';
+      if (ratings.hint.id === undefined) return '暂时无法比较，可增加计算量后重试';
     }
     if (review || snap.displayOutcome) return '';
     if (!game.liveTrial) {
@@ -59,8 +59,8 @@
     }
     if (snap.run === 'idle') {
       if (room.guest) return '等待房主开始对局';
-      if (game.aiTurn) return '点击「开始」，AI 将先落子';
-      if (!room.controls(snap.current)) return '点击「开始」，等待先手落子';
+      if (game.aiTurn) return '开始后 AI 先落子';
+      if (!room.controls(snap.current)) return '开始后等待先手落子';
       return restricted ? '首步可选 ' + snap.legal.length + ' 格，点击圆点开局' : '点击空格开局，或先开始计时';
     }
     return '';
@@ -116,7 +116,7 @@
       <span class={['label', { highlight: note.kind !== 'ban' }]}>
         {#if note.kind === 'ban'}<Icon name="ban" size={15}/>禁落
         {:else if note.kind === 'preview'}<Icon name="route" size={15}/>试落
-        {:else}<Icon name="hint" size={15}/>{ratings.pick && room.ratesAllowed ? pickLabel(ratings.pick, prefs.rating) : '建议'}{/if}
+        {:else}<Icon name="hint" size={15}/>{ratings.hint.pick ? pickLabel(ratings.hint.pick, prefs.rating) : '建议'}{/if}
       </span>
       <div class="reading">
         <span class="path">

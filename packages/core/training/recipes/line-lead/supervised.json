@@ -1,0 +1,20 @@
+{
+  "task": "train",
+  "title": "连线数领先 · 归属变化、指引与逐着残局证明",
+  "arch": "lead-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "dataset": "line-lead/datasets/dense-001",
+  "played": "line-lead/labels/played-001",
+  "solved": ["line-lead/labels/solved-001"],
+  "seed": 911100001,
+  "epochs": 24,
+  "patience": 7,
+  "batch": 384,
+  "weight": 0.45,
+  "valueWeight": 1.35,
+  "optimalWeight": 0.75,
+  "rates": [0.0014, 0.0014],
+  "emaDecay": 0.9995
+}

@@ -32,8 +32,9 @@
   const describe = (field: SettingDef) => [field.label, describeSetting(field, {})] as const;
   const analysisHelp = [
     describe(automatic),
-    ['分析强度', '预设只调整初评用时和求解节点数。选自定义可调整追加用时和搜索参数。'],
-    ['分析方法', 'MCTS 模拟后续对局，神经网络可直接预测或引导搜索。切换方法后重新估算，已有证明保留。'],
+    ['分析强度', '预设调整初评用时和求解节点数。「自定义」还可调整追加用时和搜索参数。'],
+    ['分析方法', 'MCTS 模拟后续对局，神经网络可直接预测或引导搜索。切换后重新估算，保留已有证明。'],
+    ['复制设置', '只复制兼容项。每个落点的用量单独保留，自动匹配按目标规则重新选择。'],
     describe(solver),
     ['求解目标', '默认查最快胜、最长抵抗和保和步数是否唯一。完整求解还会列全保和步数，耗时更长。'],
     describe(automation),
@@ -42,8 +43,8 @@
   const displayHelp = [odds, exact, visibility, bothMarks, board, boardCurrent, boardHover, CANDIDATE_MARKS].map(describe);
   const hintHelp = [
     ...HINT_SETTINGS.map(describe),
-    ['与棋谱共用分析', '蓝色光晕标出推荐位置，格子中央的标记与分析页一致。无论实际选哪一着，棋谱都沿用这次分析。'],
-    ['何时提示', '两种回合分别保存延迟，切换自动建议范围会保留已填的时间。若到时还没算完，算好后才显示。'],
+    ['提示时机', '分别保留两种延迟。到时还没算完的，算好后再提示。'],
+    ['建议标记', '蓝色光晕标出推荐位置。棋谱和分析页沿用同一次分析。'],
   ] as const;
   const hintBlock = $derived(game.room.hintBlock(game.aiTurn));
   const temporary = $derived(ratings.liveVisible && raw['visibility'] !== 'always');
@@ -155,7 +156,6 @@
     {/snippet}
     <PresetPicker group="rating-time" label="用时预设" {builtin} draft={time}
       describe={presetSummary} onapply={settings => commit(withDefaults(ratingTime, settings))}/>
-    <p class="section-note">预设只调整初评用时和求解节点数。保留已有证明，逐步更新估分。</p>
     <SettingsForm defs={budget} values={raw} validate={checkedRating} onapply={commit} extraFor={preview}
       icons={{ limit: 'adjust', stepMs: 'clock', totalSec: 'clock', hintMs: 'hint', proofNodes: 'balance',
         idleSec: 'balance', idleAISeconds: 'search', iterations: 'branch', visits: 'search', exploration: 'trial' }}
@@ -168,9 +168,9 @@
   {@render item(solver, 'balance', 'solver')}
   {@render item(automation, 'search', 'automation')}
   {#if !ratings.canDeepen}
-    <p class="tone-note">直接预测无需复查。开启精确求解后可深入。</p>
+    <p class="tone-note">直接预测需开启精确求解才能深入。</p>
   {:else if raw['autoDeepen'] !== 'off' && raw['visibility'] === 'off' && !temporary}
-    <p class="tone-note">评级已关闭，自动深入会等到显示评级后开始。</p>
+    <p class="tone-note">显示评级后才会自动深入。</p>
   {/if}
 </div>
 
@@ -179,7 +179,7 @@
   {@render item(odds, 'chart', 'odds')}
   {@render item(exact, 'check', 'exact')}
   {@render item(visibility, 'eye', 'visibility')}
-  {#if !game.notStarted}
+  {#if !game.notStarted && game.room.ratesAllowed}
     {#if ratings.permission}
       <p class="tone-warning">{ratings.permission}</p>
     {:else if temporary || ratings.hidden}
@@ -189,7 +189,7 @@
     {/if}
   {/if}
   {@render item(bothMarks, 'rating')}
-  <h4>棋盘标记<small>对局与分析共用</small></h4>
+  <h4>棋盘标记</h4>
   {@render item(board, 'history', 'marks')}
   {@render item(boardCurrent, 'hint')}
   {@render item(boardHover, 'eye')}
@@ -208,8 +208,7 @@
 <style>
   .group { display: grid; min-width: 0; gap: 3px; }
   .group + .group { border-top: 1px solid var(--line); padding-top: 10px; }
-  h4 { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 0; font-size: var(--fs-sm); }
-  h4 small { font-size: var(--fs-xs); font-weight: 400; color: var(--fg-2); }
+  h4 { margin: 4px 0 0; font-size: var(--fs-sm); }
   .sample { display: flex; align-items: center; gap: 2px; transform-origin: left center; }
   select {
     flex: none; width: min(46%, var(--value-w)); min-width: 0; min-height: 32px;

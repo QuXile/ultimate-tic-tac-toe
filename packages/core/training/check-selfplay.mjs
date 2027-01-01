@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalizer, openingSets } from './prepare.mjs';
-import { arenaRules } from './arena.mjs';
+import { arenaRules, pairedScores } from './arena.mjs';
 import { openingKey } from './corpus.mjs';
+import { checkSampling, gameSeed } from './sampling.mjs';
 import { coreModule, reference } from './reference.mjs';
+import graph from './graph.json' with { type: 'json' };
 
 const dirs = process.argv.slice(2);
 if (dirs[0] === '--report') {
@@ -43,8 +45,8 @@ async function verifyReport(dir, root) {
     return;
   }
   const starts = JSON.parse(readFileSync(join(root, config.openings, 'openings.json'), 'utf8'));
-  const { rows, wdl } = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
-  const counts = [0, 0, 0];
+  const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
+  const { rows } = report, games = [];
   assert.equal(2 * rows.length, config.games);
   for (const [i, pair] of rows.entries()) {
     assert.equal(pair.index, config.start + i);
@@ -59,20 +61,21 @@ async function verifyReport(dir, root) {
       const result = winner === 2 ? 2 : winner ^ side;
       if (task === 'match') assert.equal(winner, game.winner);
       else assert.equal(result, game.result);
-      counts[[0, 2, 1][result]]++;
+      games.push({ side, result });
     }
   }
-  assert.deepEqual(counts, wdl);
-  console.log(id, config.games, '局换边棋谱重放通过', counts);
+  const stats = pairedScores(games, api.createRng);
+  assert.deepEqual(report.wdl, stats.wdl);
+  if (report.bySide) assert.deepEqual(report.bySide, [stats.asX, stats.asO]);
+  for (const [k, v] of Object.entries(stats)) if (k in report) assert.deepEqual(report[k], v, k + ' 与棋谱不符');
+  console.log(id, config.games, '局换边棋谱重放通过', stats.wdl);
 }
 
 const settings = dir => JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
 const plan = settings(dirs[0]);
-assert(['standard-default', 'scoring-uttt', 'scoring-cross-balanced'].includes(plan.rule), '该规则暂不支持自弈');
-const { grid, initial, advance, id, presetMoves } = reference(core, { plan: { rule: plan.rule } });
-const focus = presetMoves();
-const images = rule.legal(initial, grid).map(m => core.symmetricPositions(grid, m.board, m.cell));
-const maps = Array.from({ length: 8 }, (_, i) => images.map(row => row[i]));
+assert(Object.values(graph.rules).some(r => r.corpus === plan.rule), '该规则暂不支持自弈');
+const { grid, initial, advance, id, maps } = reference(core, { plan });
+const orbitOf = move => Math.min(...maps.map(m => m[move]));
 const exact = canonicalizer([maps[0]]), canonical = canonicalizer(maps);
 const family = path => maps.map(m => String.fromCharCode(...path.map(i => m[i]))).sort()[0];
 const opening = path => openingKey(maps, path);
@@ -109,7 +112,7 @@ function checkFrame(state, move, frame, winner, limit, stats) {
   stats.multiple += policy.length > 1;
   if (proof !== null) {
     stats.proven++;
-    const empty = state.cells.reduce((n, c, i) => n + (!c && state.owners[Math.floor(i / 9)] === null), 0);
+    const empty = state.cells.reduce((n, c, i) => n + (!c && !!(state.open[state.current] & (1 << Math.floor(i / 9)))), 0);
     if (empty <= 5) {
       assert.equal(proof, solve(state), '残局证明与完整规则穷举不符');
       stats.solvedChecks++;
@@ -118,19 +121,10 @@ function checkFrame(state, move, frame, winner, limit, stats) {
 }
 
 function arena(rows) {
-  const scores = [];
-  const counts = side => [1, 0, -1].map(v => rows.filter(r => (side == null || r.side === side) && r.value === v).length);
-  for (let i = 0; i < rows.length; i += 2) {
-    const a = rows[i], b = rows[i + 1];
-    assert.deepEqual(a.prefix, b.prefix, '换边前后开局不符');
-    assert.notEqual(a.side, b.side, '没有交换先后手');
-    scores.push((2 + a.value + b.value) / 4);
-  }
-  const pairs = scores.length, seed = 378912, samples = 5000, rng = core.createRng(seed);
-  const boot = Array.from({ length: samples }, () => scores.reduce(s => s + scores[rng.int(pairs)], 0) / pairs);
-  boot.sort((a, b) => a - b);
-  return { pairs, wdl: counts(), asX: counts(0), asO: counts(1), score: scores.reduce((a, b) => a + b) / pairs,
-    ci95: pairs > 1 ? [boot[125], boot[4874]] : null, samples, seed };
+  for (let i = 0; i < rows.length; i += 2) assert.deepEqual(rows[i].prefix, rows[i + 1].prefix, '换边前后开局不符');
+  const stats = pairedScores(rows, core.createRng);
+  if (stats.pairs === 1) stats.ci95 = null;
+  return stats;
 }
 
 function diversity(n, raw, d4) {
@@ -139,13 +133,16 @@ function diversity(n, raw, d4) {
 }
 
 for (const dir of dirs) {
-  const { mode, games, visits, start, rule: ruleId } = settings(dir);
+  const config = settings(dir);
+  const { mode, games, visits, start, rule: ruleId } = config;
   assert.equal(ruleId, plan.rule, '请分规则复盘');
+  assert.deepEqual(config.settings, plan.settings, '请按相同规则设置复盘');
   const generate = mode === 'generate';
-  const standard = ruleId === 'standard-default';
+  const standard = ruleId === graph.rules.standard.corpus;
   const meta = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   const saved = verify && JSON.parse(readFileSync(join(dir, 'audit.json'), 'utf8'));
   const stratified = generate && (meta.id.includes('/games/') || Object.keys(saved?.mix?.strata ?? {}).length > 0);
+  const checkStart = stratified && checkSampling(dir, config, maps, verify);
   const refs = meta.config.openings ? [meta.config.openings] : Object.keys(meta.parents).filter(k => k.includes('/evaluations/'));
   let starts = generate ? [] : refs.flatMap(k => openingSets(join(dir, '../../..', k)));
   assert(generate || mode === 'arena');
@@ -159,31 +156,25 @@ for (const dir of dirs) {
   let turns = 0;
   const input = createInterface({ input: createReadStream(join(dir, 'games.jsonl')), crlfDelay: Infinity });
   for await (const line of input) {
-    const { id, prefix, moves, frames, side, winner, stratum, retries } = JSON.parse(line);
+    const game = JSON.parse(line);
+    const { id, prefix, moves, frames, side, winner, stratum, retries } = game;
     assert(Number.isInteger(id) && id >= 0 && id < games && !rows.has(id), '对局编号重复或越界');
     assert(Array.isArray(prefix) && Array.isArray(moves) && moves.length > 0 && (side === 0 || side === 1));
     if (generate) {
       assert(!side && frames.length === moves.length);
       if (!stratified) assert.equal(prefix.length, 0);
-      else if (standard) {
-        const kind = id%5;
-        assert.equal(prefix.length, +(kind >= 2));
-        assert.equal(stratum, kind === 0 ? 'natural' : kind === 1 ? 'wide' : 'balanced');
-      } else {
-        assert.equal(prefix.length, 1);
-        assert.equal(stratum, id % 5 < 3 ? 'preset' : 'all');
-        if (id%5 < 3) assert(focus.includes(prefix[0]), '首手不在预设允许范围内');
-      }
     }
     else {
       const index = start + Math.floor(id / 2);
+      assert.equal(game.seed, gameSeed(config.seed, index), '换边随机种子不符');
       starts = starts.filter(set => isDeepStrictEqual(prefix, set[index]));
       assert(starts.length, '起点与固定开局集不符');
       assert.equal(side, (index ^ id) & 1, '换边顺序错误');
     }
     const path = prefix.concat(moves);
+    const key = stratified ? checkStart(game) : opening(path);
     if (stratified) {
-      const key = opening(path), n = (frequency.get(key) ?? 0) + 1;
+      const n = (frequency.get(key) ?? 0) + 1;
       frequency.set(key, n);
       assert(n <= (standard ? 4 : 8) && !pathsD4.has(family(path)), '开局过度集中或棋谱重复');
       const stats = mix.strata[stratum] ??= { xdo: [0, 0, 0], center: 0, retries: 0 };
@@ -192,7 +183,7 @@ for (const dir of dirs) {
       stats.retries += retries;
       mix.retries += retries;
       if (stratum === 'balanced' || stratum === 'all') {
-        const orbit = Math.min(...images[prefix[0]]);
+        const orbit = orbitOf(prefix[0]);
         (mix.balanced[orbit] ??= [0, 0, 0])[[0, 2, 1][winner]]++;
       }
       for (const frame of frames) {
@@ -217,12 +208,12 @@ for (const dir of dirs) {
     assert(result, '对局提前结束');
     assert.equal(winner, result.kind === 'win' ? result.winner : 2, '记录结果与实际终局不同');
     results[winner]++;
-    rows.set(id, { prefix, side, value: valueOf(winner, side) });
+    rows.set(id, { prefix, side, result: winner === 2 ? 2 : winner ^ side });
     turns += moves.length;
     paths.add(String.fromCharCode(...path));
     pathsD4.add(family(path));
-    families.add(opening(path));
-    const orbit = Math.min(...images[path[0]]);
+    families.add(key);
+    const orbit = orbitOf(path[0]);
     first.set(path[0], (first.get(path[0]) ?? 0) + 1);
     classes.set(orbit, (classes.get(orbit) ?? 0) + 1);
   }
@@ -240,8 +231,10 @@ for (const dir of dirs) {
     ...(generate ? { mix } : {}),
     ...(generate ? { search } : { arena: arena(Array.from({ length: games }, (_, i) => rows.get(i))) }) };
   if (verify) {
-    for (const k of ['games', 'xWins', 'oWins', 'draws', 'frames']) assert.equal(report[k], saved[k]);
-    console.log(dir, games, '局均已重放');
+    for (const k of ['games', 'xWins', 'oWins', 'draws', 'frames', 'moves', 'search', 'mix', 'arena']) {
+      if (k in saved) assert.deepEqual(report[k], saved[k], k + ' 与原记录不同');
+    }
+    console.log(dir, games, '局均已重放', report.frames, '帧', search.solvedChecks, '次残局穷举核对');
     continue;
   }
   writeFileSync(join(dir, 'audit.json'), JSON.stringify(report, null, 2) + '\n');

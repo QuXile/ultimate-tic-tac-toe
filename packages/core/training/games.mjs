@@ -4,15 +4,15 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as standard from './corpus.mjs';
 import * as scoring from './scoring.mjs';
+import { teachers } from './arena.mjs';
 import { buildNative, preferredBackend } from './native.mjs';
 import { coreModule, pool, workerCount } from './reference.mjs';
 
 const [command, root, rule] = process.argv.slice(2);
-const teachers = { standard, 'local-lines': scoring, 'cross-lines': scoring.cross };
 if (!['run', 'status', 'verify'].includes(command) || !Object.hasOwn(teachers, rule)) {
   throw Error('请通过 pnpm ai 运行采集工具');
 }
-const points = rule !== 'standard';
+const focused = rule !== 'standard';
 const { assertPlan, configuration, corpus } = teachers[rule];
 const database = join(root, 'games.sqlite');
 const readOnly = command !== 'run';
@@ -46,7 +46,7 @@ const savedPlan = JSON.parse(current.get().plan);
 const settings = batch.config;
 const goals = savedPlan?.goals ?? standard.configureBatch(teachers[rule], settings).goals;
 const total = Object.values(goals).reduce((a, b) => a + b);
-const firstBatch = points && !goals.tactical;
+const firstBatch = focused && !goals.tactical;
 const counts = db.prepare('SELECT kind, count(*) AS n FROM games GROUP BY kind');
 
 // 独立锁随进程退出自动释放，重启后即使 PID 被复用也能继续。
@@ -74,7 +74,7 @@ function status() {
   console.log(label + (running ? ' · PID ' + owner : ''), n + '/' + total, (100 * n / total).toFixed(2) + '%');
   if (session) console.log(config.backend === 'native' ? '本机加速' : config.backend === 'wasm' ? 'Wasm 搜索' : '通用搜索', '·', session.workers, '个线程，本次生成', added, '局');
   console.log(Object.keys(goals).map(k => labels[k] + ' ' + (byKind[k] || 0) + '/' + goals[k]).join(' · '));
-  if (points && n) scoring.summary(db, rule);
+  if (focused && n) scoring.summary(db, rule);
   if (added >= 100 && elapsed > session.elapsed && n < total) {
     const rate = added * 1000 / (elapsed - session.elapsed);
     const minutes = (total - n) / rate / 60;
@@ -145,7 +145,7 @@ async function run() {
     const stop = () => db.prepare("UPDATE job SET phase='stopping' WHERE phase='running'").run();
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
-    await pool(new URL(points ? './scoring.mjs' : './sample.mjs', import.meta.url), threads, { source, plan, accelerator },
+    await pool(new URL(focused ? './scoring.mjs' : './sample.mjs', import.meta.url), threads, { source, plan, accelerator },
       () => !existsSync(join(root, 'pause')) && current.get().phase === 'running' ? indices.next().value : undefined,
       row => {
         db.exec('BEGIN IMMEDIATE');

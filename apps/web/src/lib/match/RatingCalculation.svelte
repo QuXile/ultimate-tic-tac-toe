@@ -2,7 +2,8 @@
   import { calibrationFor, formatCount, formatElapsed, proofReached } from '@uttt/core';
   import { choiceSummary } from '../ai/library';
   import { ratings } from '../ai/ratings.svelte';
-  import { queueResult, type Queue } from '../ai/idleAnalysis';
+  import type { Queue } from '../ai/idleAnalysis';
+  import { phaseLabel, stepPhase } from '../ai/taskState';
   import { distanceGoal, hasSteps, solver, solverInfo } from '../ai/ratingSettings';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
@@ -34,12 +35,7 @@
   const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 });
 
   function phase(queue: Queue | undefined, ai = false) {
-    if (!queue) return ai ? '直接预测' : '已关闭';
-    if (needs) return ratings.waiting(step) ? '等待初评' : '待更新';
-    if (ai && queue.done) return '无需复查';
-    const result = queueResult(queue);
-    if (result) return result;
-    return ratings.updatePhase(step, ai);
+    return phaseLabel(stepPhase(queue, ai, needs, ratings.waiting(step), () => ratings.updatePhase(step, ai)));
   }
   const features = $derived(solverInfo((entry?.analysis.features ?? 0) | (effort?.features ?? 0)).filter(f => f.active).map(f => f.name));
   const search = $derived.by(() => {
@@ -77,7 +73,7 @@
         {#if !neural && entry.analysis.estimateMs !== undefined}
           <dt>概率校准</dt><dd>{calibrationText(entry.analysis, step, calibration)}</dd>
         {/if}
-        <dt>追加复查</dt><dd>{effort?.aiMs ? (effort.rounds ?? 0) + ' 轮 · ' + formatElapsed(effort.aiMs) : '尚未追加'}</dd>
+        {#if effort?.aiMs}<dt>追加复查</dt><dd>{effort.rounds ?? 0} 轮 · {formatElapsed(effort.aiMs)}</dd>{/if}
       </dl>
     </section>
     <section>
@@ -99,7 +95,7 @@
           {:else}未单独求解{/if}
           {#if entry.analysis.proofStop}<span class="stop"> · {proofStop[entry.analysis.proofStop]}</span>{/if}
         </dd>
-        <dt>追加求解</dt><dd>{#if effort?.ms}{@render nodes(effort.nodes, effort.ms)}{:else}尚未追加{/if}</dd>
+        {#if effort?.ms}<dt>追加求解</dt><dd>{@render nodes(effort.nodes, effort.ms)}</dd>{/if}
         {#if entry.analysis.nodes || effort?.nodes}
           <dt>启用优化</dt><dd>α–β 剪枝{features.length ? ' · ' + features.join(' · ') : ''}</dd>
           {#if entry.analysis.searched && entry.analysis.searched < entry.choices.length}
@@ -109,9 +105,9 @@
       </dl>
     </section>
   {:else if step}
-    <p>{ratings.waiting(step) ? '正在等待本步初评结果。' : '完成本步初评后显示估算量和求解依据。'}</p>
+    <p>{ratings.waiting(step) ? '等待本步初评。' : '本步尚未分析。'}</p>
   {:else}
-    <p>从棋谱选择一步，查看这一步的估算、求解和用时。</p>
+    <p>从棋谱选择着法可查看计算详情。</p>
   {/if}
   {#if record?.timing}
     {const timing = $derived(record.timing)}

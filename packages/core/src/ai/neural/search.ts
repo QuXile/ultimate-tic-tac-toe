@@ -74,8 +74,8 @@ function symmetricPredictions(initial: Position) {
   };
 }
 
-export async function neuralSearch<S extends Position>(
-  rule: Rule<S>, initial: S, predict: Predictor, options: Options, encode = graphEncoder(initial),
+export async function neuralSearch(
+  rule: Rule, initial: Position, predict: Predictor, options: Options, encode = graphEncoder(initial),
 ) {
   const { grid } = initial;
   if (rule.outcome(initial, grid)) throw new Error('本局已结束。');
@@ -84,7 +84,7 @@ export async function neuralSearch<S extends Position>(
   return withSearchEngine(async engine => {
     const seed = rng.snapshot?.() ?? rng.int(2 ** 32);
     const started = performance.now();
-    const states: S[] = [];
+    const states: Position[] = [];
     const path = continuation(engine, initial, 'puct', mode === 'puct' ? options.cache : undefined, states);
     let next = engine.neuralStart(seed, path, exploration, limit);
     if (next === -2) throw new Error('搜索内存不足。');

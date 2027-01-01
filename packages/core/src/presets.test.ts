@@ -3,7 +3,6 @@ import { BUILTIN_PRESETS, diffSettings, aiPresetFor, presetSettings, ruleName } 
 import { createRng } from './rng';
 import { ANY_OPENING } from './mechanics/opening';
 import { symmetricPositions } from './mechanics/symmetry';
-import { resolveStrategy, searchProfile } from './ai/strategy';
 import { gameRule as rule } from './rules';
 import { checkSettings } from './settings';
 import { mv } from './test/mv';
@@ -28,7 +27,7 @@ it('标准规则仍为不限首步的默认值，其他四套预设分别允许�
   const start = rule.create(rule.defaults());
   expect(rule.legal(start, start.grid)).toHaveLength(81);
   const openings = [
-    ['standard-balanced', 1, 4], ['scoring-default', 1, 1], ['scoring-cross-balanced', 1, 0], ['standard-lead', 1, 3],
+    ['standard-balanced', 1, 4], ['scoring-default', 1, 1], ['scoring-cross-balanced', 1, 0], ['standard-lead', 1, 0],
   ] as const;
   for (const [id, board, cell] of openings) {
     const state = rule.create(presetSettings(id));
@@ -40,10 +39,7 @@ it('标准规则仍为不限首步的默认值，其他四套预设分别允许�
 
 it('连线数领先允许追平和易主，全盘连宫优先，其次比较归属宫数，仍相同才和棋', () => {
   const start = rule.create(presetSettings('standard-lead'));
-  const profile = searchProfile(start);
-  expect(resolveStrategy(profile, 'mcts')?.id).toBe('classic');
-  expect(resolveStrategy(profile, 'minimax')).toBeUndefined();
-  for (const [seed, decision, result] of [[22, 'territory', 'win'], [90, 'macro', 'win'], [228, null, 'draw']] as const) {
+  for (const [seed, decision, result] of [[31, 'territory', 'win'], [23, 'macro', 'win'], [192, null, 'draw']] as const) {
     const rng = createRng(seed);
     let s = start, released = false, changed = false;
     const owners = [...s.owners];

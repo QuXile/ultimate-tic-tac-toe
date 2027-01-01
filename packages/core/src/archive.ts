@@ -65,6 +65,13 @@ export interface Archive {
   readonly notes?: Readonly<Record<string, string>>;
 }
 
+/** 同一条不可变更新链中可复用的棋谱内容，当前回合计时单独传送。 */
+export function sameArchiveContent(a: Archive, b: Archive): boolean {
+  return a === b || (a.config === b.config && a.levels === b.levels && a.branches === b.branches &&
+    a.branch === b.branch && a.cursor === b.cursor && a.swappedAtEnd === b.swappedAtEnd &&
+    a.trialOrigin === b.trialOrigin && a.notes === b.notes);
+}
+
 export function createArchive(config: MatchConfig): Archive {
   return {
     config,
@@ -119,6 +126,19 @@ export function branchPath(archive: Archive, name: string = archive.branch): rea
 
 export function branchLength(archive: Archive, name: string = archive.branch): number {
   return branchPath(archive, name).length;
+}
+
+// 路径由层表和分支表共同索引。只移动光标、改计时或备注时可复用同一组落子。
+const optionsByPath = new WeakMap<readonly number[], readonly Option[]>();
+
+export function branchOptions(archive: Archive, name = archive.branch): readonly Option[] {
+  const path = branchPath(archive, name);
+  let options = optionsByPath.get(path);
+  if (!options) {
+    options = path.map((pick, level) => archive.levels[level]!.options[pick]!);
+    optionsByPath.set(path, options);
+  }
+  return options;
 }
 
 export function activeOf(archive: Archive): number {
@@ -277,14 +297,8 @@ export function branchMoves(
   name: string = archive.branch,
   upto: number = branchLength(archive, name),
 ): string[] {
-  const path = branchPath(archive, name);
-  const out: string[] = [];
-  const end = Math.min(upto, path.length);
-  for (let level = 0; level < end; level++) {
-    const option = archive.levels[level]?.options[path[level] ?? 0];
-    if (option !== undefined) out.push(option.move);
-  }
-  return out;
+  const options = branchOptions(archive, name);
+  return (upto >= options.length ? options : options.slice(0, Math.max(0, upto))).map(option => option.move);
 }
 
 export function seatsAt(archive: Archive, at: number): Seats {

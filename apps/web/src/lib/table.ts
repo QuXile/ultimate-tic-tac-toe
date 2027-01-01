@@ -1,12 +1,12 @@
 import {
   atBranchEnd, branchLength, outcomeAt, ruleById, snapshotOf, STORAGE_PREFIX,
-  type SessionProgress, type RuleInfo, type Position, type Snapshot,
+  type SessionProgress, type RuleInfo, type Snapshot,
 } from '@uttt/core';
 
 export interface TableFrame {
   readonly live: SessionProgress;
-  readonly base: Snapshot<Position>;
-  readonly displayOutcome: Snapshot<Position>['outcome'];
+  readonly base: Snapshot;
+  readonly displayOutcome: Snapshot['outcome'];
   readonly info: RuleInfo | null;
 }
 

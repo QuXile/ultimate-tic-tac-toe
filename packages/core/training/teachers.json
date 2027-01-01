@@ -1,0 +1,24 @@
+{
+  "standard": {
+    "goals": { "natural": 30000, "opening": 25000, "middle": 20000, "tactical": 15000, "repeat": 10000 },
+    "minimaxChance": 0.5,
+    "budget": { "depth": 12, "iterations": 196608, "after": 36, "late": { "depth": 13, "iterations": 262144 } }
+  },
+  "local-lines": {
+    "goals": { "natural": 5000, "focus": 20000, "opening": 25000, "middle": 20000, "repeat": 20000, "tactical": 10000 },
+    "minimaxChance": 0.75,
+    "budget": { "depth": 17, "iterations": 786432, "after": 40, "late": { "depth": 19, "iterations": 1048576 } }
+  },
+  "cross-lines": {
+    "strategy": "cross",
+    "goals": { "natural": 10000, "focus": 10000, "opening": 30000, "middle": 20000, "repeat": 10000, "tactical": 20000 },
+    "minimaxChance": 0.9,
+    "budget": { "depth": 13, "iterations": 65536, "after": 40, "late": { "depth": 16, "iterations": 131072 } }
+  },
+  "line-lead": {
+    "strategy": "line",
+    "goals": { "natural": 5000, "focus": 20000, "opening": 25000, "middle": 20000, "repeat": 10000, "tactical": 20000 },
+    "minimaxChance": 0.55,
+    "budget": { "depth": 14, "iterations": 131072, "after": 42, "late": { "depth": 16, "iterations": 262144 } }
+  }
+}

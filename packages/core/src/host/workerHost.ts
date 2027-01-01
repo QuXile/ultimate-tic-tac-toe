@@ -4,7 +4,7 @@ import { ratingIds, type RatingRequest, type SolverReply } from '../ai/review';
 import { combineRatings, refineAnalysis, retainProofs, type RatingAnalysis, type RatingOptions, type Proof, type Estimates, type ProofGoal, type ProofSeed } from '../review';
 import type { Move, Settings, WinRateEstimate } from '../types';
 import type { AIHost, SearchHandle, SearchRequest } from '../aiHost';
-import type { AnyRule } from '../rule';
+import type { Rule } from '../rule';
 import { chooseMove, type EstimateRequest } from '../ai/tasks';
 import { ruleById } from '../rules';
 import type { Reply } from './worker';
@@ -191,7 +191,7 @@ export class WorkerAIHost implements AIHost {
     return handle;
   }
 
-  #local(rule: AnyRule, request: SearchRequest, send: (job: SearchRequest) => SearchHandle): SearchHandle {
+  #local(rule: Rule, request: SearchRequest, send: (job: SearchRequest) => SearchHandle): SearchHandle {
     let note: string | undefined;
     let cancel!: () => void;
     const result = new Promise<Move | null>((resolve, reject) => {

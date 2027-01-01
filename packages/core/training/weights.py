@@ -5,6 +5,7 @@ from pathlib import Path
 
 import onnx
 from onnx import numpy_helper
+from graph_spec import GRAPH
 
 
 def layout(path, entry):
@@ -12,6 +13,7 @@ def layout(path, entry):
     kernel = {
         ("graph-v1", 64, 5): "graph",
         ("local-routes-v1", 64, 5): "local-full",
+        ("lead-routes-v1", 64, 5): "lead-full",
         ("cross-routes-v1", 64, 5): "cross-full",
         ("local-routes-v1", 48, 4): "local-light",
         ("standard-routes-v1", 64, 5): "standard-full",
@@ -20,7 +22,10 @@ def layout(path, entry):
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != entry["sha256"]:
         raise ValueError(f"{path} 与发布权重不匹配")
-    if not kernel or spec["encoding"] != "graph-v1":
+    if not kernel or spec["encoding"] != GRAPH["encoding"]:
+        return None
+    # The graph kernel only supports the two smaller topologies. Cross routes have a separate kernel.
+    if kernel == "graph" and entry["asset"].startswith("cross-lines/"):
         return None
     graph = onnx.load_from_string(data).graph
     tensors = {x.name: x for x in graph.initializer}
@@ -58,9 +63,8 @@ def layout(path, entry):
 
         line_map('model.lines', (8, 9))
         add('model.lines', 8, 9)
-        channels = 72 if kernel.startswith('standard-') else 32
+        channels = {"local": 32, "lead": 64, "standard": 72, "cross": 48}[kernel.split("-")[0]]
         if kernel == "cross-full":
-            channels = 48
             line_map('model.spanning', (152, 81))
             del tensors['model.spanning']
         matrices = [k for k in matrices if k in tensors]
@@ -80,7 +84,7 @@ def layout(path, entry):
         bias = [n.input[2] for n in graph.node if n.op_type == 'Gemm' and n.input[2] in tensors
                 and list(tensors[n.input[2]].dims) == [128, 1]]
         add('model.relations', 10, 20)
-        add(matrices[0], 40, 64)
+        add(matrices[0], GRAPH["width"], 64)
         add('model.project.bias', 64)
         for i in range(5):
             prefix = f'model.blocks.{i}.'

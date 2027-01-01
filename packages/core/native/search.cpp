@@ -37,6 +37,7 @@ EXPORT(candidates) int candidates(int neuralSearch, int prior) {
 EXPORT(evaluate) int evaluate() {
   grid.configure();
   if (grid.small() && !grid.scoring) prepareSmall(false);
+  if (grid.lead) prepareLead();
   general::Board board;
   board.init();
   return board.value();

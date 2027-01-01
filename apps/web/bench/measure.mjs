@@ -1,7 +1,9 @@
 import {
-  ANY_OPENING, FAIRNESS_BATCH, createRng, gameRule as rule, graphEncoder, presetSettings, runSearchWorker, symmetricPositions,
+  ANY_OPENING, FAIRNESS_BATCH, gameRule as rule, graphEncoder, presetSettings, runSearchWorker, symmetricPositions,
 } from '@uttt/core';
 import { models } from '../models/catalog';
+import graph from '@uttt/core/graph.json' with { type: 'json' };
+import { difference } from './compare.mjs';
 
 function stats(values) {
   const sorted = values.slice().sort((a, b) => a - b);
@@ -12,22 +14,17 @@ function stats(values) {
 // 前半是原局，后半按相同次序取七种非恒等对称。策略的每个分数随落点一起变换。
 function parity(cases, outputs, key, images) {
   const half = cases.length / 2;
-  if (!Number.isInteger(half)) throw Error('对照文件缺少配对局面');
   const errors = [0, 0];
   let d4Difference = 0;
   for (const [i, actual] of outputs.entries()) {
-    const expected = cases[i][key];
-    if (expected?.length !== actual.length) throw Error(`第 ${i + 1} 个局面的 ${key} 维度不符`);
     const part = Number(i >= half);
-    for (let j = 0; j < actual.length; j++) {
-      errors[part] = Math.max(errors[part], Math.abs(actual[j] - expected[j]));
-      if (part) {
-        const dest = images ? images[j][(i - half) % 7 + 1] : j;
-        d4Difference = Math.max(d4Difference, Math.abs(actual[dest] - outputs[i - half][j]));
-      }
+    errors[part] = Math.max(errors[part], difference(actual, cases[i][key]));
+    if (part) {
+      const transform = (i - half) % (graph.symmetry.transforms - 1) + 1;
+      const restored = images ? images.map(row => actual[row[transform]]) : actual;
+      d4Difference = Math.max(d4Difference, difference(restored, outputs[i - half]));
     }
   }
-  if (![...errors, d4Difference].every(Number.isFinite)) throw Error(`${key} 对照数据无效`);
   return { originalMax: errors[0], rotatedMax: errors[1], d4Difference };
 }
 
@@ -53,18 +50,8 @@ export async function measure(load, model, cases) {
   const root = rule.create(settings);
   const { grid } = root;
   const openings = rule.symmetryGroups(root, grid, rule.legal(root, grid)).map(([m]) => rule.apply(root, grid, m));
-  const rng = createRng(246);
-  const states = cases.length ? cases.map(({ moves }) => moves.reduce((s, m) =>
-    rule.apply(s, grid, { board: Math.floor(m / 9), cell: m % 9 }), root)) : Array.from({ length: 256 }, (_, i) => {
-    let s = root;
-    for (let j = 0; j < i % 60; j++) {
-      const legal = rule.legal(s, grid);
-      const next = rule.apply(s, grid, legal[rng.int(legal.length)]);
-      if (rule.outcome(next, grid)) break;
-      s = next;
-    }
-    return s;
-  });
+  const states = cases.map(({ moves }) => moves.reduce((s, m) =>
+    rule.apply(s, grid, { board: Math.floor(m / grid.cells), cell: m % grid.cells }), root));
 
   const run = evaluator(load, settings);
   function evaluate(state, mode = 'value', rngSeed) {
@@ -108,21 +95,19 @@ export async function measure(load, model, cases) {
       policies.push(policy);
     }
   }
-  const check = cases.length ? { n: cases.length, ...parity(cases, values, 'probs') } : null;
+  const check = { n: cases.length, ...parity(cases, values, 'probs') };
   const direct = [];
   if (dual) {
-    if (check) {
-      const images = Array.from(graphs[0].cells, i => symmetricPositions(grid, Math.floor(i / 9), i % 9));
-      check.policy = parity(cases, policies, 'policy', images);
-    }
+    const images = Array.from(graphs[0].cells, i => symmetricPositions(grid, Math.floor(i / grid.cells), i % grid.cells));
+    check.policy = parity(cases, policies, 'policy', images);
     const ai = rule.ais.find(a => a.id === 'gnn').create({ model, mode: 'policy', temperature: 0 },
       { loadModel: id => load(id, rule, settings) });
     for (const [i, state] of states.slice(0, graphs.length).entries()) {
       const t = performance.now();
       const move = await ai.selectMove(state, state.current);
       direct.push(performance.now() - t);
-      const legal = rule.legal(state, grid).map(m => m.board * 9 + m.cell);
-      const pick = move.board * 9 + move.cell;
+      const legal = rule.legal(state, grid).map(m => m.board * grid.cells + m.cell);
+      const pick = move.board * grid.cells + move.cell;
       if (!legal.includes(pick) || legal.some(j => policies[i][j] > policies[i][pick] + 1e-4)) {
         throw Error(`第 ${i + 1} 个局面的直接选点与合法策略分数不符`);
       }

@@ -1,0 +1,33 @@
+{
+  "standard": {
+    "dataset": "standard/datasets/sampled-001",
+    "preset": [],
+    "sampling": "standard/evaluations/round-openings/excluded.json",
+    "exclude": {
+      "standard/evaluations/round-openings": ["excluded.json", "openings.json"],
+      "standard/datasets/holdout-001": ["dev.json", "select.json", "test.json", "extra.json", "interpolation.json", "open.json"],
+      "standard/evaluations/search-openings": ["openings.json"],
+      "standard/evaluations/selfplay-openings": ["openings.json"]
+    },
+    "batches": {
+      "standard/games/selfplay-001": ["standard/m8-round/generation/games.jsonl", "f2961bb2ca8c36a3704e32148e2a8dc1ed4657dad7ebb51ba29e752db2eaeb6d"]
+    },
+    "pilots": {
+      "standard/evaluations/round-pilot": ["standard/m8-round/pilot/games.jsonl", "b1c601f79ab6dc0ce88cb4fedf66ad024684829101a8550f9203393aa94bff65"]
+    }
+  },
+  "local-lines": {
+    "dataset": "local-lines/datasets/sampled-001",
+    "preset": [37, 39, 41, 43],
+    "sampling": "local-lines/evaluations/play-openings/openings.json",
+    "exclude": {
+      "local-lines/evaluations/play-openings": ["openings.json"]
+    },
+    "batches": {
+      "local-lines/games/selfplay-001": ["scoring/m6-search/play/round-1/games.jsonl", "25ffd36bc3997759c28cb697e845005a4ac1bb283891f3d00172c4f47093a506"],
+      "local-lines/games/selfplay-002": ["scoring/m6-search/play/round-2/games.jsonl", "5574a689fb205c2946166a8fbc84eb435a729b460e14a3c5391b747394ada2d2"],
+      "local-lines/games/selfplay-003": ["scoring/m6-search/play/round-3/games.jsonl", "b9a787dba236db05eb84cbb1bde4dba3f5c3b08d52622b7e7f013d832b6f2238"],
+      "local-lines/games/selfplay-004": ["scoring/m6-search/play/round-4/games.jsonl", "422309b327b40fb80faef712ed4ef52eb950f8e17ebd4c73413296fc56f24be6"]
+    }
+  }
+}

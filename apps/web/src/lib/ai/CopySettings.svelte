@@ -9,7 +9,7 @@
   import Icon from '../Icon.svelte';
   import { choiceSummary } from './library';
   import { copiedEvaluation, copiedSeat, seatMethod, seatTrials, sections } from './copy';
-  import { applyEvaluation, evaluationTarget } from './evaluationTarget';
+  import { applyEvaluation, evaluationTarget } from './evaluationTarget.svelte';
 
   let { source }: { source: AiTarget } = $props();
   const prefix = $props.id();
@@ -22,8 +22,6 @@
     if (!evaluation.config) return '请先修正来源规则';
     return choiceSummary(evaluation.engine, evaluation.models, evaluation.key, evaluation.id).issue;
   });
-  const caption = $derived(from ? '棋手间完整复制，评估复制兼容项' :
-    source === 'rating' ? '复制全部兼容设置' : '公平性与首步热力图可整组复制');
 
   type Action = { note: string; same?: boolean; trial?: string; run?: () => void };
   function label(id: AiTarget) {
@@ -32,11 +30,9 @@
   const targets = $derived.by(() => {
     const ids: AiTarget[] = [0, 1, ...sections.map(s => s.id)];
     return ids.filter(id => id !== source).map(id => ({
-      id, name: label(id), action: problem ? { note: problem } as Action :
-        typeof id === 'number' ? toSeat(id) : toEvaluation(id),
+      id, name: label(id), action: typeof id === 'number' ? toSeat(id) : toEvaluation(id),
     }));
   });
-  const detail = $derived(problem || caption);
 
   function toSeat(id: Player): Action {
     const current = game.seats[id]!.seat;
@@ -92,56 +88,49 @@
 </script>
 
 <footer class="copies" aria-label="复制 AI 设置">
-  <div class="caption">
+  {#if problem}
+    <span class="issue" role="status">暂不可复制 · {problem}</span>
+  {:else}
     <strong><Icon name="copy" size={15}/>复制到</strong>
-    <span class="truncate" title={detail}>{detail}</span>
-  </div>
-  <div class="targets">
     {#each targets as { id, name, action } (id)}
       <button class={{ matched: action.same }} aria-label={'复制到' + name} title={action.note}
         aria-disabled={!action.run} aria-describedby={prefix + '-' + id}
         onclick={() => copy(id, action)}>
-        {#if typeof id === 'number'}<span class="stone"><Mark player={id}/></span>方{:else}{name}{/if}
+        {#if typeof id === 'number'}
+          <span class="stone"><Mark player={id}/></span>
+        {:else if id === 'heatmap'}
+          <span class="full">首步</span>热力图
+        {:else if id === 'rating'}
+          <span class="full">局面</span>分析
+        {:else}
+          {name}
+        {/if}
         {#if action.same}<span class="check" in:stamp><Icon name="check" size={12}/></span>{/if}
         <span class="sr-only" id={prefix + '-' + id}>{action.note}</span>
       </button>
     {/each}
-  </div>
+  {/if}
 </footer>
 
 <style>
-  .copies { flex: none; padding: 9px var(--panel-x) 12px; border-top: 1px solid var(--line); color: var(--fg-2); }
-  .caption, strong, .targets, button { display: flex; align-items: center; gap: 6px; }
-  .caption { justify-content: space-between; font-size: var(--fs-xs); line-height: 20px; margin-bottom: 6px; }
+  .copies, strong, button { display: flex; align-items: center; gap: 6px; }
+  .copies { flex: none; padding: 10px var(--panel-x); border-top: 1px solid var(--line); color: var(--fg-2); }
+  .issue { font-size: var(--fs-sm); overflow-wrap: anywhere; }
   strong { flex: none; font-weight: 600; color: var(--fg); font-size: var(--fs-sm); }
-  button { position: relative; flex: 1 1 auto; gap: 3px; justify-content: center; min-height: 32px; padding: 4px; font-size: 13px; white-space: nowrap; }
+  button { position: relative; flex: 1 0 auto; gap: 0; justify-content: center; min-height: 34px; padding: 4px; font-size: 13px; white-space: nowrap; }
   .stone { display: flex; width: 16px; height: 16px; }
   button[aria-disabled=true] { color: var(--fg-3); background: var(--surface-2); border-color: var(--line); cursor: default; }
   button.matched { color: var(--accent-strong); }
-  .check { position: absolute; top: 1px; right: 1px; display: flex; }
-  @container (max-width: 366px) {
-    .copies { padding: 7px 10px 9px; }
-    .caption { font-size: 11px; }
-    .targets { gap: 3px; }
-    button { font-size: 12px; padding-inline: 3px; gap: 1px; }
-    .stone { width: 14px; height: 14px; }
+  .check {
+    position: absolute; top: -5px; right: 1px; display: flex; padding: 1px;
+    background: var(--accent-soft); border-radius: 50%;
+  }
+  @container (max-width: 359px) {
+    .copies { padding: 8px 10px; }
+    strong, button { font-size: 12px; }
+    strong :global(svg), .full { display: none; }
   }
   @media (max-height: 395px) {
-    .copies { display: flex; align-items: center; gap: 8px; padding-block: 5px; }
-    .caption { margin: 0; }
-    .caption span, .caption :global(svg) { display: none; }
-    .targets { flex: 1; min-width: 0; }
-  }
-  @container (max-width: 375px) {
-    @media (max-height: 395px) {
-      .copies { padding: 4px 6px; gap: 3px; }
-      strong { font-size: 11px; }
-      button { padding-inline: 2px; font-size: 11px; }
-    }
-  }
-  @container (max-width: 310px) {
-    .caption { font-size: 10px; }
-    button { font-size: 11px; }
-    .check :global(svg) { width: 10px; height: 10px; }
+    .copies { padding-block: 5px; }
   }
 </style>

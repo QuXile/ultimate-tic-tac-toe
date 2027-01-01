@@ -1,10 +1,10 @@
 import type { MatchConfig } from './archive';
 import { declaredMaxMoves } from './fold';
-import type { AnyRule } from './rule';
+import type { Rule } from './rule';
 import { checkSettings } from './settings';
 import type { Seats, Settings } from './types';
 
-export function matchConfig(rule: AnyRule, values: Settings, seats: Seats): MatchConfig {
+export function matchConfig(rule: Rule, values: Settings, seats: Seats): MatchConfig {
   const settings = { ...values };
   for (const def of rule.settings()) {
     if (def.visibleWhen?.(values) === false) settings[def.key] = def.default;
@@ -13,7 +13,7 @@ export function matchConfig(rule: AnyRule, values: Settings, seats: Seats): Matc
   return { ruleId: rule.meta.id, ruleVersion: rule.meta.version, settings, seats, maxMoves };
 }
 
-export function validateConfig(rule: AnyRule, draft: Settings, seats: Seats) {
+export function validateConfig(rule: Rule, draft: Settings, seats: Seats) {
   const { values, errors: fieldErrors, ok } = checkSettings(rule.settings(), draft);
   if (!ok) return { fieldErrors, error: Object.values(fieldErrors)[0]!, config: null };
   try {

@@ -1,9 +1,26 @@
 import { expect, it } from 'vitest';
+import { ANY_OPENING } from '../mechanics/opening';
 import { presetSettings } from '../presets';
 import { gameRule } from '../rules';
 import { calibrationFor } from './calibration';
 import { availableModels, seatIssue } from './models';
 import { resolveStrategy, searchProfile, strategyStatus } from './strategy';
+
+it('连线数领先自动匹配两路连宫策略，仍尊重手选，不套用标准规则校准', () => {
+  const lead = presetSettings('standard-lead');
+  for (const settings of [lead, { ...lead, ...ANY_OPENING }]) {
+    const profile = searchProfile(gameRule.create(settings));
+    for (const purpose of ['seat', 'rating', 'fairness', 'heatmap'] as const) {
+      expect(resolveStrategy(profile, 'mcts', 'auto', purpose)?.id).toBe('line');
+      expect(resolveStrategy(profile, 'minimax', 'auto', purpose)?.id).toBe('line');
+    }
+    expect(resolveStrategy(profile, 'mcts', 'classic')?.id).toBe('classic');
+    expect(calibrationFor({ settings })).toBe(false);
+  }
+  const custom = searchProfile(gameRule.create({ ...lead, unavailable: 'end' }));
+  expect(resolveStrategy(custom, 'mcts')?.id).toBe('classic');
+  expect(resolveStrategy(custom, 'minimax')).toBeUndefined();
+});
 
 it('首步限制和未使用的长度不改变适用策略，校准只跟对应的模拟策略走', () => {
   const settings = { ...presetSettings('scoring-default'), firstCells: 'corner', macroK: 2, crossK: 2 };

@@ -134,7 +134,7 @@
         </div>
       {/key}
     {:else}
-      <p>当前范围内没有匹配的着法。可以切换棋手或更换分类。</p>
+      <p>当前范围内没有匹配的着法。</p>
     {/if}
     <button class="minor restore" disabled={locator.origin > game.track.max} onclick={() => locator.clear(true)}>
       <Icon name="undo" size={15}/>返回定位前的第 {locator.origin} 步
