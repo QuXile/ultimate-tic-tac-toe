@@ -2,6 +2,7 @@
   import type { ratingSummary } from '../ai/ratingSummary';
   import { aiLabel, resultNames } from './marks';
   import Icon from '../Icon.svelte';
+  import PanelState from '../PanelState.svelte';
   import RatingMark from './RatingMark.svelte';
   import ResultMark from './ResultMark.svelte';
 
@@ -31,7 +32,7 @@
     {/each}
   </div>
   {#if stats.special.length}
-    <div class="tempo">首选中
+    <div class="tempo">其中
       {#each stats.special as { grade, count }}
         <span><RatingMark {grade} size={17}/>{aiLabel(grade)} {count} 次</span>
       {/each}
@@ -56,7 +57,7 @@
   {/if}
   {@render losses(stats.proof)}
 {/if}
-{#if !stats.grades.length && !stats.results.length && !stats.proof.count}<div class="row">暂无可比较的估分或求解结果。</div>{/if}
+{#if !stats.grades.length && !stats.results.length && !stats.proof.count}<PanelState icon="chart" title="暂无可比较的估分或求解结果" compact/>{/if}
 
 <style>
   .row { display: flex; align-items: center; justify-content: space-between; gap: 2px 6px; flex-wrap: wrap;

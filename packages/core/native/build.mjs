@@ -20,9 +20,9 @@ for (const name of ['rules', 'search', 'inference']) {
   }
   execFileSync(process.env.WASM_CXX || 'clang++', [
     '--target=wasm32', '-O3', '-std=c++17', '-ffp-contract=off', '-fno-exceptions', '-fno-rtti',
-    ...(name === 'inference' ? ['-msimd128'] : []),
+    ...(name === 'inference' ? ['-msimd128'] : name === 'search' ? ['-fno-unroll-loops'] : []),
     '-nostdlib', '-mbulk-memory', '-Wl,--no-entry', '-Wl,--strip-all', '-Wl,--max-memory=' + (name === 'search' ? 256 : 128) * 1024 * 1024,
-    '-Wl,-z,stack-size=' + (name === 'rules' ? 65536 : 1048576), name + '.cpp', '-o', name + '.wasm',
+    '-Wl,-z,stack-size=' + ({ rules: 64, search: 320, inference: 320 }[name] * 1024), name + '.cpp', '-o', name + '.wasm',
   ], { cwd: dir, stdio: 'inherit', windowsHide: true });
   appendFileSync(file, Buffer.concat([Buffer.from([0, 4 + source.length, 3]), Buffer.from('src'), source]));
 }

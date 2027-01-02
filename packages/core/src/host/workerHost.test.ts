@@ -15,7 +15,7 @@ const rating = {
   proofNodes: 1_000, share: 0, stepMs: 0, totalMs: 0,
 } as const;
 const seed = { id: moves[0]!.board * state.grid.cells + moves[0]!.cell, low: 0, high: 1 };
-const search = { state, player: state.current, settings: { budget: 'time', timeLimitMs: 100, noteInfo: true }, aiId: 'dual' };
+const search = { state, player: state.current, settings: { budget: 'time', timeLimitMs: 100, noteInfo: true }, aiId: 'mcts' };
 
 function local(load?: Parameters<typeof runSearchWorker>[1]) {
   const channels: WorkerChannel[] = [];
@@ -97,7 +97,7 @@ it('等候线程时被取消的房间不会收到别人的回包，也不会堵�
   const env = local();
   const pool = new AIWorkerPool(1, env.createChannel);
   const hosts = Array.from({ length: 3 }, () => pool.host(ruleId));
-  const [a, b, c] = hosts.map(h => h.request({ ...search, aiId: 'mcts' }));
+  const [a, b, c] = hosts.map(h => h.request(search));
   b!.cancel();
   expect(await b!.result).toBeNull();
   expect(moves).toContainEqual(await a!.result);
@@ -107,17 +107,20 @@ it('等候线程时被取消的房间不会收到别人的回包，也不会堵�
   expect(env.channels).toHaveLength(0);
 });
 
-it('混合决策同时发出两次搜索，单引擎沿用通道，备注随对应的走法返回', async () => {
+it('每席保留自己的搜索通道，旧句柄不取消下一手', async () => {
   const env = local();
   const host = new WorkerAIHost(env);
-  const duel = host.request(search);
-  expect(env.channels).toHaveLength(2);
-  expect(moves).toContainEqual(await duel.result);
-  expect(duel.note).toMatch(/MCTS.*Minimax/);
-  const next = host.request({ ...search, aiId: 'mcts' });
-  duel.cancel();
+  const first = host.request(search);
+  expect(moves).toContainEqual(await first.result);
+  expect(first.note).toBeTruthy();
+  const next = host.request(search);
+  first.cancel();
   expect(moves).toContainEqual(await next.result);
-  expect(next.note).not.toContain('Minimax');
+  expect(env.channels).toHaveLength(1);
+  const after = rule.apply(state, state.grid, moves[0]!);
+  const reply = host.request({ ...search, state: after, player: after.current });
+  expect(rule.legal(after, after.grid)).toContainEqual(await reply.result);
+  expect(env.channels).toHaveLength(2);
   host.dispose();
   expect(env.channels).toHaveLength(0);
 });
@@ -125,7 +128,7 @@ it('混合决策同时发出两次搜索，单引擎沿用通道，备注随对�
 it('换座后，已取消的搜索不能把走法或备注交给下一手', async () => {
   const env = local();
   const host = new WorkerAIHost(env);
-  const old = host.request({ ...search, aiId: 'mcts' });
+  const old = host.request(search);
   const channel = env.channels[0];
   const next = host.request({ ...search, aiId: 'minimax', settings: { budget: 'work', depth: 2 } });
   expect(await old.result).toBeNull();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sentence } from '../uiText';
   import type { ComponentProps, Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { describeSetting, type SettingDef, type Settings, type SettingValue } from '@uttt/core';
@@ -83,7 +84,7 @@
     <div id="{id}-note" class="notes">
       {#if note}<span class="sr-only">{note}</span>{/if}
       {#if range && !reading}<span class="sr-only">范围 {range}</span>{/if}
-      {#if error}<span class="tone-error" role="alert">{error}{#if layout === 'inline'} 本组更改尚未生效。{/if}</span>
+      {#if error}<span class="tone-error" role="alert">{sentence(error)}{#if layout === 'inline'}本组未生效。{/if}</span>
       {:else if extra}<span class="extra">{extra}</span>{/if}
     </div>
   {/if}
@@ -98,7 +99,7 @@
   .caption > :global(svg), .line:focus-within .caption { color: var(--accent-strong); }
   .line:has(:enabled) label { cursor: pointer; }
   select, input[type="number"] {
-    flex: none; width: min(46%, var(--value-w)); min-width: 0; min-height: 32px;
+    flex: none; width: min(46%, var(--value-w)); min-width: 0; min-height: var(--control-sm);
     font-size: var(--fs-sm); padding-inline: 8px; font-weight: 400;
   }
   .reading .caption, .off { color: var(--fg-2); font-weight: 450; }

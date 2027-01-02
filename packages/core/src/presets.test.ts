@@ -37,7 +37,7 @@ it('标准规则仍为不限首步的默认值，其他四套预设分别允许�
   expect(aiPresetFor(presetSettings('conquest-default'))).toBe('conquest-default');
 });
 
-it('连线数领先允许追平和易主，全盘连宫优先，其次比较归属宫数，仍相同才和棋', () => {
+it('连线争宫允许追平和易主，全盘连宫优先，其次比较归属宫数，仍相同才和棋', () => {
   const start = rule.create(presetSettings('standard-lead'));
   for (const [seed, decision, result] of [[31, 'territory', 'win'], [23, 'macro', 'win'], [192, null, 'draw']] as const) {
     const rng = createRng(seed);

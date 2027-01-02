@@ -10,7 +10,7 @@
 <style>
   span {
     display: inline-flex; gap: 5px; align-items: center; padding: 3px 7px; border-radius: var(--r-sm);
-    background: var(--accent-soft); color: var(--accent-strong); white-space: nowrap; font-size: 12px; font-weight: 550;
+    background: var(--accent-soft); color: var(--accent-strong); white-space: nowrap; font-size: var(--fs-xs); font-weight: 550;
   }
   .locked { background: var(--surface-3); color: var(--fg-2); }
 </style>

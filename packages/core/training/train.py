@@ -151,7 +151,7 @@ def train(job):
 
     def compute(ids, release=True):
         net.zero_grad(set_to_none=release)
-        nodes = data.unpack(targets.frames.index_select(0, ids))
+        nodes = data.unpack(targets.frames.index_select(0, ids), net)
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda" and cfg.get("amp", True)):
             if dual:
                 wdl, policy = net(nodes, data.edges, data.cells)

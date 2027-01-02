@@ -160,6 +160,10 @@ export interface ModelPrediction {
   readonly visits: number;
   readonly proven: boolean;
   readonly opening?: Move;
+  readonly openings?: {
+    readonly symmetric: boolean;
+    readonly choices: readonly { move: Move; probabilities: ModelPrediction['probabilities'] }[];
+  };
   readonly elapsedMs: number;
   readonly decided: false;
   readonly playouts: 0;

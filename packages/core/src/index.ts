@@ -91,7 +91,7 @@ export {
 } from './winRate';
 
 export { formatCount, formatElapsed, formatElapsedExact, formatMargin, formatPercent1, percent1 } from './format';
-export { EVALUATIONS, FAIRNESS_BATCH } from './evaluation';
+export { EVALUATIONS, OPENING_SETTINGS, FAIRNESS_BATCH } from './evaluation';
 
 export {
   APP_SETTINGS,
@@ -152,8 +152,8 @@ export {
   type Goals, type Metric,
 } from './mechanics/goals';
 export {
-  STRATEGIES, resourcesFor, strategySetting, strategyIssue, strategyStatus, searchProfile, specializedStrategy, resolveStrategy, calibrationOf,
-  type SearchProfile, type Strategy, type StrategyFamily, type StrategyStatus, type AiPurpose, type Resource,
+  MCTS_FEATURES, searchProfile, searchPlan, searchSetting,
+  type SearchProfile, type SearchPlan, type StrategyFamily, type AiPurpose,
 } from './ai/strategy';
 
 export {
@@ -179,6 +179,6 @@ export {
 export { mergeDistance, optimalDistance, afterMove, type Distance } from './distance';
 export { PROOF_FEATURES, proofFeatures } from './mechanics/kernel';
 export { mctsTreeBytes } from './ai/mcts';
-export { availableModels, resolveModel, resolveEvaluation, evaluationIssue, matchIssue, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';
+export { availableModels, resolveModel, resolveEvaluation, evaluationIssue, matchIssue, matchIssues, modelIssue, seatIssue, supportsModelPreset, type ModelHeads, type ModelSet, type ModelSupport } from './ai/models';
 export { builtinPredictor } from './ai/neural/inference';
 export { graphEncoder, GRAPH_WIDTH, type GameGraph, type Predictor } from './ai/neural/graph';

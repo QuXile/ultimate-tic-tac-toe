@@ -1,4 +1,3 @@
-import { strategySetting } from '../strategy';
 import { MAX_MOVES } from '../../grid';
 import type { SettingDef, Settings } from '../../types';
 import { noteInfoSetting } from '../searchInfo';
@@ -7,20 +6,19 @@ import { type BudgetSpec, NORMAL, STRONGEST, TEMPERATURE, readBudget, searchBudg
 const DEPTH_LIMIT: BudgetSpec = { key: 'depth', default: NORMAL.depth, min: 1, max: MAX_MOVES };
 const nodes = { key: 'nodeLimit', default: NORMAL.nodeLimit, min: 0, max: STRONGEST.nodeLimit };
 
-export const minimaxLimits: SettingDef[] = [
+const minimaxLimits: SettingDef[] = [
   { ...DEPTH_LIMIT, label: '搜索深度', type: 'int',
-    description: '双方各走一步算两层。最多搜到剩余空格数。' },
+    description: '每手一层，最多搜到剩余空格数。' },
   { ...nodes, label: '节点上限', type: 'int',
-    description: value => value === 0 ? '不限制节点数。若也不限时，将按完整深度搜索，层数过多可能耗时很长。'
-      : '达到上限时采用最近一次完整搜索的结果。填 0 可取消节点上限。' },
+    description: value => value === 0 ? '不限节点。若也不限时，深搜可能耗时很长。'
+      : '达到上限时沿用上次完整结果。0 表示不限。' },
 ];
 
 export const MINIMAX_SETTINGS: readonly SettingDef[] = [
-  strategySetting('minimax'),
   ...searchSettings('搜索量', ...minimaxLimits),
   {
     ...TEMPERATURE,
-    description: '数值越大越随机，0 时选择本次搜索中评分最高的落子。',
+    description: '0 选最高分，越大越随机。',
   },
   noteInfoSetting('每一步都记录搜索深度、节点数和用时。'),
 ];
@@ -32,7 +30,6 @@ export function resolveMinimaxBudget(settings: Settings) {
 
 export interface MinimaxConfig {
   readonly maxDepth: number;
-  readonly strategy?: unknown;
   readonly cache?: object;
   readonly nodeLimit?: number;
   readonly timeLimitMs: number;

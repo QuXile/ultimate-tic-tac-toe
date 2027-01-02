@@ -10,6 +10,7 @@ import torch
 
 from evaluate import after_moves, decision_loss, exact_choices, merged_cases, paired_decisions, web_order
 from frames import solved_rows
+from label import disagreements
 from solve import distinct_branches, unsolved_ids
 from successors import proven_children
 from targets import SiblingPairs, policy_loss, sibling_loss, training_set
@@ -29,6 +30,32 @@ def tiny_data(played, frames, votes):
 
 
 class ProofTargets(unittest.TestCase):
+    def test_refresh_only_unproved_disagreements_in_original_row_order(self):
+        with TemporaryDirectory() as tmp, patch.object(workspace, "ROOT", Path(tmp)):
+            path = Path(tmp)
+            data = SimpleNamespace(device="cpu", digest="original", path=path, table=lambda split: range(5))
+            frames = np.zeros((5, 200), np.uint8)
+            frames[:, :2] = 4
+            frames.tofile(path / "train.bin")
+            source = "local-lines/labels/initial"
+            folder = workspace.folder(source)
+            folder.mkdir(parents=True)
+            prior = np.zeros((4, 81), np.float32)
+            prior[:, :2] = [[.1, .9], [.5, .5], [.2, .8], [.8, .2]]
+            def save(ids, digest="original"):
+                np.savez(folder / "labels.npz", ids=ids, digest=digest, policy=prior, proof=[2, 2, 0, 2])
+
+            save([3, 0, 2, 1])
+            with patch("networks.load", return_value=(None, None)), patch(
+                    "data.predict", return_value=(None, torch.tensor([[2., 1.]] * 4))):
+                mask, original = disagreements(data, source, "model", "last")
+            np.testing.assert_array_equal(np.flatnonzero(mask), [3])
+            np.testing.assert_array_equal(original[0], [3, 0, 2, 1])
+            for ids, digest in [([1, 1, 2, 3], "original"), ([1, 2, 3, 4], "other")]:
+                save(ids, digest)
+                with self.assertRaisesRegex(ValueError, "旧搜索策略"):
+                    disagreements(data, source, "model", "last")
+
     def test_loss_counts_the_set_of_best_moves(self):
         # 前两行都将 75% 概率给了保和着，集合损失应相同，模仿损失可以不同。
         x = torch.tensor([[.5, .25, .25], [.125, .625, .25], [.5, .25, .25],
@@ -139,6 +166,21 @@ class ProofTargets(unittest.TestCase):
             self.assertEqual(targets.sibling_start, 2)
             order = targets.order(1)
             np.testing.assert_array_equal(order[order >= 2], [2, 3])
+
+            # 合并后自弈样本排在配对样本之前，首个自弈策略不能读到哨兵零行。
+            mix = "standard/datasets/mixed"
+            path = workspace.folder(mix)
+            path.mkdir(parents=True)
+            np.array([1], np.int32).tofile(path / "overlap.i32")
+            one = torch.tensor([[1., 0., 0.]])
+            policy = torch.eye(1, 81)
+            rows = ({}, base[:1], one, policy, torch.ones((1, 2), dtype=torch.int32))
+            with patch("targets.selfplay_targets", return_value=rows):
+                combined = training_set(data, dict(cfg, siblingWeight=.8, mix=mix))
+            self.assertEqual(combined.sibling_start, 3)
+            self.assertEqual(sorted(combined.order(1)), [0, 2, 3, 4])
+            torch.testing.assert_close(combined.policy(torch.tensor([2])), policy)
+            self.assertFalse(combined.policy(torch.tensor([3, 4, 5])).any())
 
     def test_siblings_stay_in_same_batch_and_skip_same_result(self):
         parents = np.array([3, 10, 4, 3, 4, 3, 10, 4])

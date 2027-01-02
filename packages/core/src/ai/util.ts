@@ -87,7 +87,7 @@ export function searchSettings(unit: string, ...limits: SettingDef[]): SettingDe
       ...time, label: '每步限时（毫秒）', type: 'int', visibleWhen: s => s['budget'] !== 'work',
       description: (_, s) => s['budget'] === 'both'
         ? '达到任一上限即停止。'
-        : `按设备和局面调整${unit}。达到搜索量上限、只剩一种走法或已知结果时可提前结束。`,
+        : `自动调整${unit}。已达上限、仅剩一着或已知结果时可提前结束。`,
     },
     ...limits.map(field => ({ ...field, visibleWhen: (s: Settings) => s['budget'] !== 'time' })),
   ];

@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
-import { modelFiles, serveModel } from './assets.ts';
+import { modelDefines, modelFiles, serveModel } from './assets.ts';
 import { parseManifest } from './manifest.ts';
 import archive from './builtin/archive.json' with { type: 'json' };
+import layouts from './builtin/layout.json' with { type: 'json' };
 
 const builtin = resolve(import.meta.dirname, 'builtin');
 export const modelDir = process.env['UTTT_MODELS_DIR'] ?? builtin;
@@ -22,18 +23,19 @@ const models = modelDir ? parseManifest(readFileSync(resolve(modelDir, 'manifest
       archived: true, archiveReason: record.reason, replacement: record.replacement,
     }) };
   }) : [];
-export const define = { __UTTT_MODELS__: JSON.stringify(models) };
+export const define = modelDefines(models, layouts);
 
-// 评测工具读取完整清单，首屏和两种工作线程只需匹配与推理字段。
-const details = models.map(({ id, name, verified, experimental, symmetric, heads, archived, ...info }) =>
-  ({ runtime: { id, name, verified, experimental, symmetric, heads, archived }, info }));
+// 评测保留完整清单。网页和房间的匹配、详情、加速索引与文件共用同一份筛选结果。
+const bundled = models.filter(m => !m.archived);
+const details = bundled.map(({ id, name, verified, experimental, symmetric, heads, ...info }) =>
+  ({ runtime: { id, name, verified, experimental, symmetric, heads }, info }));
 export const runtimeDefines = {
-  __UTTT_MODELS__: JSON.stringify(details.map(m => m.runtime)),
+  ...modelDefines(details.map(m => m.runtime), layouts),
   __UTTT_MODEL_DETAILS__: JSON.stringify(Object.fromEntries(details.map(m => [m.runtime.id, m.info]))),
 };
 
 export function modelAssets(dev: boolean): Plugin {
-  const files = modelFiles(models, modelDir || builtin);
+  const files = modelFiles(bundled, modelDir || builtin);
   return {
     name: 'uttt-models',
     buildStart() {

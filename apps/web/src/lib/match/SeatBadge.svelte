@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { resolveAiSettings, type Seat } from '@uttt/core';
+  import { resolveAiSettings, seatIssue, type Seat } from '@uttt/core';
   import { HOST, type Member } from '../../../lan/protocol';
   import { modelEntry } from '../../../models/catalog';
   import { game } from '../game.svelte';
@@ -9,8 +9,7 @@
   let { seat, holder, detail = false }: { seat?: Seat; holder?: Member; detail?: boolean } = $props();
 
   const preset = $derived.by(() => {
-    if (seat?.kind !== 'ai') return;
-    if (seat.aiId === 'random') return '默认';
+    if (seat?.kind !== 'ai' || seat.aiId === 'random' || seatIssue(seat, game.seatModels)) return;
     const factory = game.rule.ais.find(item => item.id === seat.aiId)!;
     const valueOnly = seat.aiId === 'gnn' && modelEntry(game.seatModels, seat.settings['model'])?.heads === 'value';
     const defs = factory.settings();
@@ -36,11 +35,11 @@
     display: block; flex: none; padding: 0 7px; border-radius: 999px;
     background: var(--accent-soft); color: var(--accent-strong);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
-    font-size: 12px; line-height: 20px; font-weight: 550; white-space: nowrap;
+    font-size: var(--fs-xs); line-height: 20px; font-weight: 550; white-space: nowrap;
   }
   .preset:not(.detail) { max-width: min(46%, max(4.2em, 100% - 7.5em)); overflow: hidden; text-overflow: ellipsis; }
   .away { background: var(--warn-soft); color: var(--warn); }
   @media (max-width: 380px) {
-    span { padding-inline: 6px; font-size: 11px; line-height: 18px; }
+    span { padding-inline: 6px; font-size: var(--fs-dense); line-height: 18px; }
   }
 </style>

@@ -22,18 +22,23 @@ function intervalText({ lower, upper }: Extract<DistanceView, { kind: 'range' }>
   return (lower > 1 ? lower + separator : '≤') + upper;
 }
 
-// 候选按落子方计，局面按胜方计。保和长度逐个列出，不能把缺口当成连续区间。
-export function distanceCode(score: number, d?: DistanceView) {
+// 候选按落子方计，局面按胜方计。保和长度列不下时只报种数，不能把缺口当成连续区间。
+export function distanceCode(score: number, d?: DistanceView, drawLimit = 9) {
   if (!d) return '';
   const prefix = score === 1 ? 'W' : score === 0 ? 'L' : 'D';
   if (d.kind === 'exact') return prefix + d.count;
-  if (d.kind === 'draws') return score === .5 && !separateLength(d) ? 'D' + d.draws.join('/') : '';
+  if (d.kind === 'draws') {
+    if (score !== .5) return '';
+    if (!d.complete) return d.draws.length > 1 ? 'D×n' : '';
+    return separateLength(d, drawLimit) ? 'D×' + d.draws.length : 'D' + d.draws.join('/');
+  }
   return score === .5 ? '' : prefix + intervalText(d, '~');
 }
 
-export function separateLength(d?: DistanceView) {
-  // 紧凑列最多容纳 D12/34/56。更长的集合在详情中列全。
-  return d?.kind === 'draws' && (!d.complete || d.draws.length > 3 || d.draws.join('/').length > 8);
+export function separateLength(d?: DistanceView, drawLimit = 9) {
+  // 单一步数始终显示为 D 加步数。默认最多列到 D12/34/56。
+  return d?.kind === 'draws' && (!d.complete || d.draws.length > 3 ||
+    d.draws.length > 1 && 1 + d.draws.join('/').length > drawLimit);
 }
 
 export function distanceLabel(d?: DistanceView) {

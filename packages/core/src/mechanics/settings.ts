@@ -56,8 +56,8 @@ const unavailable: SettingDef = {
     { value: 'end', label: '立即结算' },
   ],
   description: value => value === 'end'
-    ? '目标宫已满或下一方不得在此落子时，立即结算本局。'
-    : '目标宫已满或下一方不得在此落子时，可另选能下的宫。无处可下时结算。',
+    ? '目标宫已满或对方禁落时，立即结算。'
+    : '目标宫已满或对方禁落时可换宫，无处可下则结算。',
 };
 
 export const mechanics = {

@@ -1,4 +1,5 @@
 import { tick } from 'svelte';
+import { verticalFit, watchPlacement } from './placement';
 
 interface MenuOptions {
   count: () => number;
@@ -12,7 +13,7 @@ export class Menu {
   active = $state(0);
   root = $state<HTMLElement | null>(null);
   trigger = $state<HTMLElement | null>(null);
-  panel = $state<HTMLElement | null>(null);
+  #panel?: HTMLElement;
   readonly #opts: MenuOptions;
 
   constructor(opts: MenuOptions) {
@@ -39,7 +40,6 @@ export class Menu {
     const current = this.#opts.index();
     this.active = current >= 0 && current < this.#opts.count() ? current : 0;
     await tick();
-    this.place();
     this.#focusRow();
   }
 
@@ -51,18 +51,37 @@ export class Menu {
     this.trigger?.focus({ preventScroll: true });
   }
 
-  place = () => {
-    const { root, panel } = this;
-    if (!root || !panel) return;
-    const edge = root.closest('.scroll-y, .side-col')!.getBoundingClientRect();
-    const rect = root.getBoundingClientRect();
-    const above = rect.top - Math.max(edge.top, 0) - 12;
-    const below = Math.min(edge.bottom, window.innerHeight) - rect.bottom - 12;
-    const flip = below < 240 && above > below;
-    panel.style.setProperty('--room', Math.max(60, flip ? above : below) + 'px');
-    panel.style.setProperty('--enter-from', flip ? '4px' : '-4px');
-    panel.style.top = flip ? 'auto' : 'calc(100% + 5px)';
-    panel.style.bottom = flip ? 'calc(100% + 5px)' : 'auto';
+  attach = (panel: HTMLElement) => {
+    const root = this.root;
+    if (!root) return;
+    const container = root.closest<HTMLElement>('.scroll-y, .side-col')!;
+    const bar = root.closest('dialog') ? null : document.querySelector('.topbar');
+    this.#panel = panel;
+    const stop = watchPlacement(panel, root, () => {
+      const rect = root.getBoundingClientRect();
+      const edge = container.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const top = Math.max(edge.top, bar?.getBoundingClientRect().bottom ?? 0, viewport?.offsetTop ?? 0);
+      const bottom = Math.min(edge.bottom, viewport ? viewport.offsetTop + viewport.height : window.innerHeight);
+      if (rect.bottom <= top || rect.top >= bottom) return void this.close(false);
+
+      const height = Math.min(360, panel.scrollHeight + panel.offsetHeight - panel.clientHeight);
+      const { flip, space } = verticalFit(rect, { top, bottom }, height, 12);
+      const left = Math.max(edge.left, viewport?.offsetLeft ?? 0) + 6;
+      const right = Math.min(edge.right, viewport ? viewport.offsetLeft + viewport.width : window.innerWidth) - 6;
+      const x = Math.max(left, Math.min(rect.left, right - panel.offsetWidth));
+
+      panel.style.maxHeight = Math.min(360, space) + 'px';
+      panel.style.maxWidth = Math.max(0, right - left) + 'px';
+      panel.style.setProperty('--enter-from', flip ? '4px' : '-4px');
+      panel.style.top = flip ? 'auto' : 'calc(100% + 5px)';
+      panel.style.bottom = flip ? 'calc(100% + 5px)' : 'auto';
+      panel.style.left = x - rect.left + 'px';
+    }, container);
+    return () => {
+      stop();
+      this.#panel = undefined;
+    };
   };
 
   pick(index: number): void {
@@ -113,7 +132,7 @@ export class Menu {
   }
 
   #focusRow(): void {
-    const row = this.panel?.querySelector<HTMLElement>('[role="menuitem"][tabindex="0"]');
+    const row = this.#panel?.querySelector<HTMLElement>('[role="menuitem"][tabindex="0"]');
     if (!row) return;
     row.focus({ preventScroll: true });
     const list = row.closest('.scroll-y')!;

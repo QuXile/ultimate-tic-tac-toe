@@ -29,7 +29,7 @@ export function dotPath(mask: number, cols: number) {
 
 export function boardMetrics(boxW: number, boxH: number, cols: number, rows: number) {
   const side = Math.min(boxW, boxH);
-  const outer = Math.min(7, Math.max(3, Math.round(side / (36 * Math.max(cols, rows)))));
+  const outer = Math.min(6, Math.max(3, Math.round(side / (48 * Math.max(cols, rows)))));
   const inner = 1;
 
   function limit(size: number, count: number): number {

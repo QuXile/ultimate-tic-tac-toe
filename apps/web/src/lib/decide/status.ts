@@ -1,4 +1,5 @@
 import { atBranchEnd, isTrial, seatsAt, type Player, type Seat } from '@uttt/core';
+import { searchError } from '../uiText';
 import { notStarted } from './clock';
 import { boardName, playerName, targetText } from '../settings/format';
 import type { Snap } from './snap';
@@ -26,10 +27,6 @@ interface StatusLine {
 
 function currentSeat(snap: Snap): Seat | undefined {
   return seatsAt(snap.archive, snap.archive.cursor)[snap.current];
-}
-
-function stoppedSpeech(reason: string | null): string {
-  return `对局中断。${(reason ?? '未知原因').replace(/。+$/u, '')}。可继续重试或更换棋手。`;
 }
 
 export function primaryAction(snap: Snap): PrimaryAction {
@@ -70,6 +67,7 @@ export function statusLine(snap: Snap): StatusLine {
     : snap.run === 'playing' ? '进行中' : '已暂停';
 
   if (phase === 'stopped') {
+    const blocked = searchError(snap.error);
     return {
       phase,
       headline: '对局中断',
@@ -77,9 +75,9 @@ export function statusLine(snap: Snap): StatusLine {
       headlineSuffix: '',
       placement: '',
       placementTitle: '',
-      speech: stoppedSpeech(snap.error),
+      speech: '对局中断。' + blocked,
       stage,
-      blocked: snap.error ?? '未知原因',
+      blocked,
     };
   }
 

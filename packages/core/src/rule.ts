@@ -52,7 +52,6 @@ export interface SearchRequest {
 
 export interface AISearchContext {
   readonly cache?: object;
-  run?(request: SearchRequest): Promise<Move>;
   loadModel?(id: string): Promise<Predictor>;
   readonly note?: (text: string) => void;
 }

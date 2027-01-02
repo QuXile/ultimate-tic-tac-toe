@@ -25,26 +25,19 @@ export function modelSource(path) {
   return { asset, dir, entry, layout, builtin: !!current };
 }
 
-// 评测只替换这次参与对照的索引。不会将候选权重或索引写入游戏。
-export function benchmarkLayouts(layouts) {
-  return [{
-    name: 'benchmark-layouts',
-    setup(build) {
-      build.onLoad({ filter: /[\\/]models[\\/]builtin[\\/]layout\.json$/ },
-        () => ({ contents: JSON.stringify(layouts), loader: 'json' }));
-    },
-  }];
+export async function load(path = '.', probes = '', define = {}) {
+  return import(await bundleUrl(path, probes, define));
 }
 
-export async function load(path = '.', probes = '', define = {}, plugins) {
-  return import(await bundleUrl(path, probes, define, plugins));
+export function mctsMode(mode = 'auto') {
+  if (mode !== 'auto' && mode !== 'classic') throw Error('MCTS 对照可选 auto 或 classic。');
+  return mode;
 }
 
-export async function bundleUrl(path, probes, define, plugins) {
+export async function bundleUrl(path, probes, define) {
   const root = resolve(path);
   const { searchDefines } = await import(pathToFileURL(resolve(root, 'packages/core/native/bundle.js')));
   const bundle = await build({
-    plugins,
     bundle: true, write: false, format: 'esm', platform: 'node',
     define: { ...searchDefines, ...define },
     alias: {

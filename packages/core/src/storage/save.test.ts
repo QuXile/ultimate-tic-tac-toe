@@ -2,10 +2,10 @@ import { expect, it } from 'vitest';
 import { createArchive, MAX_THINKING_MS, withNote } from '../archive';
 import { createBranch, jumpTo, play } from '../edit';
 import { gameRule as rule } from '../rules';
-import { ai, config, grid, human, line, must } from '../test/game';
-import { withDefaults } from '../settings';
+import { resolveAiSettings } from '../ai/util';
+import { ai, config, conquest, grid, human, line, must } from '../test/game';
 import { mv } from '../test/mv';
-import { loadArchive, saveArchive } from './save';
+import { loadArchive, saveArchive, validateArchive } from './save';
 import { addSave, EMPTY_SAVE_LIST, parseSaves, removeSaves, saveRow, serializeSaves, setActiveSave } from './persist';
 
 const root = withNote(line(2, [human, ai]), 0, '共用的开局');
@@ -20,6 +20,21 @@ it('分支、推演、光标、座位、备注和计时存读往返一致', () =
   expect(read).toEqual(archive);
   expect(JSON.stringify(saveArchive(read))).toBe(text);
   expect(read.levels[1]!.options[1]!.thinkingMs).toBe(MAX_THINKING_MS);
+});
+
+it('格式 2 旧方案只在读档时归一，保留历史 Minimax 身份和经典模拟偏好', () => {
+  const seat = (aiId: string, strategy: string) => ({
+    kind: 'ai', aiId, settings: { ...resolveAiSettings(rule.ais.find(a => a.id === aiId)!), strategy },
+  } as const);
+  const b = line(2, [seat('minimax', 'claim'), seat('mcts', 'claim')]);
+  const saved = saveArchive({ ...b, config: { ...config, settings: conquest, seats: [seat('mcts', 'classic'), seat('minimax', 'auto')] } });
+  const restored = loadArchive(rule, saved);
+  const history = restored.levels[0]!.options[0]!.seats;
+  expect(history).toMatchObject([{ aiId: 'minimax' }, { settings: { strategy: 'auto' } }]);
+  expect(restored.config.seats[0]).toMatchObject({ settings: { strategy: 'classic' } });
+  expect(history[0]).not.toHaveProperty('settings.strategy');
+  expect(restored.config.seats[1]).not.toHaveProperty('settings.strategy');
+  expect(restored.levels[1]!.options[0]!.seats).toBe(history);
 });
 
 it('只读当前版本，不猜缺失的棋盘设置或 AI 选项', () => {
@@ -44,18 +59,20 @@ it('多次落子共用一份座位设置，换座前后都能还原', () => {
   expect(saveArchive(loaded)).toEqual(file);
 });
 
-it('混合决策同名策略共用标识，独立选择分别保存在当前和历史座位中', () => {
-  const dual = rule.ais.find(a => a.id === 'dual')!;
-  const settings = withDefaults(dual.settings(), { strategy: 'line', minimaxStrategy: 'line' });
-  const shared = { kind: 'ai', aiId: dual.id, settings } as const;
-  const mixed = { ...shared, settings: { ...settings, strategy: 'classic' } };
-  const game = line(2, [shared, mixed]);
-  const file = JSON.parse(JSON.stringify(saveArchive(game)));
-  expect(file.archive.config.seats[0].settings.minimaxStrategy).toBeUndefined();
-  expect(file.archive.config.seats[1].settings.minimaxStrategy).toBe('line');
-  expect(loadArchive(rule, file)).toEqual(game);
-  delete file.archive.config.seats[1].settings.minimaxStrategy;
-  expect(() => loadArchive(rule, file)).toThrow();
+const retired = {
+  kind: 'ai', aiId: 'dual',
+  settings: { strategy: 'auto', budget: 'work', timeLimitMs: 600, iterations: 512, depth: 4, nodeLimit: 2000, noteInfo: false },
+} as const;
+
+it('当前座位和历史座位都拒绝已移除的 AI，不擅自替换棋手', () => {
+  const match = line(2, [human, ai]);
+  const saved = JSON.stringify(saveArchive({ ...match, config: { ...match.config, seats: config.seats } }));
+  for (const history of [false, true]) {
+    const file = JSON.parse(saved);
+    const seats = history ? file.history[0] : file.archive.config.seats;
+    seats[1] = retired;
+    expect(() => loadArchive(rule, file)).toThrow('存档中的 AI 不可用');
+  }
 });
 
 it('拒绝损坏、跨版本、分支成环、备注不可达及非当前分支上的非法走法', () => {
@@ -90,6 +107,17 @@ it('拒绝损坏、跨版本、分支成环、备注不可达及非当前分支�
 
 const row = (id: string) => saveRow(archive, rule, id, 100, 200);
 const one = setActiveSave(addSave(EMPTY_SAVE_LIST, row('a')), 'a');
+
+it('不兼容的旧 AI 存档可列出、导出和单独删除，不影响同列表的正常存档', () => {
+  const legacy = saveRow(line(2, [human, retired]), rule, 'old', 100, 200);
+  const saved = serializeSaves(addSave(one, legacy));
+  const list = parseSaves(saved);
+  expect(serializeSaves(list)).toBe(saved);
+  expect(() => validateArchive(rule, list.rows.find(r => r.id === 'old')!.archive)).toThrow('存档中的 AI 不可用');
+  const kept = removeSaves(list, ['old']);
+  expect(kept).toEqual(one);
+  expect(validateArchive(rule, kept.rows[0]!.archive)).toEqual(archive);
+});
 
 it('列表显示分支末尾的步数和胜负，删除当前局不动其他行', () => {
   const settings = { ...rule.defaults(), cols: 2, rows: 2, k: 2 };

@@ -6,17 +6,25 @@
 }
 .move-table .labels {
   position: sticky; top: 0; z-index: 1; background: var(--surface-2); box-shadow: 0 -1px var(--surface-2);
-  height: var(--label-height); font-size: 12px; color: var(--fg-2);
+  height: var(--label-height); font-size: var(--fs-xs); color: var(--fg-2);
 }
-/* 回看连续切步时，旧行的半透明和选中阴影应当立即消失。 */
-.move-table .move-row, .log .navigator button { transition: none; }
+/* 旧行立即复原，只给新落点短暂强调，不平移动作区域或滚动整段虚拟列表。 */
 .move-table .move-row {
-  height: var(--row-height); border: 0; border-radius: 0; background: transparent;
+  height: var(--row-height); border: 0; border-radius: 0; background: transparent; transition: none;
   font-weight: 450; color: var(--fg-2); outline-offset: -2px;
 }
 .move-table .move-row:is([aria-current="step"], [aria-pressed="true"]) {
   box-shadow: inset 3px 0 var(--accent); background: var(--accent-soft); font-weight: 600;
+  animation: focus-move var(--emphasis) var(--settle);
 }
+.move-table .move-row:is([aria-current="step"], [aria-pressed="true"]) .move {
+  animation: focus-coordinate var(--reveal) var(--settle);
+}
+.move-table .played { --move-tone: var(--cell-last-ring); }
+@keyframes focus-move {
+  from { background-color: color-mix(in srgb, var(--move-tone, var(--accent)) 25%, var(--surface)); }
+}
+@keyframes focus-coordinate { from { translate: 5px 0; opacity: .65; } }
 .move-table .move-row:is([aria-current="step"], [aria-pressed="true"]) :is(.n, .move) { color: var(--accent-strong); }
 .move-table .move { display: flex; align-items: center; gap: 5px; color: var(--fg); font-size: var(--fs-md); }
 .move-table .stone { display: flex; width: 16px; height: 16px; flex: none; }
@@ -28,7 +36,7 @@
   .move-table { --label-height: 26px; --row-height: 31px; }
 }
 @container (max-width: 375px) {
-  .move-table .move-row, .move-table .move { font-size: 12px; }
+  .move-table .move-row, .move-table .move { font-size: var(--fs-xs); }
   .move-table .move { gap: 2px; }
   .move-table .stone { width: 14px; height: 14px; }
 }

@@ -1,8 +1,9 @@
 import { aiRuleId, presetSettings, type NamedPreset } from '../presets';
 import { gameRule } from '../rules';
 import type { Seat, Seats, Settings, WinRateBudget } from '../types';
+import { modelExploration } from './util';
 import { supportsGraph } from './neural/graph';
-import { resourcesFor, resolveStrategy, strategyIssue, searchProfile, type AiPurpose, type SearchProfile } from './strategy';
+import { searchPlan, searchProfile, type AiPurpose, type SearchProfile } from './strategy';
 
 export type ModelHeads = keyof typeof import('../../training/graph.json').heads;
 
@@ -20,6 +21,7 @@ type ModelEntry = Pick<ModelSupport, 'id' | 'name' | 'archived'> & { heads: Mode
 
 export interface ModelSet {
   profile: SearchProfile;
+  supportsGraph: boolean;
   available: (ModelEntry & { verified: boolean })[];
   unsupported: ModelEntry[];
 }
@@ -31,9 +33,8 @@ export function supportsModelPreset(preset: NamedPreset) {
 export function availableModels(settings: Settings, catalog: readonly ModelSupport[]): ModelSet {
   const start = gameRule.create(settings);
   const profile = searchProfile(start);
-  const result: ModelSet = { profile, available: [], unsupported: [] };
-  if (!catalog.length) return result;
-  const graph = supportsGraph(start);
+  const graph = supportsGraph(start, profile);
+  const result: ModelSet = { profile, supportsGraph: graph, available: [], unsupported: [] };
   const compatible = profile.preset;
   for (const model of catalog) {
     const supported = !!compatible && model.verified.some(id => aiRuleId(id) === compatible);
@@ -68,10 +69,9 @@ export function modelIssue(id: unknown, list: ModelSet, mode?: unknown, purpose:
 export function seatIssue(seat: Seat, list: ModelSet) {
   if (seat.kind !== 'ai') return null;
   const { aiId, settings } = seat;
-  for (const { kind, key } of resourcesFor(aiId)) {
-    const issue = kind === 'gnn' ? modelIssue(settings[key], list, settings['mode']) : strategyIssue(list.profile, kind, settings[key]);
-    if (issue) return aiId === 'dual' ? (kind === 'mcts' ? 'MCTS · ' : 'Minimax · ') + issue : issue;
-  }
+  if (!gameRule.ais.some(ai => ai.id === aiId)) return '此规则没有该 AI';
+  if (aiId === 'gnn') return modelIssue(settings['model'], list, settings['mode']);
+  if (aiId === 'minimax') return searchPlan(list.profile, aiId).issue;
   return null;
 }
 
@@ -79,20 +79,26 @@ export function resolveEvaluation(budget: WinRateBudget, list: ModelSet, purpose
   const { neural, strategy } = budget;
   if (neural) {
     const model = resolveModel(list, neural.model, purpose);
-    return model ? { ...budget, neural: { ...neural, model: model.id } } : budget;
+    return model ? {
+      ...budget, neural: { ...neural, model: model.id, exploration: neural.exploration || modelExploration(model.heads) },
+    } : budget;
   }
-  const item = resolveStrategy(list.profile, 'mcts', strategy, purpose);
-  return item ? { ...budget, strategy: item.id } : budget;
+  return { ...budget, strategy: searchPlan(list.profile, 'mcts', strategy).strategy };
 }
 
-export function evaluationIssue({ neural, strategy }: WinRateBudget, list: ModelSet) {
-  return neural ? modelIssue(neural.model, list) : strategyIssue(list.profile, 'mcts', strategy);
+export function evaluationIssue({ neural }: WinRateBudget, list: ModelSet) {
+  return neural ? modelIssue(neural.model, list) : null;
+}
+
+export function matchIssues(seats: Seats, list: ModelSet) {
+  const issues = [];
+  for (const player of [0, 1] as const) {
+    const issue = seatIssue(seats[player], list);
+    if (issue) issues.push({ player, issue, message: `${player ? '后手' : '先手'} · ${issue}。` });
+  }
+  return issues;
 }
 
 export function matchIssue(seats: Seats, list: ModelSet) {
-  for (const player of [0, 1] as const) {
-    const issue = seatIssue(seats[player], list);
-    if (issue) return { player, message: `${player ? '后手' : '先手'} · ${issue}。` };
-  }
-  return null;
+  return matchIssues(seats, list)[0] ?? null;
 }

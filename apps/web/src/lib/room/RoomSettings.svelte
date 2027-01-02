@@ -21,25 +21,17 @@
     {
       title: '房间交流',
       fields: ROOM_SETTINGS.filter(field => field.key === 'allowChat' || field.key === 'allowVoice'),
-      extra: [
-        ['手机如何开麦', '用浏览器打开设备信任的 HTTPS 邀请链接，在聊天中加入语音并授权使用麦克风。普通局域网 HTTP 链接只能收听。'],
-      ],
+      extra: ['手机开麦', '通过受信任的 HTTPS 链接加入，在聊天中开启语音并授权麦克风。'],
     },
     {
       title: '对局辅助',
       fields: ROOM_SETTINGS.filter(field => field.key === 'allowHints' || field.key === 'allowRates'),
-      extra: [
-        ['建议和评估可以分开控制', '只允许建议时，轮到自己落子可看灯泡。额外开启 AI 评估后，还能比较所有候选。两项都关闭也不影响 AI 棋手落子。'],
-        ['落子评级', '开启 AI 评估后，全员可在实战结束后分析棋谱。提前查看还需要房主允许建议、本人已入座。是否显示已下着法的评级由本机设置。'],
-      ],
+      extra: ['棋谱分析', '开启评估后，全员可在终局后分析。实战中还需允许建议且已入座。'],
     },
     {
       title: '座位与操作',
       fields: ROOM_SETTINGS.filter(field => ['approveSeats', 'allowUndo', 'allowBranches', 'guestPause'].includes(field.key)),
-      extra: [
-        ['谁能改设置', '房主管理规则、棋手和联机权限，也可以只观战。新成员先观战，再选择座位。'],
-        ['哪些内容会公开', '房间成员可以查看本局的全部分支和备注，包括开房前写下的内容。只有房主保存对局进度。'],
-      ],
+      extra: ['房主权限', '房主管理规则、棋手和联机权限，也可观战。'],
     },
   ] as const;
 
@@ -47,8 +39,8 @@
     if (field.key === 'allowVoice' && !room.guest && values['allowVoice'] && room.talk.peers.length)
       return '关闭后将结束 ' + room.talk.peers.length + ' 人的通话。';
     if (field.key === 'allowRates') {
-      if (values['allowHints'] && !values['allowRates']) return '仅显示建议位置，隐藏胜率和评级。';
-      if (!values['allowHints'] && values['allowRates']) return '可看胜率，实战结束后显示评级。';
+      if (values['allowHints'] && !values['allowRates']) return '仅用灯泡标出建议位置。';
+      if (!values['allowHints'] && values['allowRates']) return '终局后可查看评级。';
     }
     return '';
   }
@@ -56,14 +48,14 @@
 
 <section class="block">
   {#if room.connecting}
-    <p class="tone-note">正在连接房间，连接后可查看房主设置。</p>
+    <p class="tone-note">正在连接房间…</p>
   {:else}
     <div class="section-head">
       {#if !panel}<h3 class="block-title"><Icon name="seats" size={18}/>联机设置</h3>{/if}
       <SettingAccess locked={room.guest} label={scope}/>
     </div>
     {#if room.offline}
-      <p class="tone-warning">已断线，显示上次收到的设置。</p>
+      <p class="tone-warning">已断线，显示上次同步的设置。</p>
     {/if}
     {#each groups as group}
       <div class="permissions">
@@ -72,7 +64,7 @@
           {#snippet help()}
             <SettingHelp title={group.title} items={[
               ...group.fields.map(field => [field.label, describeSetting(field, source)] as const),
-              ...group.extra,
+              group.extra,
             ]}/>
           {/snippet}
         </SettingsForm>

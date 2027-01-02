@@ -21,7 +21,7 @@
       {#if request.alt}
         <button class={{ danger: request.alt.danger }} onclick={() => params.acceptAlt()}>{request.alt.label}</button>
       {/if}
-      <button class={['primary', { erase: request.severity === 'error', warning: request.severity === 'warning' }]} onclick={() => params.accept()}>{request.confirmLabel}</button>
+      <button class={['accent', { erase: request.severity === 'error', warning: request.severity === 'warning' }]} onclick={() => params.accept()}>{request.confirmLabel}</button>
     </footer>
   </dialog>
 {/if}
@@ -32,11 +32,11 @@
   p { margin: 6px 0; }
   footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
   button { font-size: var(--fs-sm); min-height: 38px; }
-  .primary.erase { --primary: #bf3041; --primary-hover: #9e2331; }
-  .primary.warning { --primary: #b24913; --primary-hover: #953807; }
+  .erase { --action-ink: var(--danger); --action-bg: var(--danger-soft); }
+  .warning { --action-ink: var(--warn); --action-bg: var(--warn-soft); }
   @media (max-width: 390px) {
     footer.choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     footer.choice button { padding-inline: 5px; }
-    footer.choice .primary { grid-column: 1 / -1; }
+    footer.choice .accent { grid-column: 1 / -1; }
   }
 </style>

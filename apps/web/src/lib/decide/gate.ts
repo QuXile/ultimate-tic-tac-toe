@@ -18,23 +18,20 @@ type ReasonKind =
 interface Reason {
   readonly kind: ReasonKind;
   readonly message: string;
-  readonly detail?: string;
 }
-
-const STOPPED_TEXT = '对局中断。可按「继续」重试或更换棋手。';
 
 export function blockedIn(snap: Snap, trial: boolean): Reason | null {
   const { archive } = snap;
   if (snap.displayOutcome !== null) {
-    return { kind: 'over', message: '本局已结束，可在棋谱中回看。' };
+    return { kind: 'over', message: '本局已结束。' };
   }
   if (snap.reviewing || !atBranchEnd(archive)) {
-    return trial ? { kind: 'reviewing', message: '不能在推演中再建分支。请回到推演末尾继续试走。' } : null;
+    return trial ? { kind: 'reviewing', message: '请回到推演末尾试走。' } : null;
   }
   if (!trial && archive.config.seats[snap.current].kind === 'ai') {
-    return snap.run === 'idle' ? { kind: 'idle', message: '首手由 AI 执子，开局后可替它落子。' } : null;
+    return snap.run === 'idle' ? { kind: 'idle', message: 'AI 先手，开局后可代下。' } : null;
   }
-  return snap.error === null ? null : { kind: 'stopped', message: STOPPED_TEXT, detail: snap.error };
+  return snap.error === null ? null : { kind: 'stopped', message: '对局中断，请先重试。' };
 }
 
 export function banLabel(ban: BoardBan) {
@@ -61,7 +58,7 @@ export function reasonIn(ctx: Ctx, board: number, cell: number): Reason {
   const index = cellIndex(grid, asBoardId(board), asCellId(cell));
   const step = ctx.stepAt[index]!;
   if (step > 0 && step <= snap.archive.cursor) {
-    return { kind: 'occupied', message: '这一格已有棋子。' };
+    return { kind: 'occupied', message: '此格已有棋子。' };
   }
   const ban = snap.view.boardBan[board]!;
   if (ban === 'both' || ban === 'full' || ban === snap.current) {
@@ -71,14 +68,14 @@ export function reasonIn(ctx: Ctx, board: number, cell: number): Reason {
   if (ctx.blocked !== null) return ctx.blocked;
 
   if (!snap.archive.cursor && snap.legal.length && !ctx.legalAt[index]) {
-    return { kind: 'illegal', message: `首步只能落在有圆点的 ${snap.legal.length} 个格子中。` };
+    return { kind: 'illegal', message: '首步请落在圆点处。' };
   }
   if (!ctx.selectable.has(board)) {
     return { kind: 'not-routed', message: '只能落在高亮的宫。' };
   }
   if (!ctx.legalAt[index]) {
     return snap.legal.length === 0
-      ? { kind: 'stuck', message: '没有可以落子的格子。' }
+      ? { kind: 'stuck', message: '无处可落子。' }
       : { kind: 'illegal', message: '这一步不能落子。' };
   }
   return { kind: 'ok', message: '' };

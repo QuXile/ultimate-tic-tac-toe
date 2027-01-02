@@ -3,8 +3,9 @@ import {
   type Assessment, type Settings, type RatingAnalysis, type RatingCandidate, type calibrationFor,
 } from '@uttt/core';
 import { distanceCode, distanceLabel, drawSummary, readDistance, separateLength } from '../decide/distance';
+import { hasSteps } from '../ai/ratingSettings';
 import type { RatedStep } from '../ai/ratings.svelte';
-import { aiLabel, aiMark, aiSymbol, lossBounds, tempoMark, solved, stepReading, resultNames } from './marks';
+import { aiLabel, aiMark, aiSymbol, lossBounds, tempoMark, solved, specialMarks, stepReading, resultCodes, resultNames } from './marks';
 import type { GradeChange } from '../ai/gradeHistory';
 
 export function points(score?: number) {
@@ -15,7 +16,7 @@ export function points(score?: number) {
 export function calibrationText(analysis: RatingAnalysis, step: number, method: ReturnType<typeof calibrationFor>) {
   const count = analysis.choices.filter(c => c.rawRates).length;
   if (count) return count + ' / ' + analysis.choices.length + ' 个落点已校准';
-  if (!method) return '当前规则或策略不适用';
+  if (!method) return '当前模拟方式不适用';
   if (method === 'scoring' && step < 7) return '宫内连线从第 7 步开始';
   if (!analysis.units) return '未完成复查';
   const attempts = analysis.choices.some(c => c.first !== undefined && c.second === undefined) ? analysis.units : analysis.units / 2;
@@ -92,17 +93,18 @@ export function consequence(entry: Assessment, analysis: RatingAnalysis): string
   return actual.low === 1 ? '保持胜势' : '守住和棋';
 }
 
-export function resultReading(c: RatingCandidate, compact = false, distances = true) {
+export function resultReading(c: RatingCandidate, compact = false, distances = true, drawLimit?: number) {
   const result = solved(c);
+  // 只证得一侧界限时尚不能确定胜和负，不能附加步数或步数问号。
+  if (result === 'lower' || result === 'upper') {
+    const code = compact ? resultCodes[result] : '';
+    return { result, distance: undefined, code, text: code || resultNames[result] };
+  }
   const distance = c.exact && distances ? readDistance(c.steps) : undefined;
   // 问号只修饰步数。胜率条和图表的剩余步数仍只使用可证明的 distanceCode。
-  if (compact && (result === 'win' || result === 'draw' || result === 'loss')) {
-    const letter = result === 'win' ? 'W' : result === 'loss' ? 'L' : 'D';
-    let code = distanceCode(c.low, distance);
-    if (!distances) code = letter;
-    else if (!code && distance?.kind === 'draws' && distance.draws.length > 1)
-      code = distance.complete ? 'D·' + distance.draws.length + '种' : 'D·多种';
-    else if (!code) code = letter + '?';
+  if (compact && result) {
+    const letter = resultCodes[result];
+    const code = distances ? distanceCode(c.low, distance, drawLimit) || letter + '?' : letter;
     return { result, distance, code, text: code };
   }
   const label = result ? resultNames[result] : '—';
@@ -114,6 +116,25 @@ export function resultReading(c: RatingCandidate, compact = false, distances = t
 
 export function resultText(c: RatingCandidate, compact = false, distances = true) {
   return resultReading(c, compact, distances).text;
+}
+
+// 零分有效，缺少估分时不能借用求解后的分数。
+export function candidateReading(entry: Assessment, settings: Settings, both: boolean, numeric: boolean, drawLimit?: number) {
+  const { actual } = entry;
+  const symbol = aiSymbol(entry, settings);
+  const result = solved(actual);
+  const ai = symbol !== 'missing' && (actual.estimate !== undefined || !result) ? symbol : undefined;
+  const hasAI = !!ai || numeric && actual.estimate !== undefined;
+  const showProof = result && (both || !hasAI || settings['exactRates'] !== false);
+  const showAI = hasAI && (both || !showProof);
+  if (!showProof && !showAI) return;
+  return {
+    ai: showAI ? ai : undefined,
+    score: showAI && numeric && actual.estimate !== undefined ? points(actual.estimate) : '',
+    result: showProof ? result : undefined,
+    proof: showProof && numeric ? resultReading(actual, true, hasSteps(settings), drawLimit).code : '',
+    tempo: showProof ? tempoMark(entry, settings) : undefined,
+  };
 }
 
 export function tempoLabel(entry: Pick<Assessment, 'tempo'>) {
@@ -128,42 +149,87 @@ export function checkText(entry: Assessment) {
   return crossed.length ? '本轮复核跨过 ' + crossed.join('、') + ' 分的分档线。' : '';
 }
 
+function specialMark(symbol: ReturnType<typeof aiSymbol>): symbol is typeof specialMarks[number] | 'blind' {
+  return symbol === 'blind' || specialMarks.some(mark => mark === symbol);
+}
+
+// 初看、复核和本轮估分独立于求解。直接预测没有初看，预算不足时可能只完成一次复核。
+function specialScores({ actual, ai }: Assessment) {
+  const stages = [['weak', '初看'], ['first', '复核一'], ['second', '复核二']] as const;
+  return stages.filter(([key]) => actual[key] !== undefined && (actual.weak !== undefined || !!ai?.checks));
+}
+
+export function specialEvidence(entry: Assessment, choices: readonly Assessment[], label: (id: number) => string, settings?: Settings) {
+  const { actual, ai } = entry;
+  const symbol = aiSymbol(entry, settings);
+  if (!ai || !specialMark(symbol)) return;
+  const original = aiMark(entry);
+  const title = symbol === 'blind'
+    ? 'AI 盲点 · 原判' + aiLabel(original) + (original === 'best' ? '' : '（首选）')
+    : aiLabel(symbol) + ' · 计入' + aiLabel(ai.grade);
+  const rows = [];
+  for (const [key, stage] of [...specialScores(entry), ['estimate', '本轮'] as const]) {
+    const value = actual[key];
+    if (value === undefined) continue;
+    // 陷阱的两次复核都与同一个本轮首选比较。其余按各阶段最高的其他着法比较。
+    let rival: RatingCandidate | undefined;
+    for (const { actual: c } of choices) {
+      if (c.id === actual.id || entry.trap && key !== 'weak' && c.id !== ai.leader) continue;
+      if (c[key] === undefined) { rival = undefined; break; }
+      if (!rival || c[key] > rival[key]! || c[key] === rival[key] && c.id < rival.id) rival = c;
+    }
+    let detail = '';
+    if (rival) {
+      const gap = value - rival[key]!;
+      detail = gap === 0 ? '与' + label(rival.id) + '并列最高'
+        : (gap > 0 ? '领先' : '落后') + label(rival.id) + ' ' + lossText(Math.abs(gap)) + ' 分';
+    }
+    rows.push({ stage, value: points(value), detail });
+  }
+  if (symbol === 'blind') {
+    const safe = choices.reduce((best, c) => c.actual.low > best.low ? c.actual : best, actual);
+    const better = safe.low > actual.high ? label(safe.id) + resultText(safe, false, false) + '，' : '';
+    rows.push({ stage: '已证', value: resultText(actual, false, false), detail: better + '损失 ' + assessmentLoss(entry) + ' 分' });
+  }
+  return { symbol, title, rows };
+}
+
 export function gradeText(entry: Assessment, settings?: Settings) {
   const { actual, ai } = entry;
-  const { symbol, result, distance, tempo, proofLoss } = stepReading(entry, settings);
+  const { symbol, grade, result, distance, tempo, proofLoss } = stepReading(entry, settings);
   const code = distanceCode(actual.low, distance);
   const length = distance?.kind === 'draws' ? drawSummary(distance) : distanceLabel(distance);
   const label = symbol === 'missing' ? 'AI 估分未完成' :
-    symbol === 'forced' || symbol === 'symmetric' ? aiLabel(symbol) : symbol && 'AI ' + aiLabel(symbol);
+    symbol === 'forced' || symbol === 'symmetric' ? aiLabel(symbol) : symbol && 'AI ' + aiLabel(entry.trap ? ai?.grade : grade ?? symbol);
   return [
-    label, entry.reason === 'equal' && '所有落点同结果',
+    symbol === 'blind' ? '原判 ' + label + ' · AI 盲点' : label, entry.trap && aiLabel(grade), entry.reason === 'equal' && '所有落点同结果',
+    specialMark(symbol) && specialScores(entry).map(([key, stage]) => stage + ' ' + points(actual[key])).join(' · '),
     actual.estimate !== undefined && '估分 ' + points(actual.estimate),
     ai && 'AI 损失 ' + lossText(ai.loss) + ' 分', ai?.unstable && '估分有波动',
     result && '求解' + resultNames[result] + (code ? ' ' + code + '（含本手）' : ''),
-    result && actual.propagated && '含反推', !code && length,
+    result && actual.propagated && '含反推', (!code || separateLength(distance)) && length,
     tempo && tempoLabel(entry),
     typeof entry.loss === 'number' && (entry.loss ? lostOutcome(entry) : '已证最优'),
     proofLoss && '求解损失 ' + lossRangeText(proofLoss) + ' 分',
   ].filter(Boolean).join(' · ');
 }
 
-export function stepEvidence(c: RatingCandidate, distances: boolean, solving: boolean) {
-  if (!distances) return '当前目标不追查步数。';
+export function stepEvidence(c: RatingCandidate, solving: boolean) {
   const d = readDistance(c.steps);
   if (d === undefined) {
     if (!solving) return '精确求解已关闭，暂无步数证明。';
     if (!c.exact) return '尚未确定终局步数。';
-    return c.low === .5 ? '尚未确定保和需要多少步，也未判明步数是否唯一。' : '胜负已定，尚未确定需要多少步。';
+    return c.low === .5 ? '保和步数未定，未判明步数是否唯一。' : '胜负已定，步数未知。';
   }
   if (d.kind === 'draws') return drawSummary(d);
-  if (c.low === .5 && d.kind === 'exact') return '从此着保和共需 ' + d.count + ' 步，含本手。';
+  if (c.low === .5 && d.kind === 'exact') return '保和需 ' + d.count + ' 步，含本手。';
   const length = d.kind === 'exact' ? '恰好 ' + d.count : !d.upper ? '至少 ' + d.lower
     : d.lower <= 1 ? '至多 ' + d.upper : d.lower + '～' + d.upper;
-  return '胜方尽快取胜、负方尽量拖延时，' + length + ' 步结束，含本手。';
+  return '双方最优应对，' + length + ' 步结束，含本手。';
 }
 
-export function aiReading(entry: Assessment) {
-  const symbol = aiSymbol(entry);
+export function aiReading(entry: Assessment, settings?: Settings) {
+  const symbol = aiSymbol(entry, settings);
   return symbol === 'missing' ? '未完成' : aiLabel(symbol);
 }
 
@@ -208,48 +274,21 @@ export function takeaway(entry: Assessment, analysis: RatingAnalysis, label: (id
   const mark = aiMark(entry);
   if (mark === 'brilliant') return 'AI 复查后，这步从落后反超为唯一首选';
   if (mark === 'critical') return '两次复核中，这步都领先其他落点至少 10 分';
+  if (entry.trap && ai) return '初看接近首选，复查后落后 ' + lossText(ai.loss) + ' 分';
   if (ai) return ai.loss ? 'AI 首选' + label(ai.leader) : '本轮 AI 给此着的估分最高';
   return entry.aiReason === 'flat' ? '所有候选的 AI 估分相同' : '尚未完成一轮估算';
 }
 
-export function explanation(entry: Assessment, analysis: RatedStep['analysis'], settings?: Settings) {
-  const { grade, ai, exact, reason, actual, loss } = entry;
-  const tempo = tempoMark(entry, settings);
-  if (tempo === 'fastest') return '能以最少步数确保获胜。其他必胜着也不扣分。';
-  if (tempo === 'longest') return '所有走法都必负。此着能让对方最晚取胜，不计入求解平均损失。';
-  if (grade === 'forced') return '只有一个合法落点，不计入求解平均损失。';
-  if (reason === 'equal') return '所有合法落点都' + (actual.score === .5 ? '能保和' : actual.score ? '能获胜' : '会落败') + '，不计入求解平均损失。';
-  if (grade === 'unrated' && actual.high === 0)
-    return '此着必负，尚未证明其他走法能保和。若所有走法都必负，则属于同结果。';
-  if (grade === 'unrated' && actual.exact && actual.low === .5)
-    return '此着能保和。若另有必胜着，损失 50 分。若无人能强制取胜，此着也是最佳选择。';
-  if (reason === 'shallow') return '复查未全部完成，暂不计分。可增加用时再分析。';
-  if (reason === 'symmetric') return '所有合法落点经旋转或镜像后局面相同。胜和负尚未证实，不计入求解平均损失。';
-  if (reason === 'flat') return '可比较落点的估分相同，暂时无法区分优劣。';
-  if (reason === 'incomplete') return '还没有算完所有落点。可增加用时再分析。';
-  if (exact && loss) {
-    if (typeof loss === 'object') return actual.exact
-      ? '别处至少能保和，此着必负。若存在必胜着，损失 100 分，否则损失 50 分。'
-      : '已有必胜着，此着至多和。和棋损失 50 分，落败损失 100 分。';
-    if (actual.low === .5) return '已有必胜着，此着只能保和。';
-    return (loss === 1 ? '已有必胜着' : '最优结果为和棋') + '，此着却会落败。';
+// 对照表已列出评级和步数，只解释已证损失或结果未定却能证明最优的原因。
+export function explanation({ actual, loss }: Assessment) {
+  if (loss === null) return '';
+  if (loss === 0) {
+    if (actual.exact) return '';
+    return actual.low === .5 ? '此着至少能保和，其他走法至多和。' : '其他走法都必负，此着已证最优。';
   }
-  if (exact) {
-    if (!actual.exact) return actual.low === .5
-      ? '此着至少能保和，其他走法至多和。无论此着最终是胜是和，都已确定最优。'
-      : '其他走法都必负。即便此着也会落败，仍没有更好的选择。';
-    const tied = analysis.choices.filter(c => c.exact && c.low === actual.low).length;
-    const open = analysis.choices.some(c => !c.exact && c.high >= actual.low);
-    if (tied > 1) return (open ? '至少有 ' : '有 ') + tied + ' 个已证实的最佳落点，此着是其中之一。';
-    if (open) return '此着已确定最优，其他落点仍可能与它并列。';
-    return actual.low === 1 ? '只有这一步能确保获胜。' : '只有这一步能保和。';
-  }
-  if (actual.low === .5) return '此着至少能保和，仍有可能取胜。';
-  if (actual.high === .5) return '此着无法取胜，能否保和还需继续求解。';
-  const mark = aiMark(entry);
-  if (mark === 'brilliant') return 'AI 复查后，此着由明显落后反超为唯一首选。';
-  if (mark === 'critical') return 'AI 估分及两次复核均领先所有其他落点至少 10 分。';
-  if (ai?.unstable) return '两次复查的分差波动较大，可以继续深入。';
-  if (ai?.loss === 0) return '本轮 AI 给此着的估分最高。';
-  return ai ? '此着比 AI 首选低 ' + lossText(ai.loss) + ' 分。' : '还没有算完所有落点。';
+  if (typeof loss === 'object') return actual.exact
+    ? '此着必负。若存在必胜着，损失 100 分，否则损失 50 分。'
+    : '已有必胜着。此着若和损失 50 分，若负损失 100 分。';
+  if (actual.low === .5) return '已有必胜着，此着只能保和。';
+  return (loss === 1 ? '已有必胜着' : '最优结果为和棋') + '，此着必负。';
 }

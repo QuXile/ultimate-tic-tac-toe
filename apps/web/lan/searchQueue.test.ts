@@ -4,7 +4,6 @@ import { RoomSearchQueue } from './searchQueue';
 
 const move = { board: asBoardId(2), cell: asCellId(5) };
 const single = { player: 0, settings: {}, aiId: 'mcts', state: gameRule.create(gameRule.defaults()) } as const;
-const dual = { ...single, aiId: 'dual' };
 
 function rooms(cores: number) {
   const queue = new RoomSearchQueue(cores);
@@ -24,9 +23,9 @@ function rooms(cores: number) {
   return { started, finish, cancelled, released, open };
 }
 
-it('混合决策两路同时获得位置，后到的单路任务不能插队，备注各自独立', async () => {
-  const { open, started, finish } = rooms(3);
-  const a = open('A').request(single), b = open('B').request(dual), c = open('C').request(single);
+it('双核时按房间的请求顺序轮候，备注各自独立', async () => {
+  const { open, started, finish } = rooms(2);
+  const a = open('A').request(single), b = open('B').request(single), c = open('C').request(single);
   expect(started).toEqual(['A']);
   finish.get('A')!();
   expect(await a.result).toEqual(move);
@@ -43,7 +42,7 @@ it('混合决策两路同时获得位置，后到的单路任务不能插队，�
 it('排队中退出不启动线程，搜索中换座取消旧任务，迟到结果不占用新回合', async () => {
   const { open, started, cancelled, released, finish } = rooms(1);
   const a = open('A'), b = open('B');
-  const first = a.request(dual), old = finish.get('A')!;
+  const first = a.request(single), old = finish.get('A')!;
   const queued = b.request(single);
   b.dispose();
   const next = a.request(single);
@@ -57,10 +56,11 @@ it('排队中退出不启动线程，搜索中换座取消旧任务，迟到结�
   expect(await next.result).toEqual(move);
 });
 
-it('失效和启动异常都归还位置', async () => {
-  const { open, finish, started } = rooms(3);
-  const bad = open('A').request({ ...dual, aiId: 'error' });
-  const queued = open('B').request(dual);
+it('启动异常也归还位置', async () => {
+  const { open, finish, started } = rooms(2);
+  const bad = open('A').request({ ...single, aiId: 'error' });
+  const queued = open('B').request(single);
+  expect(started).toEqual(['A']);
   await expect(bad.result).rejects.toThrow('启动失败');
   expect(started).toEqual(['A', 'B']);
   finish.get('B')!();

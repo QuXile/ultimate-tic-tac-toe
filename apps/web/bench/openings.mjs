@@ -3,12 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
-import { bundleUrl } from './engine.mjs';
+import { bundleUrl, mctsMode } from './engine.mjs';
 import { define, modelDir } from '../models/build.ts';
 
 const catalog = JSON.parse(define.__UTTT_MODELS__);
 const url = isMainThread ? await bundleUrl('.', `
-  export { evaluatePosition, availableModels, resolveModel, resolveStrategy, modelExploration, aiRuleId } from '@uttt/core';
+  export { evaluatePosition, availableModels, resolveModel, modelExploration, aiRuleId } from '@uttt/core';
   export { modelLoader } from './apps/web/models/loader';
 `, define) : workerData.url;
 const api = await import(url);
@@ -21,6 +21,7 @@ if (![+SEED, +VISITS, +ITERATIONS, +UTTT_WORKERS].every(v => Number.isSafeIntege
 
 function tasks() {
   const rows = [];
+  if (MODEL && STRATEGY) throw Error('请选择 MODEL 或 STRATEGY 其中一项。');
   const presets = PRESET?.split(',') ?? api.BUILTIN_PRESETS.map(p => api.aiRuleId(p.id));
   for (const id of new Set(presets)) {
     const settings = { ...api.presetSettings(id), ...api.ANY_OPENING };
@@ -28,8 +29,7 @@ function tasks() {
     const list = api.availableModels(settings, catalog);
     const net = !STRATEGY && api.resolveModel(list, MODEL, 'heatmap');
     if (MODEL && !net) throw Error('模型不适用于 ' + id);
-    const strategy = api.resolveStrategy(list.profile, 'mcts', STRATEGY, 'heatmap');
-    if (!strategy) throw Error('策略不适用于 ' + id);
+    const strategy = net ? undefined : mctsMode(STRATEGY);
     const legal = rule.legal(start, grid);
     const symmetric = !net || catalog.find(m => m.id === net.id)?.symmetric;
     const groups = symmetric && rule.symmetryGroups?.(start, grid, legal) || legal.map(m => [m]);
@@ -37,7 +37,7 @@ function tasks() {
       const move = group[0], code = (move.board + 1) + '.' + (move.cell + 1);
       if (CELLS && !CELLS.split(',').includes(code)) continue;
       const neural = net ? { model: net.id, visits: +VISITS, exploration: api.modelExploration(net.heads) } : undefined;
-      rows.push({ id, settings, move, code, count: group.length, neural, strategy: strategy.id });
+      rows.push({ id, settings, move, code, count: group.length, neural, strategy });
     }
   }
   if (!rows.length) throw Error('没有符合条件的代表落点');

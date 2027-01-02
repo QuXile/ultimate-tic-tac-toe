@@ -119,7 +119,6 @@ static Kernel kernel;
 struct Edge { int source, dest, type; };
 static Edge edges[1686];
 static float input[315][F], output[C+3];
-static Row x[N], z[N], msg[N], collected[N], local[N];
 
 EXPORT(weights) void *weights() { return &model; }
 EXPORT(links) Edge *links() { return edges; }
@@ -147,6 +146,8 @@ EXPORT(pack) void pack(int kind) {
 template<int W, int H>
 static void dense(int size, const float (*src)[W], const Matrix<W,H> &w, const float *bias, float (*dst)[H]) {
   for (int j = 0; j < H; j += 16) for (int i = 0; i < size; i += 2) {
+    // 奇数行时复用末行输入。额外的输出写到调用方预留的填充行。
+    const int second = i + 1 < size ? i + 1 : i;
     V acc[2][4];
     #pragma clang loop unroll(full)
     for (int row = 0; row < 2; ++row)
@@ -158,7 +159,7 @@ static void dense(int size, const float (*src)[W], const Matrix<W,H> &w, const f
       for (int l = 0; l < 4; ++l) {
         const V v = (V)wasm_v128_load(w.blocks[j/16][k]+l*4);
         #pragma clang loop unroll(full)
-        for (int row = 0; row < 2; ++row) acc[row][l] += src[i+row][k]*v;
+        for (int row = 0; row < 2; ++row) acc[row][l] += src[row ? second : i][k]*v;
       }
     }
     #pragma clang loop unroll(full)
@@ -212,7 +213,8 @@ static int compact(int n, Row *rows, int *ids, int *parent, const int *keep = nu
   return count;
 }
 
-static void encode(int n, int e, const int *outputIds, int outputs) {
+static __attribute__((noinline)) void encode(Row *x, int n, int e, const int *outputIds, int outputs) {
+  Row z[N], msg[N], collected[N], local[N];
   for (int i = 0; i < n; ++i) {
     const float a = __builtin_fabsf(input[i][6]), b = __builtin_fabsf(input[i][7]);
     input[i][6] = a > b ? a : b;
@@ -264,8 +266,9 @@ static void encode(int n, int e, const int *outputIds, int outputs) {
   for (int i = 0; i < outputs; ++i) __builtin_memcpy(x[outputIds[i]], last[ids[outputIds[i]]], sizeof(Row));
 }
 
-static float head[C+3][4*K], hidden[C+3][32];
-static void heads(int n, float value, float policy, const int *cells, int size) {
+static __attribute__((noinline)) void heads(const Row *x, int n, float value, float policy, const int *cells, int size) {
+  float head[C+3][4*K], hidden[C+3][32];
+  Row local[C+3];
   Row avg{}, high{}, legal{};
   int count = 0;
   for (int i = C; i < C+9; ++i) for (int k = 0; k < K; ++k) {
@@ -402,7 +405,7 @@ static void routeFeatures(float f[][Channels]) {
   }
 }
 
-// 连线数领先。头 11 项与计分规则相同，末尾两组分别描述本宫和目标宫。
+// 连线争宫。头 11 项与计分规则相同，末尾两组分别描述本宫和目标宫。
 static void leadFeatures(float f[][64], const float (&lines)[8][9]) {
   float room[9]{}, made[9][2]{}, board[9][14]{}, block[9]{}, other[9]{};
   lineFeatures(f, room, made);
@@ -607,7 +610,7 @@ static void propagate(const RouteLayer<D> &p, float x[][D], float z[][D], float 
 template<int D>
 static float *runRoute(const RouteLayer<D> *layers, int depth, const RouteHeads<D> &route,
                        float x[][D], float value, float policy, int legalOnly) {
-  float z[C+1][D]{}, msg[C+1][D];
+  float z[C+1][D], msg[C+1][D];
   for (int i = 0; i < depth; ++i) propagate(layers[i], x, z, msg);
   float summary[4*D]{}, v[2*D];
   int ids[C], count = 0, size = 0;
@@ -676,7 +679,8 @@ EXPORT(infer) float *infer(int n, int e, float value, float policy, int legalOnl
   }
   for (int i = 0; i < 9; ++i) ids[size+i] = C+i;
   ids[size+9] = n-1;
-  encode(n, e, ids, size+10);
-  heads(n, value, policy, ids, size);
+  Row x[N];
+  encode(x, n, e, ids, size+10);
+  heads(x, n, value, policy, ids, size);
   return output;
 }

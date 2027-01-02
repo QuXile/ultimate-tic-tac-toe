@@ -107,7 +107,7 @@ export function createRooms(server?: Pick<Server, 'address' | 'on' | 'off'> | nu
   const desktop = network instanceof DesktopLan ? network : undefined;
   const rooms = new Map<string, Room>();
   const searches = new RoomSearchQueue(availableParallelism());
-  const pool = new AIWorkerPool(Math.max(4, searches.capacity), createChannel);
+  const pool = new AIWorkerPool(Math.max(2, searches.capacity), createChannel);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048 });
   const upgrade: Upgrade = (req, stream, head) => {
     if (req.url !== '/talk') {

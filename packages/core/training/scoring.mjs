@@ -17,7 +17,7 @@ const recordedStarts = 'eb054d0ce99f5f2743b899fc9d19d09e7abefcc029926af5342f29c2
 
 export const { goals, budget, minimaxChance } = defaults['local-lines'];
 
-// 首版连线数领先采集按二宫四格轮换。旧限制仅用于核对历史棋谱。
+// 首版连线争宫采集按二宫四格轮换。旧限制仅用于核对历史棋谱。
 const previousLead = [12, 14, 28, 34, 46, 52, 66, 68];
 
 function stratified(rule) {
@@ -153,7 +153,7 @@ export function sampling(core, plan, { initial, grid }) {
     if (meta.kind === 'natural') return [];
     const start = first(meta);
     const { length, end, rng } = recipe(index, meta);
-    const ai = mini.create({ budget: 'work', depth: 3, temperature: 4, strategy: plan.strategy }, undefined, rng);
+    const ai = mini.create({ budget: 'work', depth: 3, temperature: 4 }, undefined, rng);
     for (let attempt = 0;; attempt++) {
       if (leading && attempt === 512) throw Error('战术起点尝试次数过多 ' + index + ' ' + meta.tactic);
       const moves = [start];

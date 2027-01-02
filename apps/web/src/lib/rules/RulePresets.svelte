@@ -66,7 +66,7 @@
 </div>
 
 <style>
-  .control, button { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 13px; }
+  .control, button { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: var(--fs-sm); }
   button { height: var(--control-h); padding-inline: 10px; white-space: nowrap; }
   .browse { flex: 1; color: var(--fg-2); }
   .browse :global(svg:first-child) { color: var(--accent-strong); }
@@ -74,7 +74,7 @@
   strong { margin-right: auto; font-weight: 600; color: var(--fg); }
   .add { color: var(--accent-strong); gap: 5px; }
   @container (max-width: 364px) {
-    button { font-size: 12px; padding-inline: 6px; gap: 5px; }
+    button { font-size: var(--fs-xs); padding-inline: 6px; gap: 5px; }
     .browse :global(svg:first-child) { display: none; }
   }
 </style>

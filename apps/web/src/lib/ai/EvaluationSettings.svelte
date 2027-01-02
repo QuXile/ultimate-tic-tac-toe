@@ -1,102 +1,121 @@
 <script lang="ts">
-  import { EVALUATIONS, ruleName } from '@uttt/core';
+  import { EVALUATIONS, OPENING_SETTINGS, modelIssue, searchPlan, withDefaults, type Settings } from '@uttt/core';
   import { game } from '../game.svelte';
-  import { params, type EvaluationTarget } from '../params.svelte';
-  import CopySettings from './CopySettings.svelte';
-  import { sections, methodKey } from './copy';
-  import { applyEvaluation, applyMethod, evaluationTarget } from './evaluationTarget.svelte';
+  import { params } from '../params.svelte';
   import { prefs } from '../prefs.svelte';
-  import Icon from '../Icon.svelte';
-  import PanelBody from '../PanelBody.svelte';
+  import { locate } from '../settings/locate';
+  import { activeSettings, describeEvaluation } from '../settings/presets';
   import SettingBar from '../settings/SettingBar.svelte';
   import SettingRow from '../settings/SettingRow.svelte';
   import SettingHelp from '../settings/SettingHelp.svelte';
+  import SettingsForm from '../settings/SettingsForm.svelte';
   import { choiceSummary } from './library';
-  import { ratingEngines } from './ratingSettings';
+  import { openingEvaluation } from './evaluationTarget.svelte';
+  import { exploration, methodFields, ratingEngines, ratingIssue } from './ratingSettings';
+  import SearchDetails from './SearchDetails.svelte';
   import AiChoice from './AiChoice.svelte';
   import RatingSettings from './RatingSettings.svelte';
   import OpeningSettings from './OpeningSettings.svelte';
 
-  let { target }: { target: EvaluationTarget } = $props();
+  const rows = [
+    { target: 'fairness', name: 'fairnessSettings', title: '当前评估', icon: 'balance' },
+    { target: 'heatmap', name: 'heatmapSettings', title: '首步热力图', icon: 'board' },
+  ] as const;
+  const opening = $derived(prefs.appSettings);
+  const scope = $derived(game.shared ? '仅本机' : undefined);
+  const engine = $derived(prefs.rating['engine'] === 'gnn' ? 'gnn' : 'mcts');
+  const key = $derived(String(prefs.rating[engine]));
+  const plan = $derived(searchPlan(game.analysisModels.profile, 'mcts', key, true));
   let pending = $state<string | null>(null);
-  const title = $derived(sections.find(section => section.id === target)!.title);
-  const profile = $derived(target === 'rating' ? null : EVALUATIONS[target]);
-  const { models, config, source, raw, engine, key } = $derived(evaluationTarget(target));
-  const current = $derived(choiceSummary(engine, models, key, target));
-  const active = $derived(!!profile && !!raw[profile.enabled]);
+  const unavailable = $derived(ratingIssue(prefs.rating, game.analysisModels));
+  const focus = $derived(params.detail?.name);
+  const fallback = $derived(unavailable && typeof focus === 'string' && ['automatic', 'automation', 'solver', 'budget'].includes(focus));
 
-  function enableOpening(enabled: boolean) {
-    if (target === 'rating') return;
-    applyEvaluation(target, { [EVALUATIONS[target].enabled]: enabled });
+  function setOpenings(changes: Settings) {
+    for (const { target } of rows) {
+      const { enabled } = EVALUATIONS[target];
+      if (changes[enabled] && !opening[enabled]) params.openingPaused[target] = false;
+    }
+    prefs.setAppSettings(changes);
   }
 
-  function viewResults() {
-    const detail = target === 'fairness' ? 'fairness' : 'opening';
-    params.openPanel('rules');
-    params.showDetail(detail);
+  function summary(id: keyof typeof EVALUATIONS, { blocked, models }: ReturnType<typeof openingEvaluation>) {
+    const { enabled, effective, fields, tolerance, search } = EVALUATIONS[id];
+    if (!opening[enabled]) return { text: '已关闭' };
+    if (blocked) return { text: blocked, warning: game.room.ratesAllowed };
+    const values = effective(opening);
+    const parts = [params.openingPaused[id] && '已暂停'];
+    if (engine === 'gnn') {
+      const match = choiceSummary(models, key, id);
+      if (match.name !== choiceSummary(game.analysisModels, key, 'rating').name) parts.push(match.name);
+    }
+    if (id === 'heatmap' && !opening['separateHeatmap']) parts.push('跟随当前评估');
+    const direct = engine === 'gnn' && values[search] === 'value';
+    parts.push(direct ? '直接预测' : describeEvaluation(activeSettings([...fields[engine], tolerance], values)));
+    return { text: parts.filter(Boolean).join(' · ') };
   }
 </script>
 
-<PanelBody topic={target}>
+<section class="block method" aria-label="评估方法" tabindex="-1" {@attach locate(fallback ? focus : 'method')}>
+  <SettingBar group="评估方法" {scope}
+    disabled={!pending && methodFields.every(field => field.default === prefs.rating[field.key])}
+    onreset={() => { pending = null; prefs.setRating(withDefaults(methodFields, {})); }}>
+    {#snippet help()}
+      <SettingHelp title="评估方法" items={[
+        ['适用范围', '分析和建议按本局匹配，公平性调整按规则页匹配。切换算法保留已有证明。'],
+        ['经典 MCTS', '均匀随机模拟，不校准概率。'],
+        ['探索系数', '仅用于引导搜索。设为 0 时按模型自动选择。'],
+      ]}/>
+    {/snippet}
+  </SettingBar>
+  <AiChoice label="评估算法" role="评估" choices={ratingEngines} active={engine}
+    models={game.analysisModels} config={game.config} purpose="rating" bind:pending readModel={() => prefs.rating['gnn']}
+    onselect={(engine, model) => prefs.setRating(model ? { engine, gnn: model } : { engine })}/>
+  {#if !pending && engine === 'mcts'}
+    <SearchDetails {plan} scope="局面分析与建议" onmode={mcts => prefs.setRating({ mcts })}/>
+  {:else if !pending && !unavailable}
+    <SettingsForm bare defs={[exploration]} values={prefs.rating} icons={{ exploration: 'trial' }}
+      onapply={changes => prefs.setRating(changes)}/>
+  {/if}
+  {#if !game.room.ratesAllowed}
+    <p class="panel-note">房间已关闭评估。若允许建议，棋盘上只显示灯泡。</p>
+  {/if}
+</section>
+{#if !pending && !unavailable}
+  <section class="block"><RatingSettings {engine}/></section>
+{/if}
+{#if !pending}
   <section class="block">
-    {#if profile}
-      <div class="opening">
-        <div class="section-head">
-          <h3 class="block-title"><Icon name={target === 'fairness' ? 'balance' : 'board'}/>{target === 'fairness' ? '评估合法首步' : '评估全部首步'}</h3>
-          <SettingHelp {title} items={[
-            [title, target === 'heatmap'
-              ? '逐格比较全部首步。改动首步限制只改变可选标记。'
-              : '直接预测时，取先手预计得分最高的合法首步。'],
-            ['查看结果', '在规则页查看、暂停或继续。本机设置独立于房间。'],
-            ['评估预设', '调整当前算法的计算方式、用量和停止条件。更换策略或模型请打开分析方法。'],
-            ['复制设置', '公平性与热力图互相复制时包含开关、用量和目标误差。其他用途只复制兼容项。'],
-          ]}/>
-          <input class="toggle" type="checkbox" aria-label="开启{title}" checked={active}
-            onchange={event => enableOpening(event.currentTarget.checked)}/>
-        </div>
-        <div class="context">
-          <span>{source ? ruleName(source.settings, prefs.presets['rules']) + ' · ' + source.settings['cols'] + ' × ' + source.settings['rows'] : '请先修正规则设置'}{game.shared ? ' · 仅本机' : ''}</span>
-          {#if active && target !== 'rating' && game.room.ratesAllowed}
-            <button class="minor" aria-label={'查看' + title + '结果'} onclick={viewResults}>
-              {params.openingPaused[target] ? '已暂停 · 查看结果' : '查看结果'}<Icon name="arrow" size={14}/>
-            </button>
-          {/if}
-        </div>
-      </div>
-    {/if}
-    {#if !game.room.ratesAllowed}
-      <p class="panel-note">房间已关闭评估。{target === 'rating' ? '若允许建议，棋盘上只显示灯泡。' : '可预先调整本机设置。'}</p>
-    {/if}
-    {#snippet method()}
-      <SettingRow name="method" title="分析方法" icon="adjust" warning={!!current.issue}
-        summary={current.issue || (engine === 'gnn' ? '神经网络' : 'MCTS') + (key === 'auto' ? ' · 自动 · ' : ' · ') + current.name}>
-        <SettingBar disabled={!pending && engine === 'mcts' && key === 'auto'}
-          onreset={() => { pending = null; applyMethod(target, { engine: 'mcts', key: 'auto' }); }}/>
-        <AiChoice label={title + '算法'} role={title} choices={ratingEngines} active={engine}
-          {models} {config} purpose={target} bind:pending read={id => raw[methodKey(target, id)]}
-          onselect={(id, keys) => applyMethod(target, {
-            engine: id === 'gnn' ? 'gnn' : 'mcts', key: String(keys[id === 'gnn' ? 'model' : 'strategy']),
-          })}/>
-        {#if target === 'rating'}
-          <p class="section-note">切换后重新估算各落点，保留已有证明。</p>
+    <SettingBar group="公平性调整" {scope}
+      disabled={OPENING_SETTINGS.every(field => field.default === opening[field.key])}
+      onreset={() => setOpenings(withDefaults(OPENING_SETTINGS, {}))}>
+      {#snippet help()}
+        <SettingHelp title="公平性调整" items={[
+          ['当前评估', '只看合法首步。直接预测取先手预计得分最高的起点。'],
+          ['首步热力图', '比较全盘，包含受限格。关闭后仍可编辑首步限制。'],
+          ['跟随当前评估', '仅共用方式和每步强度。两项可独立开关、设置每批次数和目标误差。'],
+        ]}/>
+      {/snippet}
+    </SettingBar>
+    {#each rows as { target, name, title, icon }}
+      {const enabled = $derived(EVALUATIONS[target].enabled)}
+      {const evaluation = $derived(openingEvaluation(target))}
+      {const label = $derived(summary(target, evaluation))}
+      <SettingRow {name} {title} {icon} summary={label.text} warning={label.warning}>
+        {#snippet quick()}
+          <input class="toggle" type="checkbox" aria-label={'开启' + title} checked={!!opening[enabled]}
+            onchange={event => setOpenings({ [enabled]: event.currentTarget.checked })}/>
+        {/snippet}
+        {#if engine === 'gnn' && modelIssue(key, evaluation.models, undefined, target)}
+          <button class="minor" onclick={() => params.editAi('rating', 'method')}>选择评估方法</button>
+        {:else}
+          <OpeningSettings {target} neural={engine === 'gnn'}/>
         {/if}
       </SettingRow>
-    {/snippet}
-    {#if target === 'rating'}
-      <RatingSettings {engine} {method}/>
-    {:else}
-      {@render method()}
-      {#key engine + ':' + key}
-        <OpeningSettings {target} neural={engine === 'gnn'}/>
-      {/key}
-    {/if}
+    {/each}
   </section>
-</PanelBody>
-{#if !pending}<CopySettings source={target}/>{/if}
+{/if}
 
 <style>
-  .opening { display: grid; gap: 3px; }
-  .context { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; font-size: var(--fs-xs); color: var(--fg-2); }
-  .context span { overflow-wrap: anywhere; }
-  .context button { flex: none; }
+  .method { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 </style>

@@ -1,0 +1,33 @@
+{
+  "task": "train",
+  "title": "宫内连线 · 从原版 M6 续训第三、四批自弈",
+  "dataset": "local-lines/datasets/sampled-001",
+  "played": "local-lines/labels/played-001",
+  "arch": "local-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "seed": 105604001,
+  "batch": 384,
+  "epochs": 3,
+  "weight": 0.6,
+  "valueWeight": 1.1,
+  "rates": [
+    0.00009,
+    0.00003
+  ],
+  "parent": "local-lines/models/scoring-dual-m6",
+  "role": "last",
+  "solved": [
+    "local-lines/labels/solved-train"
+  ],
+  "search": "local-lines/labels/search-midgame",
+  "mix": "local-lines/datasets/selfplay-034",
+  "patience": 4,
+  "mixValue": 0.45,
+  "mixPolicy": 1,
+  "amp": true,
+  "capture": true,
+  "saveDrawWeight": 1,
+  "optimalWeight": 0
+}

@@ -6,7 +6,7 @@
   import { reveal } from '../motion';
   import { currentPreset } from './presets';
   import { params } from '../params.svelte';
-  import { prefs } from '../prefs.svelte';
+  import { prefs, presetError } from '../prefs.svelte';
   import { newId } from '../storage';
 
   let { group, label, builtin, draft, disabled = false, describe, onapply, accepts }: {
@@ -57,10 +57,10 @@
       ? custom.map(p => p.id === preset.id ? { ...p, name } : p)
       : [...custom, { id: newId(), name, settings: draft }]);
     if (!saved) {
-      editing.error = '预设未能保存，请检查浏览器的可用空间。';
+      editing.error = presetError;
       return;
     }
-    params.notice(preset ? `已改名为「${name}」。` : `已保存预设「${name}」。`);
+    params.notice(preset ? `已改名为「${name}」` : `已保存预设「${name}」`);
     void finishEdit();
   }
 
@@ -70,15 +70,15 @@
       : custom.filter(p => p.id !== preset.id);
     params.ask({
       title: `${update ? '更新' : '删除'}预设「${preset.name}」？`,
-      message: update ? '用当前设置替换预设中的参数。已开始的对局不受影响。' : '删除后无法恢复，当前设置会保留。',
+      message: update ? '用当前设置覆盖预设，不影响本局。' : '删除后无法恢复，当前设置保留。',
       confirmLabel: update ? '更新预设' : '删除预设',
       severity: update ? 'notice' : 'error',
-      run: () => prefs.setPresets(group, next),
+      run: () => { if (!prefs.setPresets(group, next)) params.warn(presetError); },
     });
   }
 </script>
 
-<svelte:window onclick={menu.outside} onfocusin={menu.outside} onresize={menu.place} />
+<svelte:window onclick={menu.outside} onfocusin={menu.outside}/>
 <div class="presets" bind:this={menu.root}>
   <div class={['tools', { writing: !!editing }]}>
     <button class="trigger" aria-haspopup="menu" aria-expanded={menu.open} title="切换{label} · {current?.name ?? '自定义'}" {disabled}
@@ -93,7 +93,7 @@
   </div>
 
   {#if menu.open}
-    <div class="menu scroll-y" role="menu" tabindex="-1" aria-label={label} bind:this={menu.panel} onkeydown={menu.onKeydown}>
+    <div class="menu scroll-y" role="menu" tabindex="-1" aria-label={label} {@attach menu.attach} onkeydown={menu.onKeydown}>
       {#each presets as preset, index (preset.id)}
         {const summary = $derived(preset.description ?? describe(preset.settings))}
         {#if index === 0 || index === builtins.length}
@@ -133,7 +133,7 @@
             void finishEdit();
           }
         }}/>
-      <button class="primary" disabled={disabled || !editing.name.trim() || (!editing.preset && !canSave)}>保存</button>
+      <button class="accent" disabled={disabled || !editing.name.trim() || (!editing.preset && !canSave)}>保存</button>
       <button type="button" onclick={finishEdit}>取消</button>
     </form>
     {#if editing.error}<p class="tone-error" role="alert">{editing.error}</p>{/if}
@@ -141,7 +141,7 @@
 </div>
 
 <style>
-  .presets { position: relative; min-width: 0; font-size: 13px; container-type: inline-size; }
+  .presets { position: relative; min-width: 0; font-size: var(--fs-sm); container-type: inline-size; }
   .presets:has(.menu, form) { z-index: 4; }
   .tools, form, .item, button { display: flex; align-items: center; gap: 8px; min-width: 0; }
   button { flex: none; height: var(--control-h); padding: 0 10px; gap: 5px; }
@@ -157,9 +157,9 @@
   .trigger[aria-expanded=true] { border-color: var(--accent); }
   strong { font-weight: 600; }
   .menu {
-    position: absolute; inset: calc(100% + 5px) 0 auto; padding: 4px;
+    position: absolute; width: 100%; padding: 4px;
     border: 1px solid var(--line-strong); border-radius: var(--r-md);
-    max-height: min(360px, var(--room, 36vh)); background: var(--surface); box-shadow: var(--shadow-2);
+    background: var(--surface); box-shadow: var(--shadow-2);
   }
   .item { padding: 6px 8px; border-radius: calc(var(--r-md) - 5px); cursor: pointer; gap: 2px; }
   .item:hover { background: var(--surface-2); }
@@ -167,10 +167,10 @@
   .menu p { margin: 4px 8px; }
   .about { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .about strong, .about span { white-space: normal; overflow-wrap: anywhere; }
-  .about span { color: var(--fg-2); font-size: 12px; }
+  .about span { color: var(--fg-2); font-size: var(--fs-xs); }
   @container (max-width: 334px) {
     .tools { gap: 6px; }
-    .tools button { padding-inline: 5px; font-size: 12px; }
+    .tools button { padding-inline: 5px; font-size: var(--fs-xs); }
     .tools .trigger { gap: 5px; }
     .tools button:last-child { width: auto; padding-inline: 8px; }
     .item { padding-inline: 5px; }

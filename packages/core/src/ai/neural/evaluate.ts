@@ -23,6 +23,7 @@ export async function evaluateNeural(
     const groups = !initial.ply && predict.symmetric
       ? rule.symmetryGroups?.({ ...initial, nextBoard: null, opening: null }, grid, legal) : undefined;
     const choices = initial.ply ? [undefined] : groups?.map(([m]) => m!) ?? legal;
+    const readings: { move: Move; probabilities: ModelPrediction['probabilities'] }[] = [];
     let opening: Move | undefined, probabilities: ModelPrediction['probabilities'] | undefined;
     let best = -Infinity, buffer: Float32Array | undefined;
     for (const move of choices) {
@@ -36,6 +37,7 @@ export async function evaluateNeural(
         const { probabilities: [win, draw, loss] } = await infer(predict, graph, 'value');
         p = state.current ? [loss, draw, win] : [win, draw, loss];
       }
+      if (move) readings.push({ move, probabilities: p });
       const score = p[0] + p[1] / 2;
       if (score > best) {
         best = score;
@@ -46,6 +48,7 @@ export async function evaluateNeural(
     if (!probabilities) throw Error('当前局面没有合法落点。');
     return {
       engine: mode, model, probabilities, opening, proven: false, visits: choices.length,
+      ...(opening && { openings: { symmetric: !!groups, choices: readings } }),
       elapsedMs: performance.now() - start, decided: false, playouts: 0,
     };
   }

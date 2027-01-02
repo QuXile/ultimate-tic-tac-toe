@@ -7,12 +7,13 @@
   import { gradeText } from './ratingText';
   import { visibleRows } from './visibleRows';
   import SideDetail from '../SideDetail.svelte';
+  import { verticalFit, watchPlacement } from '../placement';
   import OpeningGuide from '../rules/OpeningGuide.svelte';
   import Icon from '../Icon.svelte';
   import BranchPicker from './BranchPicker.svelte';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { VIEW_SETTINGS, formatElapsed, formatPercent1 } from '@uttt/core';
-  import { ratePct, rateUnderline } from '../decide/rate';
+  import { formatElapsed, formatPercent1 } from '@uttt/core';
+  import { compactVerdict, ratePct, rateUnderline } from '../decide/rate';
   import StepNavigator from './StepNavigator.svelte';
   import { game } from '../game.svelte';
   import { progress } from '../decide';
@@ -44,7 +45,7 @@
     ratings.entries.some(e => e && hasBothMarks(e, prefs.rating)));
   const locating = $derived(locator.active);
   const hits = $derived(locating ? new Set(locator.matches) : undefined);
-  const count = $derived(locator.matches.length);
+  const count = $derived(locator.hits.length);
   const canJump = $derived(count > 1 || count === 1 && !locator.index);
   let log: HTMLElement;
   const HOVER_DELAY_MS = 500;
@@ -59,9 +60,7 @@
     readonly branch: string;
     readonly step: number;
     readonly text: string;
-    readonly top: number;
-    readonly left: number;
-    readonly above: boolean;
+    readonly target: HTMLElement;
   }
 
   let viewHeight = $state(0);
@@ -117,20 +116,29 @@
       const latest = rows[row.step - 1];
       if (!latest || latest.move !== row.move) return;
       if (prefs.options.hoverBoardPreview) game.hoverStep(latest.step);
-      if (params.detail || !latest.note) return;
-      const rect = target.getBoundingClientRect();
-      const width = 320;
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-      const above = rect.bottom + 180 > window.innerHeight;
-      hover = {
-        branch: game.branchName,
-        step: latest.step,
-        text: latest.note,
-        top: above ? rect.top - 6 : rect.bottom + 6,
-        left,
-        above,
-      };
+      if (params.detail || !latest.note || document.querySelector('[data-top-panel]')) return;
+      hover = { branch: game.branchName, step: latest.step, text: latest.note, target };
     }, HOVER_DELAY_MS);
+  }
+
+  function positionNote(tip: HTMLElement) {
+    const target = hover!.target;
+    const bar = document.querySelector<HTMLElement>('.topbar')!;
+    return watchPlacement(tip, target, () => {
+      if (!target.isConnected || !target.matches(':hover')) return hideHover();
+      const rect = target.getBoundingClientRect();
+      const screen = window.visualViewport;
+      const top = Math.max(bar.getBoundingClientRect().bottom, screen?.offsetTop ?? 0) + 8;
+      const bottom = (screen ? screen.offsetTop + screen.height : window.innerHeight) - 8;
+      const left = (screen?.offsetLeft ?? 0) + 8;
+      const right = (screen ? screen.offsetLeft + screen.width : window.innerWidth) - 8;
+      tip.style.maxWidth = Math.max(0, right - left) + 'px';
+      const height = tip.scrollHeight + tip.offsetHeight - tip.clientHeight;
+      const { flip, space } = verticalFit(rect, { top, bottom }, height, 6);
+      tip.style.maxHeight = space + 'px';
+      tip.style.top = (flip ? rect.top - 6 - tip.offsetHeight : rect.bottom + 6) + 'px';
+      tip.style.left = Math.max(left, Math.min(rect.left, right - tip.offsetWidth)) + 'px';
+    }, bar);
   }
 
   function openEditor(event: MouseEvent | KeyboardEvent, row: NoteRow): void {
@@ -244,57 +252,26 @@
     hideHover();
     game.setPosition(Math.min(total, Math.max(0, step)));
   }
+
+  function exitLocator(restore = false) {
+    locator.clear(restore);
+    log.querySelector<HTMLButtonElement>('.locator')?.focus({ preventScroll: true });
+  }
 </script>
 
 <svelte:window onresize={hideHover} onkeydown={onKeydown}/>
 
-<section class={['log', { guide, trial: game.speculating }]} bind:this={log}>
+<section class={['log', { guide, searching: locating && !guide, trial: game.speculating }]} bind:this={log}>
   <div class="top">
-    <header class={{ searching: locating && !guide }}>
+    <header>
       <h2 class="block-title"><Icon name={guide ? 'rules' : 'history'} size={18}/>{guide ? '玩法速览' : '棋谱'}</h2>
-      {#if !guide}<BranchPicker compact={!!locating}/>{/if}
-      {#if !guide && total}
-        <div class={['lookup num', { find: locating }]} role="group" aria-label={locating ? '定位导航 · ' + locator.label : '定位'}>
-          <SideDetail name="locator" title="着法定位" icon="search" width={432} alignTop>
-            {#snippet trigger(props)}
-              <button class="locator" aria-label="定位着法" title={locating ? locator.label + '，查看匹配结果' : '定位着法'} {...props}>
-                {#if locating}
-                  {#if locator.side !== 'both'}<Mark player={locator.side} inline/>{/if}
-                  <span class="symbol"><ReviewMark kind={locating.key} size={16}/></span>
-                  <span class="match-title truncate">
-                    {#if locating.key === 'conflict'}<span class="prefix">AI </span><span class="long">与求解</span>分歧{:else}{locating.title}{/if}
-                  </span>
-                {:else}
-                  <Icon name="search" size={15}/>定位
-                {/if}
-              </button>
-            {/snippet}
-            {#await import('./MoveLocator.svelte') then { default: MoveLocator }}
-              <MoveLocator/>
-            {:catch error}
-              <PanelError name="着法定位" {error}/>
-            {/await}
-          </SideDetail>
-          {#if locating}
-            <button disabled={!canJump} title="上一处（Shift + ↑）" aria-label="上一处" onclick={() => locator.jump(true)}>
-              <Icon name="chevronLeft" size={16}/>
-            </button>
-            <span class="count" role="status">{locator.index ? locator.index + ' / ' + count : count ? '共 ' + count + ' 处' : '无匹配'}</span>
-            <button disabled={!canJump} title="下一处（Shift + ↓）" aria-label="下一处" onclick={() => locator.jump()}>
-              <Icon name="chevronRight" size={16}/>
-            </button>
-            <button aria-label="返回定位前的位置" title={'返回第 ' + locator.origin + ' 步并退出定位'}
-              disabled={locator.origin > total} onclick={() => locator.clear(true)}><Icon name="undo" size={15}/></button>
-            <button title="退出定位，留在当前步" aria-label="退出定位" onclick={() => locator.clear()}><Icon name="close" size={16}/></button>
-          {/if}
-        </div>
-      {/if}
+      {#if !guide}<BranchPicker/>{/if}
       <button class={guide ? 'switch' : 'help guide-link'} title={guide ? '查看棋谱' : '查看玩法'}
         aria-label={guide ? '棋谱' : '玩法速览'} onclick={() => guide = !guide}>
         {#if guide}棋谱 <Icon name="arrow" size={15}/>{:else}<Icon name="help" size={16}/>{/if}
       </button>
       {#if !guide}
-        <SideDetail name="chart" title="对局图表" icon="chart" width={746} alignTop scroll={false}>
+        <SideDetail name="chart" title="对局图表" icon="chart" width={746} placement="workspace" scroll={false}>
           {#snippet trigger(props)}
             <button class="tool" disabled={!game.hasMatch} title="对局图表" aria-label="图表" {...props}>
               <Icon name="chart" size={16}/><span>图表</span>
@@ -315,7 +292,7 @@
   {:else}
     <div class={['entries move-table scroll-y', { noRates: !showRates, marked, paired, wdl: showRates && !split }]}
       style:--pair-width="{pairWidth}px" bind:this={viewport} bind:clientWidth={viewWidth} bind:clientHeight={viewHeight} onscroll={onScroll}>
-      {#if total === 0}
+      {#if !total}
         <div class="empty">
           <EmptyMoves/>
         </div>
@@ -326,7 +303,7 @@
           <span class="grade-label" title={paired ? '左侧为 AI 评级，右侧为求解结果' : undefined}>{marked ? '标记' : ''}</span>
           {#if showRates}
             {#if split}
-              <span class="metric" title="和棋平分，显示先手预计得分。W 表示胜方剩余步数，D 表示保和剩余步数">
+              <span class="metric" title="先手预计得分，和棋平分。W 胜方剩余步数，D 保和剩余步数，D×数字表示保和步数的种数。">
                 <span class="stone"><Mark player={0}/></span>局面评价
               </span>
             {:else}
@@ -373,7 +350,10 @@
                       {:else}
                         <span class="sr-only">{column === 'draw' ? '和率' : (column ? '后手' : '先手') + (proof ? '已证' : split ? '预计得分' : '胜率')}
                           {rate.source === 'hidden' || rate.source === 'adjusted' ? rate.label : ''}</span>
-                        {proof ?? (pct === null ? '—' : formatPercent1(pct / 100))}
+                        {#if proof && column !== 'draw'}
+                          <span class="sr-only">{proof}</span>
+                          <span aria-hidden="true">{compactVerdict(rate, column)}</span>
+                        {:else}{pct === null ? '—' : formatPercent1(pct / 100)}{/if}
                       {/if}
                     </span>
                   {/each}
@@ -382,6 +362,13 @@
                   {row.manual ? '人类' : row.thinkingMs === null ? '—' : formatElapsed(row.thinkingMs)}
                 </span>
               </button>
+              {#if !readOnly || row.note}
+                {const action = $derived((readOnly ? '查看' : row.note ? '修改' : '添加') + '第 ' + row.step + ' 步的备注')}
+                <button class="note-target" type="button" aria-haspopup="dialog" aria-label={action}
+                  title={row.note ? undefined : action} tabindex={row.onCursor ? 0 : -1}
+                  onclick={event => openEditor(event, row)} oncontextmenu={event => openEditor(event, row)}
+                  onkeydown={event => onRowKeydown(event, row)}></button>
+              {/if}
               {const grade = $derived(marked && ratings.entries[row.step - 1])}
               {#if grade && hasMark(grade)}
                 {const label = $derived('第 ' + row.step + ' 步 · ' + gradeText(grade, prefs.rating))}
@@ -397,39 +384,69 @@
     </div>
 
     {#if hover && hover.branch === game.branchName && !params.detail}
-      <div class="note-tip" role="tooltip"
-        style="top: {hover.top}px; left: {hover.left}px; transform: {hover.above ? 'translateY(-100%)' : 'none'};">
+      <div class="note-tip" role="tooltip" {@attach positionNote}>
         <p class="note-tip-text">{hover.text}</p>
-        <div class="note-tip-hints">
-          <span>点击跳转</span>
-          <span>右键{readOnly ? '查看' : '修改'}备注</span>
-        </div>
       </div>
     {/if}
 
-    <div class="progress">
-      <StepNavigator value={cursor} max={total} bind:drag={game.dragStep} onselect={go} previous="上一步" next="下一步"
-        label="跳转步数" detail={game.speculating ? '推演分支' : ''} marks={locating ? locator.matches : undefined}>
-        {#snippet track()}
-          {#each segments as seg (seg.kind)}
-            <span class={seg.kind} style:width={seg.share * 100 + '%'}></span>
-          {/each}
+    <MoveNote bind:this={notes}/>
+    <div class="navigation">
+      <SideDetail name="locator" title="着法定位" icon="search" width={432} placement="bottom">
+        {#snippet trigger(props, _pinned, secondary)}
+          {#if locating}
+            <div class="lookup num" role="group" aria-label={'定位导航 · ' + locator.label}>
+              <button class="filter" title={locator.label + '，查看匹配结果'} {...secondary}>
+                {#if locating.section !== 'other'}
+                  <span class="scope">{locator.candidates ? '全部着法' : '仅实着'}</span>
+                  {#if locator.candidates}<span class="all" title="全部着法">全</span>{/if}
+                {/if}
+                {#if locator.side !== 'both'}<Mark player={locator.side} inline/>{/if}
+                <span class="symbol"><ReviewMark kind={locating.key} size={16}/></span>
+                <span class="truncate">{locating.title}</span>
+                <Icon name="down" size={13}/>
+              </button>
+              <button class="prev" disabled={!canJump} title="上一处（Shift + ↑）" aria-label="上一处" onclick={() => locator.jump(true)}>
+                <Icon name="down" size={16}/>
+              </button>
+              <span class="count" role="status">
+                {#key locator.index}
+                  <span>{locator.index ? locator.index + ' / ' + count + ' 处' : count ? '共 ' + count + ' 处' : '无匹配'}</span>
+                {/key}
+              </span>
+              <button disabled={!canJump} title="下一处（Shift + ↓）" aria-label="下一处" onclick={() => locator.jump()}>
+                <Icon name="down" size={16}/>
+              </button>
+              <button class="return" aria-label="返回定位前的位置" title={'返回第 ' + locator.origin + ' 步并退出定位'}
+                disabled={locator.origin > total} onclick={() => exitLocator(true)}><Icon name="undo" size={15}/></button>
+              <button title="退出定位，留在当前步" aria-label="退出定位" onclick={() => exitLocator()}><Icon name="close" size={16}/></button>
+            </div>
+          {/if}
+          <div class="progress">
+            <button class="step locator" disabled={!total} aria-label="定位着法" title="定位着法" {...props}>
+              <Icon name="search" size={16}/>
+            </button>
+            <StepNavigator value={cursor} max={total} bind:drag={game.dragStep} onselect={go} previous="上一步" next="下一步"
+              label="跳转步数" detail={game.speculating ? '推演分支' : ''} marks={locating ? locator.matches : undefined}>
+              {#snippet track()}
+                {#each segments as seg (seg.kind)}
+                  <span class={seg.kind} style:width={seg.share * 100 + '%'}></span>
+                {/each}
+              {/snippet}
+              {#snippet extra()}
+                <button class="step latest" disabled={!game.reviewing} aria-label={game.liveLabel} title={game.liveLabel} onclick={() => game.goLive()}>
+                  <Icon name="latest" size={16}/>
+                </button>
+              {/snippet}
+            </StepNavigator>
+            <button class="step" title="回看设置" aria-label="回看设置" onclick={() => params.showSettings('general', 'review')}>
+              <Icon name="adjust" size={16}/>
+            </button>
+          </div>
         {/snippet}
-        {#snippet extra()}
-          <button class="step latest" disabled={!game.reviewing} aria-label={game.liveLabel} title={game.liveLabel} onclick={() => game.goLive()}>
-            <Icon name="latest" size={16}/>
-          </button>
-        {/snippet}
-      </StepNavigator>
-      <MoveNote bind:this={notes}/>
-      <SideDetail name="review" title="回看设置" icon="history">
-        {#snippet trigger(props)}
-          <button class="step" title="回看设置" aria-label="回看设置" {...props}><Icon name="adjust" size={16}/></button>
-        {/snippet}
-        {#await import('../settings/AppFields.svelte') then { default: AppFields }}
-          <AppFields title="回看设置" defs={VIEW_SETTINGS} embedded/>
+        {#await import('./MoveLocator.svelte') then { default: MoveLocator }}
+          <MoveLocator/>
         {:catch error}
-          <PanelError name="回看设置" {error}/>
+          <PanelError name="着法定位" {error}/>
         {/await}
       </SideDetail>
     </div>
@@ -460,57 +477,61 @@
     position: relative; min-width: 0; min-height: 0; display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto auto;
-    font-size: 13px;
+    font-size: var(--fs-sm);
   }
   .log.guide { grid-template-rows: auto minmax(0, 1fr); container-type: inline-size; }
-  header, footer, .metric, .note-tip-hints {
+  :global(.analyzing) .log.searching { grid-template-rows: auto minmax(min-content, 1fr) auto auto; }
+  :global(.analyzing) .searching .entries {
+    min-height: calc(var(--label-height) + var(--log-rows, 2) * var(--row-height));
+  }
+  header, footer, .metric {
     display: flex; align-items: center; gap: 7px;
   }
   header, footer, .progress { padding-inline: var(--panel-x); }
   header { height: 54px; gap: 5px; }
   h2 { white-space: nowrap; margin-right: 5px; }
   .top { min-width: 0; container: log-head / inline-size; }
-  .lookup { display: flex; align-items: center; flex: none; transition: background-color var(--dur); }
-  header .locator { padding-inline: 7px; color: var(--accent-strong); gap: 4px; }
-  .locator[aria-expanded=true] { background: var(--accent-soft); }
-  /* 定位只替换标题行内的入口，棋谱和候选表的可用高度始终不变。 */
-  header.searching { gap: 4px; }
-  .find {
-    flex: 1; min-width: 0; background: var(--accent-soft); border-radius: var(--r-sm);
-    max-width: 300px; padding-inline: 2px;
+  .navigation { container: navigation / inline-size; border-top: 1px solid var(--line); }
+  .lookup {
+    --enter-from: 5px;
+    display: flex; align-items: center; margin: 4px var(--panel-x) 0;
+    border-radius: var(--r-sm); background: var(--accent-soft); color: var(--fg-2);
+    font-size: var(--fs-xs); animation: menu-in var(--reveal) var(--settle);
   }
-  .find button { flex: none; width: 26px; height: 32px; color: var(--accent-strong); }
-  .find > button, .count, .match-title, .entries { animation: appear var(--dur) var(--ease); }
-  .symbol, .n.noted::after { animation: icon-in var(--dur) var(--settle); }
-  .find button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-  .find .locator {
-    flex: 1; min-width: 0; padding-inline: 5px 1px; justify-content: start; font-size: 12px;
-    container: match-label / inline-size; font-weight: 600;
+  .lookup button {
+    flex: none; height: 32px; width: 30px; padding: 0; border: 0;
+    background: transparent; color: inherit; outline-offset: -2px;
   }
-  .symbol { flex: none; display: flex; }
-  .match-title { flex: 1; text-align: left; container: match-title / inline-size; }
-  .count { flex: none; min-width: 3em; text-align: center; white-space: nowrap; color: var(--fg-2); font-size: 12px; }
-  @container match-title (width < 77px) { .long { display: none; } }
-  @container match-title (width < 41px) { .prefix { display: none; } }
-  @container match-label (width < 88px) { .symbol { display: none; } }
-  @container log-head (max-width: 490px) {
-    header.searching { padding-right: 12px; }
-    .searching .tool span { display: none; }
-    .searching .tool, .searching .help { width: 28px; padding: 0; margin: 0; }
+  .lookup button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .lookup .filter { min-width: 0; flex: 1; justify-content: start; padding-inline: 8px 2px; font-weight: 400; }
+  .filter .symbol { display: flex; }
+  .filter .scope { border-right: 1px solid var(--line-strong); padding-right: 8px; margin-right: 2px; color: var(--fg-2); font-weight: 400; }
+  .filter .scope, .filter .symbol, .filter :global(svg) { flex: none; }
+  .lookup .prev :global(svg) { transform: rotate(180deg); }
+  .all { display: none; flex: none; border-radius: 4px; background: var(--surface); padding: 0 2px; font-size: var(--fs-dense); }
+  .lookup .return { position: relative; margin-left: 3px; }
+  .return::before { content: ''; position: absolute; left: -2px; height: 14px; border-left: 1px solid var(--line-strong); }
+  .count { flex: none; min-width: 4.8em; text-align: center; white-space: nowrap; color: var(--fg); }
+  .count span { display: inline-block; animation: menu-in var(--reveal) var(--settle); }
+  .entries { animation: appear var(--dur) var(--ease); }
+  .locator :global(svg) { transition: transform var(--dur) var(--settle); }
+  .locator:is(:hover, :focus-visible, [aria-expanded=true]) :global(svg) { transform: scale(1.12); }
+  .searching .locator { background: var(--accent-soft); color: var(--accent-strong); }
+  @container navigation (width < 400px) {
+    .lookup button { width: 26px; }
+    .lookup .filter { gap: 4px; padding-left: 5px; }
+    .filter .scope { padding-right: 4px; margin: 0; }
   }
-  @container log-head (max-width: 420px) {
-    header.searching { padding-inline: 8px; gap: 2px; }
-    .searching h2 :global(svg) { display: none; }
-    .find button { width: 24px; }
-    .find .locator { font-size: 11px; gap: 3px; }
-    .count { font-size: 11px; }
+  @container navigation (width < 375px) {
+    .filter .scope { display: none; }
+    .all { display: inline; }
+    .lookup button { width: 24px; }
+    .count { min-width: 4.3em; }
   }
-  @container log-head (max-width: 365px) {
-    header .locator { padding-inline: 3px; }
-    header.searching { padding-inline: 4px; }
-    .searching h2 { position: absolute; clip-path: inset(50%); }
-    .searching .tool, .searching .help { width: 24px; }
-    .count { min-width: 2.5em; }
+  @container navigation (width < 330px) {
+    .filter > :global(svg:last-child) { display: none; }
+    .lookup { margin-inline: 8px; }
+    .lookup .filter { font-size: var(--fs-dense); gap: 3px; }
   }
   button { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--fg-2); }
   header button, .step, .record { padding: 0; height: 32px; border: 0; background: transparent; }
@@ -520,7 +541,7 @@
   .switch, .record, .guide-link { margin-left: auto; }
   .tool, .switch, .record { padding-inline: 8px; }
   .tool, .switch, .record { margin-right: -6px; }
-  .tool { flex: none; }
+  .tool { flex: none; white-space: nowrap; }
   .help { flex: none; width: 30px; color: var(--fg-2); }
   .tool[aria-expanded=true], .step[aria-expanded=true] { color: var(--accent-strong); }
   .switch { color: var(--accent-strong); }
@@ -548,9 +569,9 @@
   .noRates.marked { --grade: 28%; }
   .empty {
     display: flex; align-items: center; justify-content: center; flex-direction: column;
-    gap: 8px; height: 100%; min-height: 42px; color: var(--fg-3); border-top: 1px solid var(--line);
+    gap: 6px; height: 100%; min-height: 42px; color: var(--fg-3); animation: appear var(--dur) var(--ease);
   }
-  /* 落子吸收余宽，备注只在步号下方标点。 */
+  /* 步号与评级的独立按钮叠在行按钮上，不改变整行读数和虚拟列表的行高。 */
   .labels, li {
     display: grid; align-items: center;
     grid-template-columns: var(--pad) var(--step) minmax(0, 1fr) var(--grade) var(--evaluation) var(--time);
@@ -561,7 +582,7 @@
   }
   :is(.labels, .row) > :first-child { grid-column: 2; }
   .metric, .rate { display: flex; align-items: center; justify-content: center; gap: 3px; white-space: nowrap; }
-  .time { grid-column: -2; text-align: center; font-size: 12px; padding-right: calc(var(--pad) / 2); }
+  .time { grid-column: -2; text-align: center; font-size: var(--fs-xs); padding-right: calc(var(--pad) / 2); }
   .list { display: flow-root; margin: 0; padding: 0 0 calc(var(--tail) * var(--row-height)); list-style: none; }
   li { position: relative; margin-top: calc(var(--skip) * var(--row-height)); }
   li.hit:not(.current) .n { color: var(--accent-strong); font-weight: 650; }
@@ -570,10 +591,28 @@
     transition: box-shadow var(--quick);
   }
   .n, .time, .dim { color: var(--fg-3); }
-  .n.noted { position: relative; justify-self: start; }
-  .n.noted::after {
-    content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
-    width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+  .n {
+    display: grid; place-items: center; justify-self: start; margin-left: -4px;
+    width: min(28px, 100% + 3px); height: 24px; border-radius: 4px; line-height: 1;
+  }
+  .note-target {
+    grid-area: 1 / 2; position: relative; margin-left: -5px; height: var(--row-height);
+    width: min(32px, 100% + 5px); padding: 0; border: 0; outline-offset: -2px;
+  }
+  .note-target, .note-target:hover:not(:disabled) { background: transparent; }
+  .n.noted {
+    --paper: color-mix(in srgb, var(--accent) 15%, var(--surface));
+    background: linear-gradient(225deg, transparent 3.5px, var(--accent) 4px 7px, var(--paper) 7.5px);
+    color: var(--accent-strong); font-weight: 600;
+  }
+  .current .n.noted, li:has(.note-target:is(:hover, :focus-visible)) .n.noted {
+    --paper: color-mix(in srgb, var(--accent) 26%, var(--surface));
+  }
+  li:has(.note-target:is(:hover, :focus-visible)) .n:not(.noted) {
+    color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  @container (max-width: 375px) {
+    .n { font-size: var(--fs-dense); }
   }
   .move { min-width: 0; padding-inline-end: 7px; }
   .place { flex: 1; min-width: 0; container-type: inline-size; line-height: 1.15; text-wrap: balance; }
@@ -583,17 +622,18 @@
     .short { display: inline; }
   }
   li.ahead .row { opacity: .63; }
-  .hollow.current .row { background: var(--status-spec-soft); box-shadow: inset 3px 0 var(--status-spec); }
+  li.current .n { animation: icon-in var(--reveal) var(--settle); }
+  .hollow.current .row { --move-tone: var(--status-spec); background: var(--status-spec-soft); box-shadow: inset 3px 0 var(--status-spec); }
   .hollow.current .n, .hollow.current .move { color: var(--status-spec); }
   .note-tip {
     animation: appear var(--dur) var(--ease);
-    position: fixed; z-index: 10; width: min(320px, 100vw - 16px); pointer-events: none;
+    position: fixed; z-index: 10; width: 320px; overflow: hidden; pointer-events: none;
     padding: 11px 14px; border-radius: var(--r-md); border: 1px solid var(--line);
     background: var(--surface); box-shadow: var(--shadow-2);
   }
   .note-tip-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 102px; overflow: hidden; }
-  .note-tip-hints { margin-top: 7px; color: var(--fg-3); font-size: 12px; gap: 16px; }
-  .progress { display: flex; align-items: center; gap: 4px; padding-block: 9px; border-top: 1px solid var(--line); }
+  .progress { display: flex; align-items: center; gap: 4px; padding-block: 9px; }
+  .searching .progress { padding-top: 4px; }
   .step { width: 30px; }
   .latest { width: 26px; }
   .real-shown { background: var(--track-real); }
@@ -616,7 +656,7 @@
     .wdl :is(.labels, li) { --pad: 12px; }
   }
   @container (max-width: 425px) {
-    .wdl .rate { font-size: 12px; }
+    .wdl .rate { font-size: var(--fs-xs); }
   }
   @container (max-width: 375px) {
     .labels, li { --pad: 10px; --step: 25px; }
@@ -628,16 +668,16 @@
   @container (max-width: 345px) {
     .labels, li { --pad: 7px; --step: 23px; }
     .wdl :is(.labels, li) { --evaluation: repeat(3, 41px); --time: 41px; }
-    .wdl :is(.rate, .time, .metric) { font-size: 11px; }
+    .wdl :is(.rate, .time, .metric) { font-size: var(--fs-dense); }
   }
   @container (max-width: 325px) {
     .wdl :is(.labels, li) { --pad: 5px; --step: 21px; --evaluation: repeat(3, 38px); --time: 37px; }
     .wdl.paired :is(.labels, li) { --grade: var(--pair-width); }
-    .wdl .move { font-size: 11px; padding-inline-end: 3px; }
+    .wdl .move { font-size: var(--fs-dense); padding-inline-end: 3px; }
     .wdl .stone { width: 12px; height: 12px; }
   }
   @media (max-width: 380px), (min-width: 741px) and (max-width: 846px) {
-    .log { font-size: 12px; }
+    .log { font-size: var(--fs-xs); }
     header { gap: 2px; }
     header h2 { margin-right: 3px; gap: 5px; }
     .help { width: 27px; }
@@ -659,5 +699,11 @@
     footer { padding-bottom: 8px; }
     footer button { height: 31px; }
     .progress { padding-block: 3px; }
+  }
+  /* 极矮的双栏窗口仍须看得到分析候选。 */
+  @media (min-width: 741px) and (561px <= height < 600px), (min-width: 741px) and (650px < height < 675px) {
+    .searching { --log-rows: 1; }
+    .lookup { margin-top: 2px; }
+    .lookup button { height: 28px; }
   }
 </style>

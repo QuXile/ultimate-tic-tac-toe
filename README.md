@@ -1,82 +1,36 @@
 # 终极井字棋
 
-[在线试玩](https://quxile.github.io/ultimate-tic-tac-toe/) · [下载 Windows x64](https://github.com/QuXile/ultimate-tic-tac-toe/releases/latest/download/uttt-windows.zip) · [全部发布包和校验值](https://github.com/QuXile/ultimate-tic-tac-toe/releases/latest)
+[在线试玩](https://quxile.github.io/ultimate-tic-tac-toe/) · [下载 Windows x64](https://github.com/QuXile/ultimate-tic-tac-toe/releases/latest/download/uttt-windows.zip) · [其他发布包与校验值](https://github.com/QuXile/ultimate-tic-tac-toe/releases/latest) · [操作指南](docs/guide.md)
 
-在九个小棋盘上轮流下井字棋。小棋盘称为「宫」，每一手落在哪一格，就决定对手下一手进入哪一宫。支持同屏双人、AI 对战、局域网房间、自定义规则和分支复盘。
+棋盘分九宫，每宫有九格。你落在第几格，对手下一步就去第几宫。目标宫无处可下时可自由选宫。标准玩法中，在宫内连成三子就占领该宫，先将三个已占的宫连成一线即胜。
 
-## 标准玩法
+支持同屏双人、AI 对战、局域网联机、[五种预设与自定义规则](docs/guide.md#预设与规则)。默认你执 × 先手，点击空格并确认「开始并落子」。
 
-1. 先手任选一格。宫和格均从左到右、从上到下编号，左上为 1，中央为 5，右下为 9。
-2. 在五宫三格落子后，对手下一步进入三宫。目标宫没有合法落点时，可改选其他可落子的宫。
-3. 在一宫内先连成三子即占领该宫。默认规则下，双方都不能再进入已占领的宫。
-4. 先将自己占领的三个宫连成一线即胜。无处落子且无人获胜则为和棋。
+![标准规则下与中级 MCTS 对局，棋盘与右侧棋谱同步显示落子评级](docs/match.png)
 
-![标准规则对局。实线标出当前可下的宫，棋谱列出每步落点、局面评价和用时](docs/preview.png)
+评级默认在终局后显示。要像图中一样在对局时查看每一手的评级，在「设置 → 评估」中将「评级显示」设为「始终」，「历史落子评级」设为「全部」。
+
+## AI 棋手
+
+在「设置 → 常规 → 棋手」选择双方。**MCTS** 支持所有玩法，**Minimax** 针对内置玩法估值，**神经网络** 可直接选点或引导搜索。6 个[随包模型](docs/models.md)经过多轮训练和调优，并用独立局面、已解残局和换边对战检验。
 
 ## 运行方式
 
-| 入口 | 操作 |
-| --- | --- |
-| 网页 | 打开在线试玩，允许浏览器运行 WebAssembly |
-| Windows x64 | 解压后运行 `Ultimate-Tic-Tac-Toe.exe`。程序自带 Node.js，默认打开[本机棋盘](http://127.0.0.1:47823/)。双击托盘图标可再次打开，右键退出 |
-| 独立房间服务 | 解压 `uttt-server.zip`，在解压目录用 Node.js 24 执行 `node server.mjs`，打开[本机棋盘](http://localhost:5173/)。按 Ctrl+C 退出 |
-| 静态部署 | 将 `uttt-web-static.zip` 的全部文件放在同一站点，保留目录结构。支持部署在子目录 |
+- **网页**　在线试玩或解压 `uttt-web-static.zip` 部署静态站点。静态版支持对局和复盘，联机需房间服务。
+- **Windows**　解压后运行 `Ultimate-Tic-Tac-Toe.exe`，可在「联机对战」中开启局域网。
+- **独立服务**　解压 `uttt-server.zip`，用 Node.js 24 运行 `node server.mjs`，打开 [localhost:5173](http://localhost:5173/)。
 
-静态网页可独立对弈和复盘。创建房间需要 Windows 程序或独立服务。本文对应仓库当前版本，在线页面和下载包可能较早。
-
-## 对局与复盘
-
-默认由人类先手，对手为中级 MCTS。点空格并确认即可开局，也可点「开始」先计时。
-
-- **换棋手**　点棋手行末的设置按钮。把两席都设为人类即可同屏对弈。
-- **换规则**　在「规则」中选择预设或编辑棋盘、首步、指引、归属、计分和胜负条件。
-- **预览落点**　悬停或长按空格查看对手的去向。可开启「目标宫号」。
-- **回看**　点棋谱或双击图表跳转。回看不会暂停对局。想保留另一条走法，可从所看位置新建分支。
-- **复盘**　在私人对战的「存档」中点「导入复盘示例」和「读档并分析」。第 41 手可以比较 AI 估分、求解结果和两条分支。
-
-候选表中的 `W`、`D`、`L` 分别表示落子方必胜、必和、必负。`D?` 表示和棋已证，步数未定。`L16` 包含候选本手，落下后棋谱从胜方视角显示 `W15`。
-
-## 联机与存档
-
-1. Windows 房主在「联机对战」中选择与朋友共用的网络并开启局域网。独立服务可直接创建房间。
-2. 分享邀请链接。在同一服务内也可输入六位房间号。新成员先观战，再选座位。
-3. 房主管理规则、棋手及权限，可只观战。成员可以独立回看。结束共享后访客回到私人对局。
-
-**开房和向房间载入存档会公开本局全部分支与备注。** 房间服务临时维护对局，只有房主保存进度。请在可信网络内使用。
-
-私人对局自动保存到当前浏览器和站点。读档后继续落子会更新原档，需要保留原局时先创建副本。更换地址、浏览器或设备前，请导出 JSON 存档。本地模型文件需要另行导入。
+存档保存在当前浏览器和站点，迁移前请导出 JSON。[开房或向房间读档](docs/guide.md#联机与存档)会共享整局分支与备注。
 
 ## 开发与构建
 
-在仓库根目录使用 Node.js 24 和 pnpm 12.3.4。运行游戏不需要 Python 或本地 C++ 编译器。
+在仓库根目录使用 Node.js 24 和 pnpm 12.3.4。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-| 命令 | 用途 |
-| --- | --- |
-| `pnpm test` | 运行核心、界面逻辑、房间和文案检查 |
-| `pnpm typecheck`、`pnpm check:web` | 检查 TypeScript 和 Svelte |
-| `pnpm build:web`、`pnpm preview` | 构建静态站点到 `apps/web/dist`，或构建后在本机预览 |
-| `pnpm start` | 构建并运行房间服务，默认端口 5173 |
-| `pnpm build:search` | 用带 wasm-ld 的 clang++ 重建三个 Wasm 模块，`WASM_CXX` 可指定编译器 |
-| `pnpm verify` | 检查 Wasm 来源、类型、Svelte、测试、原生对齐和房间构建 |
-| `pnpm build:windows`、`pnpm release:build` | 在 Windows x64 上打包，后者另生成三个压缩包及 SHA-256 清单 |
-| `pnpm report` | 测量搜索、局面投影、棋谱和图表的本机性能 |
+`pnpm start` 启动房间服务，与开发服务器默认共用端口 5173。用 `pnpm verify` 验证，`pnpm build:web` 构建网页，`pnpm release:build` 在 Windows x64 打包并覆盖同版本产物。
 
-`packages/core` 包含 C++ 规则和搜索、TypeScript 对局核心及离线训练工具。`apps/web` 包含 Svelte 界面、计算线程、模型和房间服务。
-
-## 详细文档
-
-| 主题 | 内容 |
-| --- | --- |
-| [操作指南](docs/guide.md) | 预设与规则、AI 参数、求解记法、键盘操作、房间和存档 |
-| [模型](docs/models.md) | 自动选择、手动导入、图接口与推理后端 |
-| [训练流程](docs/training-workflow.md) | 从头采集、复用资产、暂停恢复和独立评测 |
-| [实验记录](docs/training.md) | 各规则的数据、训练预算、检验结果和适用范围 |
-| [首步校准](docs/opening-calibration.md) | 预设首步的筛选与换边复测 |
-| [复盘与性能](docs/review-performance.md) | 可重放案例、评级质量与性能测量 |
-| [架构与回归记录](docs/refactor-plan.md) | 实现边界、重构依据和回归结果 |
-| [待验证事项](docs/roadmap.md) | 尚需补充的证据和后续工作 |
+[界面设计](design.md) · [训练流程](docs/training-workflow.md) · [后续计划](docs/roadmap.md)

@@ -15,31 +15,18 @@ export type SavedGame = typeof SAVE_FORMAT & {
   readonly history: Seats[];
 };
 
-// 格式 2 的混合决策可共用一个策略标识。只有两路选择不同时，才另存 Minimax 的标识。
-function mapSeats(pair: Seats, write: boolean): Seats {
-  function map(seat: Seat): Seat {
-    if (seat.kind !== 'ai' || seat.aiId !== 'dual') return seat;
-    const { minimaxStrategy, ...shared } = seat.settings;
-    const strategy = shared['strategy']!;
-    if (write) return minimaxStrategy === strategy ? { ...seat, settings: shared } : seat;
-    return minimaxStrategy === undefined ? { ...seat, settings: { ...shared, minimaxStrategy: strategy } } : seat;
-  }
-  return [map(pair[0]), map(pair[1])];
-}
-
 export function saveArchive(archive: Archive): SavedGame {
   const index = new Map<Seats, number>([[archive.config.seats, 0]]);
   const history: Seats[] = [];
   const levels = archive.levels.map(level => level.options.map<Step>(option => {
     let pair = index.get(option.seats);
     if (pair === undefined) {
-      pair = history.push(mapSeats(option.seats, true));
+      pair = history.push(option.seats);
       index.set(option.seats, pair);
     }
     return [option.move, option.player, pair, option.thinkingMs ?? null, option.branches];
   }));
-  const config = { ...archive.config, seats: mapSeats(archive.config.seats, true) };
-  return { ...SAVE_FORMAT, archive: { ...archive, config, levels }, history };
+  return { ...SAVE_FORMAT, archive: { ...archive, levels }, history };
 }
 
 export function checkVersion(data: unknown): void {
@@ -49,13 +36,22 @@ export function checkVersion(data: unknown): void {
   }
 }
 
+// 旧格式 2 在座位里记录搜索方案。只在读档时撤销已废弃的选择，不改变棋手身份。
+function readSeat(seat: Seat): Seat {
+  if (seat?.kind !== 'ai' || (seat.aiId !== 'minimax' && seat.aiId !== 'mcts')) return seat;
+  const { strategy, ...settings } = seat.settings;
+  if (typeof strategy !== 'string' || !/^(?:auto|line|claim|points|cross|exclusive|combined|trial:\[\d{1,9}(?:,\d{1,9}){25,46}\])$/.test(strategy)) return seat;
+  if (seat.aiId === 'minimax') return { ...seat, settings };
+  return strategy === 'auto' ? seat : { ...seat, settings: { ...settings, strategy: 'auto' } };
+}
+
 export function unpack(file: SavedGame): Archive {
   checkVersion(file);
   const { archive, history } = file;
   if (!Array.isArray(history) || !Array.isArray(archive?.levels)) throw new Error('棋谱不完整');
-  const pairs = [archive.config.seats, ...history].map(pair => {
+  const pairs = [archive.config.seats, ...history].map((pair): Seats => {
     if (!Array.isArray(pair) || pair.length !== 2) throw new Error('存档中的座位无效');
-    return mapSeats(pair, false);
+    return [readSeat(pair[0]), readSeat(pair[1])];
   });
   const levels = archive.levels.map(steps => ({
     options: steps.map<Option>(step => {

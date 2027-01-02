@@ -273,7 +273,8 @@ def training_set(data, cfg):
         size = len(pool) + len(frames)
         parts.append(frames)
         values = torch.cat((values, v))
-        policies = torch.cat((policies, p))
+        # 追加的自弈策略须与局面同序，纯价值子局面共用的零行始终留在末尾。
+        policies = torch.cat((policies[:n], p, policies[n:]))
         w = counts.float().sqrt().clamp(max=4)
         if len(w):
             w /= w.mean(0).clamp_min(1e-8)

@@ -11,6 +11,7 @@
   import { chartSvg, pngOf, readPalette } from './export';
   import { download, exportName } from '../download';
   import { ratings } from '../ai/ratings.svelte';
+  import { errorHint } from '../uiText';
   import Icon from '../Icon.svelte';
   let width = $state<number>(), screenHeight = $state(900);
   const r = PAINT.dotR;
@@ -79,9 +80,9 @@
         download(names[i]!, png);
       }
       const label = kind === 'long' ? '长图' : kind === 'many' ? ` ${names.length} 张图` : `「${kind.title}」图`;
-      params.notice(`已导出${label}。`);
+      params.notice(`已导出${label}`);
     } catch (error) {
-      params.error('导出失败。', error instanceof Error ? error.message : String(error));
+      params.warn('图表导出失败', errorHint(error, '请检查浏览器下载权限后重试。'));
     } finally {
       exporting = false;
     }
@@ -226,7 +227,7 @@
   <footer>
     <label class="range"><input type="checkbox" bind:checked={includeCollapsed}/>包含收起的图</label>
     <button disabled={exporting || !available.length} title="浏览器可能会询问是否允许多次下载" onclick={() => save('many')}>导出多图</button>
-    <button class="primary" disabled={exporting || !available.length} onclick={() => save('long')}>导出长图</button>
+    <button class="accent" disabled={exporting || !available.length} onclick={() => save('long')}>导出长图</button>
   </footer>
 </div>
 
@@ -242,8 +243,6 @@
   .collapse { margin-left: -5px; font-size: var(--fs-md); }
   .collapse strong { color: var(--fg); transition: color var(--dur); }
   .collapse:hover strong { color: var(--accent-strong); }
-  .collapse[aria-expanded=true] :global(svg) { transform: rotate(0deg); }
-  .collapse[aria-expanded=false] :global(svg) { transform: rotate(-90deg); }
   .export { margin-left: auto !important; height: 28px; width: 28px; justify-content: center; }
   .legend-note { color: var(--fg-3); margin-left: 6px; }
   .sample { display: inline-flex; flex: none; }
@@ -260,7 +259,7 @@
   .plot-wrap > svg { display: block; width: 100%; touch-action: pan-y; }
   .grid { stroke: var(--line); }
   .midpoint { stroke: var(--fg-3); stroke-opacity: .75; stroke-width: 1.25; }
-  .ending text { font-size: 11px; font-weight: 650; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+  .ending text { font-size: var(--fs-dense); font-weight: 650; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
   .axis { fill: var(--fg-3); font-variant-numeric: tabular-nums; }
   .cursor { stroke: var(--track-real); stroke-width: 1.5; stroke-dasharray: 3 3; }
   .hover-line { stroke: var(--fg-3); stroke-dasharray: 5 4; }
@@ -290,8 +289,8 @@
     .block-head { flex-wrap: wrap; padding-block: 4px; gap: 2px 6px; }
     .legend-note:not(:empty) { order: 2; flex: 0 0 100%; margin: 0; }
     .note, footer, .body { padding-inline: 10px; }
-    .tip { font-size: 11px; }
-    .range, footer button { font-size: 12px; }
+    .tip { font-size: var(--fs-dense); }
+    .range, footer button { font-size: var(--fs-xs); }
     footer button { padding: 7px; }
   }
 </style>

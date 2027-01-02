@@ -78,9 +78,11 @@
   .review .stone { transition: none; }
   .open .identity { color: var(--accent-strong); }
   .gear { display: grid; place-items: center; justify-self: end; width: 30px; color: var(--fg-3); }
-  button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); }
-  button:hover .gear, button:hover .identity { color: inherit; }
+  @media (hover: hover) {
+    button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); }
+    button:hover .gear, button:hover .identity { color: inherit; }
+  }
   @media (max-width: 380px) {
-    .identity { gap: 4px; font-size: 13px; }
+    .identity { gap: 4px; font-size: var(--fs-sm); }
   }
 </style>

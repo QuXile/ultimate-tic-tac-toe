@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { arenaRules } from '../../../packages/core/training/arena.mjs';
 import { workerCount } from '../../../packages/core/training/reference.mjs';
-import { benchmarkLayouts, bundleUrl, modelSource } from './engine.mjs';
+import { bundleUrl, modelSource } from './engine.mjs';
+import { modelDefines } from '../models/assets.ts';
 import { searchThread } from './search-thread.mjs';
 
 const [out, root] = process.argv.slice(2);
@@ -33,8 +34,7 @@ async function compare(key) {
     export { modelLoader } from './apps/web/models/loader';
     export { modelsFor } from './apps/web/models/catalog';
     export { checkedRating, ratingDefaults, ratingOptions, ratingPolicy, ratingIssue } from './apps/web/src/lib/ai/ratingSettings';
-  `, { __UTTT_MODELS__: JSON.stringify([{ verified: [], experimental: [], ...entry }]) },
-  benchmarkLayouts({ [entry.id]: layout }));
+  `, modelDefines([{ verified: [], experimental: [], ...entry }], { [entry.id]: layout }));
   const api = await import(url);
   const rule = api.gameRule;
   const settings = { ...api.presetSettings(preset), ...api.ANY_OPENING };

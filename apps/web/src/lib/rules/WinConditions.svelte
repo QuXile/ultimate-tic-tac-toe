@@ -7,6 +7,7 @@
     FALLBACK, GOALS, METRICS, WEIGHTS, gameRule, readRanking, scoring, type Metric, type Settings, type SettingValue,
   } from '@uttt/core';
   import { comparisonChoices, winChoices } from './edit';
+  import { sentence } from '../uiText';
   import Icon from '../Icon.svelte';
 
   let { settings: s, reading, missingGoal, errors, onchange, showOwnership }: {
@@ -127,7 +128,7 @@
       {unit}
     </span>
   {/if}
-  {#if errors[key]}<span class="error" id={prefix + key + '-error'} role="alert">{errors[key]}</span>{/if}
+  {#if errors[key]}<span class="tone-error" id={prefix + key + '-error'} role="alert">{sentence(errors[key])}</span>{/if}
 {/snippet}
 
 {#snippet toggle(key: string, label: string)}
@@ -156,7 +157,6 @@
               {/each}
             </div>
           {/if}
-          {#if !reading}<p>填 0 不计分。</p>{/if}
           {#each WEIGHTS as { key, label, metric }}
             {#if own || metric === 'local' || metric === 'cross'}
               <div class="row">
@@ -183,7 +183,7 @@
             </div>
           {/if}
         {:else if part.name === 'wins'}
-          <p>满足任一项即胜，全关则只看终局。</p>
+          <p>任一项达成即胜。</p>
           {#if own}<div class="row">{@render toggle('winMacro', '全盘连宫')}</div>{/if}
           {#each goalRows as [key, metric] (key)}
             <div class="row">
@@ -206,7 +206,7 @@
           {#if primary.length > 1}
             <p>相同再比下一项。{reading ? '' : '拖动或用箭头排序。'}</p>
           {:else if !primary.length && !missingGoal}
-            <p>无人即时获胜时直接采用下方结果。</p>
+            <p>无人即时获胜时按下方选项结算。</p>
           {/if}
           <ol>
             {#each primary as key, i (key)}
@@ -228,7 +228,7 @@
                 {#if key === 'territory' && ((!reading && fixed) || earlier)}
                   <label class="earlier">
                     {#if !reading}<input type="checkbox" checked={earlier} onchange={e => rank(primary, e.currentTarget.checked)}/>{/if}
-                    同数时先达到者胜，均为零则继续比较
+                    同数时先达到者胜，均为零则比下一项
                   </label>
                 {/if}
               </li>
@@ -243,9 +243,6 @@
             {#if !scored}{@render dependency('设置分值后，可比较总分。', '设置分值', () => reveal('weights'))}
             {:else if order.includes('score')}{@render dependency(score.formula, '调整分值', () => reveal('weights'))}{/if}
             {#if !own}{@render dependency('判定归属后，可比较宫数和全盘连宫条数。', '设置归属', showOwnership)}{/if}
-            {#if score.parts.length > 1}
-              <p class="note">单项只比数量，例如同分再比宫内线数。</p>
-            {/if}
           {/if}
           <div class="row">
             <span>仍未分出胜负时</span>
@@ -274,7 +271,7 @@
   .summaries, .editor { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); }
   .summaries { border-top: 1px solid var(--line); }
   .editor { gap: 7px; font-size: var(--fs-sm); }
-  h4 { font-weight: 650; font-size: 14px; margin: 0; }
+  h4 { font-weight: 650; font-size: var(--fs-md); margin: 0; }
   .row + h4 { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
   p { color: var(--fg-2); margin: 0 0 3px; line-height: 1.55; }
   .row, label, .rank, button { display: flex; align-items: center; gap: 7px; }
@@ -286,8 +283,8 @@
   label:has(input:enabled) { cursor: pointer; }
   .quantity { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; color: var(--fg-2); }
   .quantity input { min-width: 0; width: 100%; color: var(--fg); }
-  .error, .quantity input:invalid, .row [aria-invalid=true] { color: var(--danger); border-color: var(--danger); }
-  .error { width: 100%; font-size: var(--fs-xs); }
+  .quantity input:invalid, .row [aria-invalid=true] { color: var(--danger); border-color: var(--danger); }
+  .tone-error { width: 100%; }
   .presets { display: flex; flex-wrap: wrap; gap: 6px; }
   .presets button { flex: 1 0 auto; justify-content: center; padding: 5px; min-height: 32px; font-size: var(--fs-sm); }
   .presets [aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }

@@ -1,20 +1,20 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import PanelState from './PanelState.svelte';
 
   let { children }: { children?: Snippet } = $props();
 </script>
 
-<svelte:boundary>
+<svelte:boundary onerror={error => console.error('对局中断', error)}>
   {@render children?.()}
 
-  {#snippet failed(error: unknown)}
-    <div class="error-boundary" role="alert">
-      <h2>对局中断</h2>
-
-      <p class="tone-error" title={error instanceof Error ? error.message : String(error)}>
-        请刷新页面重试。
-      </p>
-      <p class="muted">已保存的存档不受影响。</p>
-    </div>
+  {#snippet failed()}
+    <main>
+      <PanelState icon="caution" title="对局中断" detail="请刷新页面重试。已保存的存档不受影响。" alert/>
+    </main>
   {/snippet}
 </svelte:boundary>
+
+<style>
+  main { height: 100dvh; overflow: auto; }
+</style>

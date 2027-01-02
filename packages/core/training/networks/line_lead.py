@@ -5,7 +5,7 @@ from .routes import RouteNet
 
 
 class LeadNet(RouteNet):
-    """连线数领先。已归属的宫仍可进，追平时先解除归属，严格领先才占宫。"""
+    """连线争宫。已归属的宫仍可进，追平时先解除归属，严格领先才占宫。"""
 
     def __init__(self, width=64, depth=5):
         super().__init__(64, width, depth)

@@ -14,7 +14,7 @@
 <style>
   .swap {
     display: flex; align-items: center; gap: 4px; padding: 4px 6px; margin-block: -4px; white-space: nowrap;
-    border: 0; font-size: 12px; background: transparent; color: var(--accent-strong);
+    border: 0; font-size: var(--fs-xs); background: transparent; color: var(--accent-strong);
   }
   .swap:hover:not(:disabled) { background: var(--accent-soft); }
 </style>

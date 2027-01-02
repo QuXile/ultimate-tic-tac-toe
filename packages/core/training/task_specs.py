@@ -46,9 +46,7 @@ class Task:
             if rule in ("cross-lines", "line-lead"):
                 keys.add("minimaxChance")
                 values["seed"] = 822000000 if rule == "cross-lines" else 911000000
-        if task == "evaluate" and rule not in ("standard", "line-lead"):
-            keys.difference_update(("webVisits", "workers"))
-        if task == "train" and rule != "standard":
+        if task == "train" and rule not in SUCCESSOR_RULES:
             keys.difference_update(("successors", "successorSamples", "successorWeight", "siblingWeight", "siblingReference"))
         return values, sorted(keys)
 
@@ -56,6 +54,7 @@ class Task:
 SEARCH = dict(device="cuda", games=32, batch=128, seed=1843001, visits=128, cpuct=1.5, reuse=True,
               tactics=True, role="best")
 BASE_RULES = ("standard", "local-lines")
+SUCCESSOR_RULES = ("standard", "cross-lines")
 TASKS = {
     "collect": Task("games", "teacher", "采集分层教师棋谱", dict(seed=712000000, games=100000),
                     optional="budget", resumable=True),
@@ -76,10 +75,10 @@ TASKS = {
                   dict(split="train", high=80, remaining=14, min_remaining=1, cap=200000,
                        samples=0, extra=0, seed=713311), optional="exclude solved", resumable=True, dataset=True),
     "successors": Task("labels", "successors", "从逐着证明提取落子后的价值标签", {},
-                       "solved", "exclude", rules=("standard",), dataset=True),
+                       "solved", "exclude", rules=SUCCESSOR_RULES, dataset=True),
     "label": Task("labels", "search", "生成搜索策略",
                   dict(model="mcts", visits=200000, per_stage=12500, seed=627301, extra=500000, role="best"),
-                  rules=BASE_RULES, resumable=True, dataset=True),
+                  optional="search", resumable=True, dataset=True),
     "train": Task("runs", "supervised", "训练网络", {},
                   "arch width depth heads dataset seed batch epochs rates weight valueWeight",
                   "played patience selectionValue amp capture emaDecay parent role teachers distill solved branches "

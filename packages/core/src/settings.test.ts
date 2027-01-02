@@ -38,22 +38,48 @@ it('迁移早期双开关时保留各自的延迟，再次读取沿用新选择'
   expect(resolveAppSettings({ ...saved, autoHint: true, hintTurns: 'off' })).toMatchObject({ hintDelayMs: null, aiHintDelayMs: null });
 });
 
-it('公平性与首步热力图独立选择评估方法、搜索预算和目标误差', () => {
-  const options = {
-    fairnessEngine: 'gnn', fairnessModel: 'second', fairnessSearch: 'verify', fairnessVisits: 12, fairnessTolerance: 0,
+it('公平性与热力图共用评估方法，分别保留采样方式、搜索预算和目标误差', () => {
+  const options = normalizeAppSettings({
+    fairnessEngine: 'gnn', heatmapModel: 'old', fairnessSearch: 'verify', fairnessVisits: 12, fairnessTolerance: 0,
     heatmapPlayouts: 512, heatmapTolerance: .001,
-  };
-  const first = resolveAppSettings(options);
-  expect(first.fairnessBudget).toMatchObject({ timeLimitMs: 0, playouts: 2, neural: { mode: 'verify', model: 'second', visits: 12 } });
-  expect(first.heatmapBudget).toEqual({ timeLimitMs: 0, playouts: 512 });
+  });
+  expect(options).not.toHaveProperty('fairnessEngine');
+  expect(options).not.toHaveProperty('heatmapModel');
+  const first = resolveAppSettings(options, { engine: 'gnn', gnn: 'shared', exploration: .4 });
+  expect(first.fairnessBudget.neural).toEqual({ mode: 'verify', model: 'shared', visits: 12, exploration: .4 });
+  expect(first.heatmapBudget.neural).toMatchObject({ mode: 'value', model: 'shared', visits: 1 });
   expect([first.fairnessTolerance, first.heatmapTolerance]).toEqual([0, .001]);
-  const next = resolveAppSettings({ ...options, heatmapEngine: 'gnn', heatmapModel: 'map' });
-  expect(next.fairnessBudget).toEqual(first.fairnessBudget);
-  expect(next.heatmapBudget.neural).toMatchObject({ mode: 'value', model: 'map', visits: 1 });
+  const next = resolveAppSettings(options, { engine: 'mcts', mcts: 'classic' });
+  expect(next.fairnessBudget.strategy).toBe('classic');
+  expect(next.heatmapBudget).toEqual({ strategy: 'classic', timeLimitMs: 0, playouts: 512 });
 });
 
-it('关闭一项评估不会停掉另一项的换边对弈', () => {
-  const a = resolveAppSettings({ fairnessMethod: 'duel', fairnessMovePlayouts: 800, heatmapEnabled: false });
-  expect(a.fairnessBudget).toEqual({ playouts: 2, timeLimitMs: 0, movePlayouts: 800 });
-  expect(a.heatmapBudget.playouts).toBe(0);
+it('当前评估和首步热力图独立开关，跟随时始终使用当前评估的每步强度', () => {
+  const settings = { fairnessMethod: 'duel', fairnessMovePlayouts: 800, separateHeatmap: false };
+  const duel = { playouts: 2, timeLimitMs: 0, movePlayouts: 800 };
+  expect(resolveAppSettings({ ...settings, heatmapEnabled: false })).toMatchObject({
+    fairnessBudget: duel, heatmapBudget: { playouts: 0 },
+  });
+  expect(resolveAppSettings({ ...settings, fairnessEnabled: false })).toMatchObject({
+    fairnessBudget: { playouts: 0 }, heatmapBudget: duel,
+  });
+});
+
+it('旧总开关和仅逐格迁移后保留原来的启用状态及实际计算方式', () => {
+  const old = {
+    openingEnabled: true, fairnessEnabled: false, heatmapEnabled: true, separateHeatmap: false,
+    fairnessSearch: 'verify', fairnessVisits: 64, heatmapSearch: 'value', heatmapVisits: 8,
+  };
+  const disabled = normalizeAppSettings({ ...old, openingEnabled: false });
+  expect(disabled).not.toHaveProperty('openingEnabled');
+  expect(normalizeAppSettings(disabled)).toMatchObject({ fairnessEnabled: false, heatmapEnabled: false });
+  const ai = { engine: 'gnn', gnn: 'shared' };
+  const values = normalizeAppSettings(old);
+  expect(resolveAppSettings(values, ai)).toMatchObject({ fairnessBudget: { playouts: 0 }, heatmapBudget: { neural: { mode: 'value' } } });
+  const linked = { ...values, separateHeatmap: false };
+  expect(resolveAppSettings(linked, ai).heatmapBudget.neural).toMatchObject({ mode: 'verify', visits: 64 });
+  const split = resolveAppSettings({ ...linked, fairnessEnabled: true, separateHeatmap: true, heatmapSearch: 'verify' }, ai);
+  expect([split.fairnessBudget.neural?.visits, split.heatmapBudget.neural?.visits]).toEqual([64, 8]);
+  const quick = resolveAppSettings({ ...linked, fairnessEnabled: true, fairnessPlayouts: 1024, heatmapPlayouts: 128 });
+  expect([quick.fairnessBudget.playouts, quick.heatmapBudget.playouts]).toEqual([1024, 128]);
 });

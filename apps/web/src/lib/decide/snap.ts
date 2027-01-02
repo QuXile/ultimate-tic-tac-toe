@@ -128,7 +128,7 @@ export function boardCells(snap: Snap, allowInput = true, highlight = snap.archi
   for (let board = 0; board < grid.boards; board++) {
     for (let cell = 0; cell < grid.cells; cell++, index++) {
       const step = ctx.stepAt[index]!;
-      // 分析时光标在实着前一手，后续浅色落子从实着之后开始，黄框内始终留空。
+      // 分析时光标在实着前一手，后续浅色落子从实着之后开始，实着所在格留空。
       const visible = step > 0 && (step <= archive.cursor || showAhead && step > highlight);
       const available = !!ctx.legalAt[index];
       out[index] = {
@@ -159,7 +159,7 @@ export function boardsOf(snap: Snap): readonly BoardView[] {
   return out;
 }
 
-// 棋谱预览显示落子后，分析显示落子前。黄框始终指向所选的那一手，两个视图都不改实战光标。
+// 棋谱预览显示落子后，分析显示落子前。边框始终指向所选的那一手，两个视图都不改实战光标。
 export function boardAt(base: Snap, step: number, mode: 'preview' | 'analysis') {
   const before = mode === 'analysis';
   const position = previewPosition(ruleById(base.archive.config.ruleId), base.archive, before ? Math.max(0, step - 1) : step);

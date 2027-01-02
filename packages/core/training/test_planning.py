@@ -106,6 +106,9 @@ class ReadOnlyPlans(unittest.TestCase):
             ("evaluate", "children", ["webVisits=[0,32]"], ["children=false"]),
             ("solve", "extra", [], ["extra=256"]),
             ("label", "extra", [], ["extra=8000001", "extra=-1"]),
+            ("selfplay", "batch", ["model=net"], ["batch=1025"]),
+            ("selfplay", "batch", ["model=net", "device=cpu"], ["batch=513"]),
+            ("duel", "batch", ["model=net", "openings=starts"], ["batch=513"]),
             ("forecast", "limits", [], ["limits=[4000001]"]),
             ("forecast", "limits", ["model=net"], ["limits=[16385]"]),
             ("match", "late|after|iterations|未知", ["openings=starts"],
@@ -190,6 +193,18 @@ class ReadOnlyPlans(unittest.TestCase):
         self.asset(extra, "solve", dataset=data, split="train", extra=3)
         with self.assertRaisesRegex(ValueError, "直接求解"):
             self.plan("successors", 'solved=["branches"]')
+
+    def test_successors_must_exclude_each_mixed_batch(self):
+        data = "standard/datasets/sampled-001"
+        self.asset(data, "prepare")
+        self.asset("standard/labels/played-001", "played", dataset=data)
+        games = ["standard/games/one", "standard/games/two"]
+        self.asset("standard/datasets/mixed", "mix", dataset=data, batches=games)
+        self.asset("standard/labels/partial", "successors", dataset=data, exclude=games[:1])
+        self.asset("standard/labels/clean", "successors", dataset=data, exclude=games)
+        with self.assertRaisesRegex(ValueError, "全部自弈批次"):
+            self.plan("train", "mix=mixed", "successors=partial")
+        self.plan("train", "mix=mixed", "successors=clean")
 
     def test_export_roles_and_calibration_are_fixed(self):
         self.asset("local-lines/datasets/sampled-001", "prepare")
@@ -378,10 +393,17 @@ class ReadOnlyPlans(unittest.TestCase):
     def test_tasks_graph_and_chain(self):
         review = next(r for r in capabilities() if r["task"] == "evaluate")
         self.assertEqual({k for k, v in review["rules"].items() if "webVisits" in v["parameters"]},
-                         {"standard", "line-lead"})
+                         {"standard", "line-lead", "local-lines", "cross-lines"})
         available = {r["task"] for r in capabilities("cross-lines")}
         self.assertIn("duel", available)
-        self.assertTrue(available.isdisjoint({"label", "successors", "forecast", "calibrate"}))
+        self.assertTrue(available.isdisjoint({"forecast", "calibrate"}))
+        derive = next(r for r in capabilities() if r["task"] == "successors")
+        train = next(r for r in capabilities() if r["task"] == "train")
+        self.assertEqual(set(derive["rules"]), {"standard", "cross-lines"})
+        self.assertEqual({k for k, v in train["rules"].items() if "successors" in v["parameters"]},
+                         set(derive["rules"]))
+        search = next(r for r in capabilities() if r["task"] == "label")
+        self.assertEqual(set(search["rules"]), set(ws.RULES))
         for path in (ws.HERE / "recipes").glob("*/*.json"):
             spec = ws.read(path)
             check_network(path.parent.name, spec)

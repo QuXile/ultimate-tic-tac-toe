@@ -12,7 +12,7 @@ struct Local {
 
   int empty() const { return grid.full ^ (marks[0] | marks[1]); }
   int wins(int p) const {
-    return (grid.n <= 16 ? grid.completions[marks[p]] : threats[p]) & empty();
+    return (grid.n <= 16 ? grid.completions(marks[p]) : threats[p]) & empty();
   }
   [[gnu::always_inline]] int put(int p, int c) {
     const int bit = 1 << c, before = marks[p];
@@ -194,7 +194,7 @@ struct Turn {
   }
 
   // 同一手先更新归属和计数，再按下一方的权限路由。即时胜利优先于所有终局比较。
-  template<Kernel Mode = General, bool Complete = false>
+  template<Kernel Mode = General, bool Complete = false, bool CloseLine = false>
   [[gnu::always_inline]] int advance(const Local &l, int b, int c, int made, int spans = 0, int *decision = nullptr) {
     int won = 0;
     if constexpr (Mode == LeadRollout) {
@@ -224,9 +224,14 @@ struct Turn {
         }
       }
     }
-    const int bit = 1 << b, mask = Mode == Scoring || Mode == LeadRollout ? (l.empty() ? 0 : 3) : restricted(l, bit, made);
-    open[0] = (open[0] | bit) & ~((mask & 1) << b);
-    open[1] = (open[1] | bit) & ~((mask >> 1) << b);
+    const int bit = 1 << b;
+    if constexpr (Mode == Scoring || Mode == LeadRollout || CloseLine) {
+      if (!l.empty() || (CloseLine && made)) open[0] = open[1] = open[0] ^ bit;
+    } else {
+      const int mask = restricted(l, bit, made);
+      open[0] = (open[0] | bit) & ~((mask & 1) << b);
+      open[1] = (open[1] | bit) & ~((mask >> 1) << b);
+    }
     side ^= 1;
     next = request.routes[c];
     const bool forced = open[side] & (1 << next);

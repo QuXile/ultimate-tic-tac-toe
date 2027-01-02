@@ -1,4 +1,4 @@
-import { strategySetting } from './strategy';
+import { searchSetting } from './strategy';
 import { now, readChoices, Reply, search } from './wasm';
 import { moveOf, outcomes, type Position } from '../engine';
 import type { AIFactory, AIInstance, AISearchContext, Rule } from '../rule';
@@ -8,10 +8,7 @@ import { type BudgetSpec, NORMAL, STRONGEST, TEMPERATURE, readNumber, requireCur
 
 export function mctsTreeBytes(nodes: number) { return nodes * 16; }
 
-export function countLimit(): BudgetSpec {
-  return { key: 'iterations', default: NORMAL.iterations, min: 1, max: STRONGEST.iterations };
-}
-
+const iterationLimit: BudgetSpec = { key: 'iterations', default: NORMAL.iterations, min: 1, max: STRONGEST.iterations };
 const explorationRange = { key: 'exploration', default: 0.56, min: 0, max: 5 };
 export const MCTS_TUNING_DEFAULTS = { exploration: explorationRange.default, temperature: TEMPERATURE.default };
 
@@ -20,13 +17,13 @@ const tuning: readonly SettingDef[] = [
     ...explorationRange,
     label: '探索系数',
     type: 'float',
-    description: '数值越大，越常尝试搜索次数较少的走法。设为 0 时，试过每种走法后只按得分选择。',
+    description: '值越大，越常尝试访问较少的走法。设为 0 时遍历后只看得分。',
   },
   {
     ...TEMPERATURE,
-    description: '0 时优先选搜索次数最多的格，1 时按次数占比选择。值越大越随机。',
+    description: '0 选访问最多的格，1 按访问占比抽取。越大越随机。',
   },
-  noteInfoSetting('每一步都记录模拟次数、用时和选中走法的占比。'),
+  noteInfoSetting('逐手记录模拟次数、用时和实着占比。'),
 ];
 
 interface MctsOptions {
@@ -59,23 +56,21 @@ export function mctsSearch(rule: Rule, s: Position, options: MctsOptions) {
   };
 }
 
-export function resolveMctsBudget(settings: Settings, limit = countLimit()) {
-  const { amount, timeLimitMs } = searchBudget(settings, limit);
+export function resolveMctsBudget(settings: Settings) {
+  const { amount, timeLimitMs } = searchBudget(settings, iterationLimit);
   return { iterations: amount, timeLimitMs };
 }
 
 export function mctsAi(rule: Rule): AIFactory {
-  const limit = countLimit();
-  const defs = [strategySetting('mcts'), ...searchSettings('模拟次数', { ...limit, type: 'int', label: '每步模拟次数',
-    description: '增加次数会占用更多时间和内存。' }), ...tuning];
+  const defs = [searchSetting(), ...searchSettings('模拟次数', { ...iterationLimit, type: 'int', label: '每步模拟次数' }), ...tuning];
   return {
     id: 'mcts',
     name: 'MCTS',
-    description: '模拟多种走法的后续对局，优先深入有希望的落点。',
+    description: '模拟后续对局，优先搜索高分走法。',
     settings: () => defs,
 
     create(settings: Settings, context?: AISearchContext, rngInjected?: Rng): AIInstance {
-      const { iterations, timeLimitMs } = resolveMctsBudget(settings, limit);
+      const { iterations, timeLimitMs } = resolveMctsBudget(settings);
       const exploration = readNumber(settings, 'exploration', explorationRange.default, explorationRange.min, explorationRange.max);
       const temperature = readNumber(settings, 'temperature', TEMPERATURE.default, TEMPERATURE.min, TEMPERATURE.max);
       const note = readNoteInfo(settings) ? context?.note : undefined;

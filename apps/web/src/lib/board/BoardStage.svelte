@@ -24,8 +24,7 @@
   const analyzing = $derived(params.analyzing);
   const selectable = $derived(analyzing ? analysis.board.view.selectable : snap.view.selectable);
   const oneBoard = $derived(selectable.length === 1 ? selectable[0] : undefined);
-  const editingHint = $derived(params.panel === 'rating' &&
-    (params.detail?.name === 'suggestions' || params.detail?.name === 'hintContent'));
+  const editingHint = $derived(params.panel === 'settings' && params.detail?.name === 'suggestions');
   const asking = $derived(ratings.asking);
   const engine = $derived(ratings.engine);
 
@@ -79,8 +78,9 @@
           <span>第 {analysis.boardStep} 步<span class="before">落子前</span></span>
           <span class="actual" title="边框标出实着，选择其他落点可对照">实着</span>
           {#if analysis.boardSuggestion !== undefined}
-            <span class="actual best" title={analysis.boardSuggestion === analysis.played
-              ? '实着也是建议落点' : '蓝色光晕标出建议落点，点选后可与实着对照'}>建议</span>
+            <span class="actual best" title={analysis.ties > 1
+              ? `${analysis.ties} 着并列，棋盘标出其中一着。全部并列着见候选列表`
+              : analysis.boardSuggestion === analysis.played ? '实着也是建议落点' : '点选建议落点可与实着对照'}>建议</span>
           {/if}
         {:else}开局{/if}
       </div>
@@ -92,7 +92,7 @@
           <Icon name="hint"/>{asking ? '收起建议' : '落子建议'}
         </button>
         <button title="落子建议设置 · {engine}" aria-label="落子建议设置" aria-expanded={editingHint}
-          class={{ active: editingHint }} onclick={() => params.editAi('rating', 'suggestions')}>
+          class={{ active: editingHint }} onclick={() => params.showSettings('evaluation', 'suggestions')}>
           <Icon name="adjust" size={16}/>
         </button>
       </div>
@@ -117,25 +117,24 @@
     --bar-width: clamp(min(405px, 100%), (100dvh - 200px) * var(--aspect), 100%);
     container-type: inline-size;
     display: flex; flex-direction: column; justify-content: center;
-    min-height: 0; min-width: 0; gap: clamp(8px, 1.6vh, 18px);
+    min-height: 0; min-width: 0; gap: clamp(7px, 1.3vh, 14px);
   }
   .board-head, button { display: flex; align-items: center; gap: 7px; }
   .board-head { width: var(--bar-width); margin-inline: auto; flex: none; min-height: 36px; gap: 4px; white-space: nowrap; container-type: inline-size; }
   .dims, .label strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .board-head > button { flex-shrink: 0; }
-  .dims { font-size: 13px; color: var(--fg-3); flex: 1; container-type: inline-size; }
-  button { padding: 8px; height: 34px; font-size: 13px; font-weight: 550; color: var(--fg-2); background: transparent; border: 0; }
+  .dims { font-size: var(--fs-sm); color: var(--fg-3); flex: 1; container-type: inline-size; }
+  button { padding: 8px; height: 34px; font-size: var(--fs-sm); font-weight: 550; color: var(--fg-2); background: transparent; border: 0; }
   button.label { max-width: 37%; color: var(--fg); font-size: 16px; margin-left: -5px; }
   .label :global(svg) { flex-shrink: 0; }
   .label :global(svg:first-child) { color: var(--accent); }
-  button:hover:not(:disabled) { color: var(--accent-strong); background: var(--surface); }
-  .context, .actual { display: flex; flex: none; align-items: center; gap: 12px; color: var(--fg-2); font-size: 13px; }
+  .context, .actual { display: flex; flex: none; align-items: center; gap: 12px; color: var(--fg-2); font-size: var(--fs-sm); }
   .actual { gap: 5px; margin-right: 4px; }
   .actual::before {
     content: ''; width: 13px; height: 13px; border-radius: 3px; box-sizing: border-box;
     background: var(--cell-last-bg); border: 2px solid var(--cell-last-ring);
   }
-  .actual.best::before { width: 18px; height: 18px; border: 0; background: var(--suggestion-glow); }
+  .best::before { width: 18px; height: 18px; border: 0; background: var(--suggestion-glow); }
   .advice {
     display: flex; align-items: center; flex: none; background: var(--surface);
     border: 1px solid var(--line); border-radius: var(--r-sm);
@@ -143,11 +142,15 @@
   .advice button { height: 32px; border-radius: calc(var(--r-sm) - 1px) 0 0 calc(var(--r-sm) - 1px); }
   .advice button + button { border-radius: 0 calc(var(--r-sm) - 1px) calc(var(--r-sm) - 1px) 0; border-left: 1px solid var(--line); }
   .advice button:focus-visible { outline-offset: -2px; }
-  button.active, .advice button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); }
+  button.active { background: var(--accent-soft); color: var(--accent-strong); }
+  @media (hover: hover) {
+    button:hover:enabled { color: var(--accent-strong); background: var(--surface); }
+    .advice button:hover:enabled { background: var(--accent-soft); }
+  }
   @media (prefers-reduced-motion: no-preference) {
-    .context, .advice, .actual.best { transition: opacity var(--dur) var(--ease); }
+    .context, .advice, .best { transition: opacity var(--dur) var(--ease); }
     @starting-style {
-      .context, .advice, .actual.best { opacity: .4; }
+      .context, .advice, .best { opacity: .4; }
     }
     .busy :global(svg) { animation: thinking 900ms ease-in-out infinite alternate; }
   }
@@ -173,17 +176,20 @@
     .table { --bar-width: clamp(min(405px, 100%), min(56dvh, 700px) * var(--aspect), 100%); }
   }
   @media (min-width: 741px) and (max-height: 560px) {
-    .table { position: sticky; top: 8px; height: max(288px, 100dvh - var(--topbar-h) - 16px); gap: 4px; }
+    .table {
+      position: sticky; top: calc(var(--topbar-h) + 8px);
+      height: max(228px, 100dvh - var(--topbar-h) - 16px); gap: 4px;
+    }
   }
   @container (max-width: 200px) {
     .dims span { display: none; }
   }
   @container (max-width: 430px) {
-    button.label { font-size: 14px; }
+    button.label { font-size: var(--fs-md); }
     .board-head { gap: 0; }
     .context { gap: 7px; }
-    .context, .actual { font-size: 12px; }
-    button, .dims { font-size: 12px; gap: 4px; }
+    .context, .actual { font-size: var(--fs-xs); }
+    button, .dims { font-size: var(--fs-xs); gap: 4px; }
     button { padding: 6px; }
   }
   @container (max-width: 380px) {

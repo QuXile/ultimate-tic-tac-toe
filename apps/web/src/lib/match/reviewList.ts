@@ -1,6 +1,6 @@
 import type { Assessment, RatedStep, Settings } from '@uttt/core';
 import { recordMarks, type StatMark } from '../ai/ratingSummary';
-import { aiGrades, aiLabel, keySource, resultKinds, resultNames, specialMarks, stepReading } from './marks';
+import { aiGrades, aiLabel, blindSpotsEnabled, keySource, resultKinds, resultNames, specialMarks, stepReading } from './marks';
 import { conflictChoice, uniqueSave } from './ratingText';
 
 export type CandidateOrder = 'advice' | 'rate' | 'proof' | 'estimate';
@@ -43,22 +43,29 @@ export function candidateRows(all: Assessment[], cells: number, scope: string, o
 
 export type ReviewKey = StatMark | 'key' | 'lostWin' | 'lostDraw' | 'conflict' | 'missing' | 'note';
 
+// 实着、备注和未分析项只需步号。候选用原始格号区分，不能用随复查变化的排名。
+export interface ReviewHit {
+  step: number;
+  id?: number;
+}
+
 export interface ReviewGroup {
   key: ReviewKey;
   title: string;
   section: 'focus' | 'ai' | 'proof' | 'other';
-  steps: number[];
+  hits: ReviewHit[];
 }
 
-export function reviewGroups(entries: readonly (RatedStep | undefined)[], settings?: Settings, notes: readonly number[] = []): ReviewGroup[] {
+export function reviewGroups(entries: readonly (RatedStep | undefined)[], settings?: Settings,
+    notes: readonly number[] = [], all = false): ReviewGroup[] {
   const groups = new Map<ReviewKey, ReviewGroup>();
   function add(section: ReviewGroup['section'], key: ReviewKey, title: string) {
-    groups.set(key, { key, title, section, steps: [] });
+    groups.set(key, { key, title, section, hits: [] });
   }
-  add('focus', 'key', '关键局面');
+  add('focus', 'key', all ? '关键着法' : '关键局面');
   add('focus', 'lostWin', '错失胜局');
   add('focus', 'lostDraw', '错失和棋');
-  add('focus', 'conflict', 'AI 与求解分歧');
+  add('focus', 'conflict', blindSpotsEnabled(settings) ? 'AI 盲点' : 'AI 与求解分歧');
   for (const key of [...aiGrades, ...specialMarks]) add('ai', key, aiLabel(key));
   for (const key of resultKinds) add('proof', key, resultNames[key]);
   add('proof', 'fastest', '最快胜');
@@ -66,32 +73,40 @@ export function reviewGroups(entries: readonly (RatedStep | undefined)[], settin
   add('other', 'missing', '未分析');
   add('other', 'note', '有备注');
 
-  function push(key: ReviewKey, step: number) { groups.get(key)!.steps.push(step); }
+  function push(key: ReviewKey, hit: ReviewHit) { groups.get(key)!.hits.push(hit); }
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i], step = i + 1;
     if (!e) {
-      push('missing', step);
+      push('missing', { step });
       continue;
     }
-    const reading = stepReading(e, settings);
-    recordMarks(reading, step, push);
-    // 一次确切的损失能还原原本可得的结果。仅有损失下界时不猜测错失了胜还是和。
-    const loss = reading.proofLoss;
-    if (loss && loss.low === loss.high && loss.low > 0) {
-      push(e.actual.low + loss.low === 1 ? 'lostWin' : 'lostDraw', step);
-    }
-    // 关键局面还包括实战漏掉的唯一胜着或救着，与 AI 的「关键着」分开。
     const only = e.choices.find(row => row.grade === 'best');
-    if (keySource(e, settings) || only && uniqueSave(only, e.analysis)) push('key', step);
-    if (conflictChoice(e)) push('conflict', step);
+    const save = only && uniqueSave(only, e.analysis) ? only : undefined;
+    // 实战按局面记一次（包括漏掉的唯一救着和未采用的盲点），全部着法逐格归类。
+    const rows = all ? [...e.choices].sort((a, b) => a.actual.id - b.actual.id) : [e];
+    for (const row of rows) {
+      const hit = row.actual.id === e.actual.id ? { step } : { step, id: row.actual.id };
+      const reading = stepReading(row, settings);
+      recordMarks(reading, step, key => push(key, hit));
+      // 仅有损失下界时不猜测错失了胜还是和。
+      const loss = reading.proofLoss;
+      if (loss && loss.low === loss.high && loss.low > 0) {
+        push(row.actual.low + loss.low === 1 ? 'lostWin' : 'lostDraw', hit);
+      }
+      if (keySource(row, settings) || save && (!all || row === save)) push('key', hit);
+      if (all ? reading.base === 'best' && loss && loss.low > 0 : conflictChoice(e)) push('conflict', hit);
+    }
   }
   // 备注来自棋谱，即使评估不可见也可按原步号定位。
-  for (const step of notes) push('note', step);
+  for (const step of notes) push('note', { step });
   return [...groups.values()];
 }
 
-export function adjacent(steps: readonly number[], current: number, backwards = false) {
-  if (!backwards) return steps.find(n => n > current) ?? steps[0];
-  for (let i = steps.length - 1; i >= 0; i--) if (steps[i]! < current) return steps[i];
-  return steps.at(-1);
+export function adjacent(hits: readonly ReviewHit[], current: ReviewHit, backwards = false) {
+  const index = hits.findIndex(hit => hit.step === current.step && hit.id === current.id);
+  if (index >= 0) return backwards ? hits.at(index - 1) : hits[index + 1] ?? hits[0];
+  // 当前手未选中匹配项时，先查找本手的其他候选。
+  if (!backwards) return hits.find(hit => hit.step >= current.step) ?? hits[0];
+  for (let i = hits.length - 1; i >= 0; i--) if (hits[i]!.step <= current.step) return hits[i];
+  return hits.at(-1);
 }

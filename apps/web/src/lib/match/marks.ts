@@ -1,26 +1,32 @@
-import { GRADE_NAMES, type AiGrade, type Assessment, type RatingCandidate, type Settings, type SettingValue } from '@uttt/core';
+import { GRADE_NAMES, type AiGrade, type Assessment, type BoardBan, type Player, type RatingCandidate, type Settings, type SettingValue } from '@uttt/core';
 import { hasSteps } from '../ai/ratingSettings';
 import { readDistance } from '../decide/distance';
 
 export const resultNames = { win: '必胜', lower: '至少和', draw: '必和', upper: '至多和', loss: '必负' } as const;
 export type Solved = keyof typeof resultNames;
+export const resultCodes = { win: 'W', lower: 'W/D', draw: 'D', upper: 'D/L', loss: 'L' } as const satisfies Record<Solved, string>;
 export const resultKinds = Object.keys(resultNames) as Solved[];
-export type AiMark = AiGrade | 'critical' | 'brilliant';
 export const aiGrades: readonly AiGrade[] = ['best', 'good', 'inaccuracy', 'mistake', 'blunder'];
-export const specialMarks = ['critical', 'brilliant'] as const;
+export const specialMarks = ['critical', 'brilliant', 'trap', 'trapSevere'] as const;
+export type AiMark = AiGrade | typeof specialMarks[number];
 export const neutralNames = { forced: '唯一合法着', symmetric: '对称等价', flat: '全部同分' } as const;
-export type AiSymbol = AiMark | keyof typeof neutralNames;
+export type AiSymbol = AiMark | 'blind' | keyof typeof neutralNames;
 export function aiLabel(grade: AiSymbol | undefined) {
   if (!grade) return '';
   if (grade === 'forced' || grade === 'symmetric' || grade === 'flat') return neutralNames[grade];
   if (grade === 'brilliant') return '妙手';
   if (grade === 'critical') return '关键着';
+  if (grade === 'trap') return '陷阱';
+  if (grade === 'trapSevere') return '严重陷阱';
+  if (grade === 'blind') return '盲点';
   return grade === 'best' ? '首选' : GRADE_NAMES[grade];
 }
 
-// 特殊评级仍然计入首选，原始损失保持不变。
+// 特殊评级按原档位计分，另供统计和定位。
 export function aiMark(entry: Assessment): AiMark | undefined {
   const grade = entry.ai?.grade;
+  if (entry.trap && grade === 'mistake') return 'trap';
+  if (entry.trap && grade === 'blunder') return 'trapSevere';
   if (grade !== 'best') return grade;
   return entry.brilliant ? 'brilliant' : entry.critical ? 'critical' : grade;
 }
@@ -37,10 +43,16 @@ export function solved(c: Pick<RatingCandidate, 'low' | 'high'>): Solved | undef
   if (c.high === .5) return 'upper';
 }
 
-// 中性方标说明为何没有 AI 评级，不参与评级分布或重点着法筛选。
-export function aiSymbol(row: Assessment): AiSymbol | 'missing' | undefined {
+export function blindSpotsEnabled(settings?: Settings) {
+  return settings?.['showBlindSpots'] !== false;
+}
+
+// 只替换这一个落点的图标。并列首选中可能只有部分落点已证有损失。
+export function aiSymbol(row: Assessment, settings?: Settings): AiSymbol | 'missing' | undefined {
   if (row.grade === 'forced') return 'forced';
   if (row.aiReason === 'incomplete' || row.aiReason === 'shallow') return 'missing';
+  if (row.ai?.grade === 'best' && row.loss && blindSpotsEnabled(settings) &&
+      (typeof row.loss === 'number' ? row.loss : row.loss.low) > 0) return 'blind';
   return row.aiReason ?? aiMark(row);
 }
 
@@ -51,7 +63,7 @@ export function lossBounds(loss: Assessment['loss'] | undefined) {
 
 function markReading(row: Assessment, settings?: Settings) {
   const result = solved(row.actual);
-  return { result, symbol: aiSymbol(row), tempo: result ? tempoMark(row, settings) : undefined };
+  return { result, symbol: aiSymbol(row, settings), tempo: result ? tempoMark(row, settings) : undefined };
 }
 
 // 保留同一着的两路证据。只有显示时才按宽度或单标偏好隐藏方标，统计和导出始终读完整证据。
@@ -67,7 +79,7 @@ export function stepReading(row: Assessment, settings?: Settings) {
 export type StepReading = ReturnType<typeof stepReading>;
 
 export function centerMarkSize(cell: number) {
-  return Math.min(42, Math.round(cell * .61));
+  return Math.min(34, Math.round(cell * .48));
 }
 
 export const MARK_GAP = 2;
@@ -96,11 +108,17 @@ export function hasMark(row: Assessment) {
 // 直接看两路证据。即使 AI 方标被求解圆标覆盖，仍能定位该着。
 export function keySource(entry: Assessment, settings?: Settings) {
   if (tempoMark(entry, settings) || entry.loss) return 'proof';
-  const ai = aiMark(entry);
-  if (ai === 'brilliant' || ai === 'critical' || ai === 'mistake' || ai === 'blunder') return 'ai';
+  const grade = entry.ai?.grade;
+  if (entry.brilliant || entry.critical || grade === 'mistake' || grade === 'blunder') return 'ai';
 }
 
-// 黄框内的实着单独控制，即使分析时它也是候选，也只画一次。
+export function banMarkMode(ban: BoardBan, current: Player, style?: SettingValue) {
+  if (ban === null || ban === 'full') return;
+  if (style === 'icons') return 'icons';
+  return ban === 'both' || ban === current ? 'hatch' : 'corner';
+}
+
+// 实着单独控制，即使分析时它也是候选，也只画一次。
 export function boardMarkMode(entry: Assessment, place: 'history' | 'current' | 'candidate', settings: Settings,
     candidates?: SettingValue, recommended = false) {
   if (!hasMark(entry)) return;

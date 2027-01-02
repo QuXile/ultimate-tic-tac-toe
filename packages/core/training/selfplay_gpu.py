@@ -6,17 +6,23 @@ import torch
 from networks import calibrated, DualNet
 from networks.graph import HEADS
 from graph_spec import GRAPH
+from validation import SEARCH_BATCH
 
 
 class Evaluator:
     def __init__(self, data, model, temperature):
         self.data = data
         self.model = model
+        # 静态推理权重只转换一次，LayerNorm 和输入保持原有精度。
+        if data.device == "cuda":
+            for layer in model.modules():
+                if isinstance(layer, torch.nn.Linear):
+                    layer.half()
         self.temperature = temperature
 
     def forward(self, packed, policy, value):
         with torch.autocast(self.data.device, dtype=torch.float16, enabled=self.data.device == "cuda"):
-            wdl, logits = self.model(self.data.unpack(packed), self.data.edges, self.data.cells)
+            wdl, logits = self.model(self.data.unpack(packed, self.model), self.data.edges, self.data.cells)
         probs = (wdl.float() / self.temperature["value"]).softmax(1)
         return logits.float() / self.temperature["policy"], probs[:, 0] - probs[:, 2]
 
@@ -85,6 +91,7 @@ class Inference:
         self.input = torch.zeros((capacity, 200), dtype=torch.uint8, pin_memory=self.cuda)
         self.output = torch.empty((capacity, 82), dtype=torch.float32, pin_memory=self.cuda)
         self.stream = torch.cuda.Stream() if self.cuda else None
+        self.ready = [torch.cuda.Event(), torch.cuda.Event()] if self.cuda and capacity > SEARCH_BATCH else []
         self.prepare_seconds = 0.
         self.reset()
 
@@ -108,7 +115,7 @@ class Inference:
         net = self.models[p]
         other = self.models[v]
         fixed = self.input[:size].cuda() if self.cuda else self.input[:size]
-        device = self.output[:size].cuda() if self.cuda else self.output[:size]
+        device = torch.empty_like(self.output[:size], device="cuda") if self.cuda else self.output[:size]
 
         def forward():
             policy, value = net.forward(fixed, True, p == v)
@@ -134,7 +141,7 @@ class Inference:
         return self.graphs[key]
 
     @torch.inference_mode()
-    def run(self, name, count):
+    def run(self, name, count, offset=0, event=None):
         size = min(self.capacity, 1 << (count-1).bit_length() if count <= 32 else (count+31)//32*32)
         fixed, out, graph = self.prepare(name, size)
         self.calls += 1
@@ -144,7 +151,10 @@ class Inference:
             graph()
             return
         with torch.cuda.stream(self.stream):
-            fixed[:count].copy_(self.input[:count], non_blocking=True)
+            fixed[:count].copy_(self.input[offset:offset+count], non_blocking=True)
             graph.replay()
-            self.output[:count].copy_(out[:count], non_blocking=True)
-        self.stream.synchronize()
+            self.output[offset:offset+count].copy_(out[:count], non_blocking=True)
+        if event is None:
+            self.stream.synchronize()
+        else:
+            event.record(self.stream)

@@ -4,21 +4,75 @@ static int scoreReward(int result, int player, int margin) {
   return ((base + max(-6, min(6, diff))) * 256 + 15) / 30;
 }
 
+static Move freeChoice(const int *a, int available, int rank) {
+  for (int bits = available;; bits &= bits - 1) {
+    const int b = first(bits), empty = table[a[b]].empty;
+    if (rank < pop(empty)) return {b, cell(empty, rank)};
+    rank -= pop(empty);
+  }
+}
+
+// 争宫的先验只奖励真正反超或挡住反超的走法。专用与带截断的通用模拟共用。
+template<class State> static int expandLead(State &s, Move m, int &prior) {
+  const int p = s.side;
+  const int block = !!(s.leadMovesAt(m.board, p ^ 1) & (1 << m.cell));
+  const int before = pop(s.own[p]) - pop(s.own[p ^ 1]);
+  const int result = s.play(m);
+  if (!result) {
+    const int gain = pop(s.own[p]) - pop(s.own[p ^ 1]) - before;
+    const int danger = s.next == 9 ? 120 : s.leadMovesAt(s.next, s.side) ? 160 : 0;
+    prior = 150 * gain + 90 * block + 16 * (grid.through[m.cell].size - 2) - danger;
+  }
+  return result;
+}
+
 struct Node {
   int n, value, first;
   short move, count;  // 子节点总数。负值表示已证明的结果。
+  bool single() const { return n == 2 && count >= 2; }
 };
 static_assert(sizeof(Node) == SLOT);
 static Node *pool;
+static int room;
+static constexpr int FACTORS = 65536, LOGS = 524288;
+struct Factor { double inverse, inverseRoot; };
+static_assert(sizeof(Factor) == SLOT && 2 * sizeof(double) == SLOT);
+static Factor *factors;
+static double *logs;
+static int prepared = 1;
+
+static int treeOffset(int visits) {
+  return min(FACTORS, visits) + (visits + 1) / 2;
+}
 
 static bool grow(int count) {
-  if (!reserve(count)) return false;
-  pool = reinterpret_cast<Node *>(storage);
+  const int base = treeOffset(cachedVisits);
+  if (!reserveSlots(base + count, min(request.work, 16384))) return false;
+  room = capacity - base;
+  pool = reinterpret_cast<Node *>(storage) + base;
+  factors = reinterpret_cast<Factor *>(storage);
+  logs = reinterpret_cast<double *>(factors + min(FACTORS, cachedVisits));
+  return true;
+}
+
+// 访问次数的倒数、平方根和对数表只占搜索树前缀，不为其他任务预留常驻空间。
+static bool startTree(int visits, int keep) {
+  const int n = min(LOGS, max(2, visits));
+  const int old = cachedVisits;
+  if (n <= old) return grow(1 + rootMoves.count);
+  cachedVisits = n;
+  if (!grow(max(keep, 1 + rootMoves.count))) {
+    cachedVisits = old;
+    return false;
+  }
+  // 扩大预算时先后移旧树，再移动已经算好的对数。原生扩容可能改变 storage 地址。
+  if (keep) __builtin_memmove(pool, storage + treeOffset(old) * SLOT, keep * SLOT);
+  if (!old) prepared = 1;
+  else if (old < FACTORS) __builtin_memmove(logs, factors + old, prepared * sizeof(double));
   return true;
 }
 
 // 每 32 个槽用一个位图和一个偏移量。留存的槽按原顺序前移，峰值只多约 1/64。
-static int previousEnd;
 struct Live {
   u32 bits;
   int start;
@@ -29,6 +83,7 @@ struct Live {
 static void keepBranch(int id, Live *live) {
   live[id >> 5].add(id);
   Node &p = pool[id];
+  if (p.single()) return;
   if (p.count <= 0) p.first = 0;
   if (p.first < 0) {
     // 暂存块的 n 原为下一个块的下标。取反以便搬移时和普通节点区分。
@@ -84,6 +139,7 @@ static int reroot(int path) {
     for (u32 bits = live[i].bits; bits; bits &= bits - 1) {
       Node &p = pool[dest++] = pool[i * 32 + first(bits)];
       if (p.n < 0) p.n = p.n == -1 ? 0 : index(~p.n);
+      else if (p.single()) continue;
       else if (p.first > 0) p.first = index(p.first);
       else if (p.first < 0) p.first = -index(-p.first);
     }
@@ -101,11 +157,6 @@ static int reroot(int path) {
   reply.reused = visits;
   return end;
 }
-
-static constexpr int FACTORS = 65536, LOGS = 524288;
-static struct { double inverse, inverseRoot; } factors[FACTORS];
-static double logs[LOGS];
-static int prepared = 1;
 
 static void prepare(int visits) {
   const int limit = min(visits, LOGS);
@@ -135,7 +186,7 @@ template<class State, bool general = false> struct SearchTree {
     used = 1 + rootMoves.count;
   }
 
-  // 未展开完时每块暂存三个只访问过一次的子节点。大棋盘也只为实访候选分配空间。
+  // 非根节点首次展开时，先借 first 暂存唯一的子节点。从第二个起每块存三个。
   bool append(int id, int pending, int move, int status, int value) {
     ++size;
     if (!id) {
@@ -143,33 +194,39 @@ template<class State, bool general = false> struct SearchTree {
       return true;
     }
     const int count = pool[id].count;
-    int at = -pool[id].first;
+    const int seen = count - pending;
+    const int one = pool[id].first;
+    int at = seen == 1 ? 0 : -one;
     if (pending > 1) {
-      const int offset = (count - pending) % 3;
-      if (!offset) {
+      const u32 word = move | ((status + 3) << 10) | (u32(value) << 20);
+      if (!seen) { pool[id].first = int(word); return true; }
+      const int offset = seen % 3;
+      if (!offset || seen == 1) {
         int block = recycled;
         if (block) recycled = pool[block].n;
         else {
-          if (used >= capacity && !grow(used + 1)) return false;
+          if (used >= room && !grow(used + 1)) return false;
           block = used++;
         }
         pool[block].n = at;
+        if (seen == 1) pool[block].value = one;
         pool[id].first = -(at = block);
       }
-      const u32 word = move | ((status + 3) << 10) | (u32(value) << 20);
       __builtin_memcpy((char *)&pool[at] + 4 * (offset + 1), &word, 4);
       return true;
     }
-    if (used + count > capacity && !grow(used + count)) return false;
+    if (used + count > room && !grow(used + count)) return false;
     pool[id].first = used;
     used += count;
     pool[used - 1] = {1, value, 0, (short)move, (short)status};
     int i = used - 1;
+    auto emit = [&](u32 word) { pool[--i] = {1, int(word) >> 20, 0, short(word & 1023), short(int((word >> 10) & 1023) - 3)}; };
+    if (seen == 1) emit(one);
     for (int k = (count + 1) % 3 + 1; at; k = 3) {
       for (; k; --k) {
         u32 word;
         __builtin_memcpy(&word, (char *)&pool[at] + 4 * k, 4);
-        pool[--i] = {1, int(word) >> 20, 0, short(word & 1023), short(int((word >> 10) & 1023) - 3)};
+        emit(word);
       }
       const int prev = pool[at].n;
       pool[at].n = recycled;
@@ -210,16 +267,17 @@ template<class State, bool general = false> struct SearchTree {
 
   template<bool Solve> bool advance(int iterations, double coefficient) {
     const int visits = pool[0].n + iterations;
+    if (visits > cachedVisits && cachedVisits < LOGS &&
+        !startTree(min(request.work, max(visits, 2 * cachedVisits)), used)) return false;
     if (prepared < LOGS && visits > prepared) prepare(visits);
     int trail[general ? MOVES + 2 : 83];
     trail[0] = 0;
     double explore = coefficient;
-    const bool classic = general && request.classic();
-    if (Solve && grid.scoring && !classic) explore *= .65;
+    if (Solve && (mctsFlags & ScoreMargin)) explore *= .65;
     for (int iter = 0; iter < iterations && (!Solve || pool[0].count >= 0); ++iter) {
       int id = 0, depth = 0;
       State s = root;
-      if (!Solve && !classic) {
+      if (!Solve && (mctsFlags & Adaptive)) {
         const double adaptive = __builtin_sqrt(pool[0].n / 16384.0);
         explore = adaptive < .35 ? .35 : adaptive;
         if (explore > coefficient) explore = coefficient;

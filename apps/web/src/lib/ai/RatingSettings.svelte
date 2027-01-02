@@ -1,16 +1,13 @@
 <script lang="ts">
-  import type { ComponentProps, Snippet } from 'svelte';
-  import { CANDIDATE_MARKS, describeSetting, formatCount, HINT_SETTINGS, withDefaults, type SettingDef, type Settings } from '@uttt/core';
+  import type { ComponentProps } from 'svelte';
+  import { describeSetting, formatCount, withDefaults, type SettingDef, type Settings } from '@uttt/core';
   import { game } from '../game.svelte';
-  import { stamp } from '../motion';
   import { params, type Detail } from '../params.svelte';
   import { prefs } from '../prefs.svelte';
   import InlineSetting from '../settings/InlineSetting.svelte';
-  import RatingMark from '../match/RatingMark.svelte';
-  import ResultMark from '../match/ResultMark.svelte';
+  import { locate } from '../settings/locate';
   import SettingBar from '../settings/SettingBar.svelte';
   import SettingHelp from '../settings/SettingHelp.svelte';
-  import SettingAccess from '../settings/SettingAccess.svelte';
   import PresetPicker from '../settings/PresetPicker.svelte';
   import { currentPreset } from '../settings/presets';
   import SettingsForm from '../settings/SettingsForm.svelte';
@@ -18,35 +15,24 @@
   import { reviewImpact } from './initialAnalysis';
   import { ratings } from './ratings.svelte';
   import {
-    analysisFields, automatic, automation, board, boardCurrent, boardHover, bothMarks, budgetFields, budgetPreview, checkedRating, displayFields, engineFields,
-    exact, odds, oddsMode, oddsPatch, ratingOptions, ratingTime, solver, timeLabel, visibility,
+    analysisFields, automatic, automation, budgetFields, budgetPreview, checkedRating,
+    engineFields, ratingOptions, ratingTime, solver, timeLabel,
   } from './ratingSettings';
 
-  let { engine, method }: { engine: 'mcts' | 'gnn'; method: Snippet } = $props();
+  let { engine }: { engine: 'mcts' | 'gnn' } = $props();
   type Glyph = ComponentProps<typeof SettingRow>['icon'];
   const raw = $derived({ ...prefs.rating });
-  const displays = $derived<Settings>({ ...raw, odds: oddsMode(raw), hintMarks: prefs.appSettings['hintMarks']! });
   const budget = $derived([...budgetFields, ...engineFields[engine]]);
   const budgetHelp = $derived(budget.filter(field => field.visibleWhen?.(raw) !== false)
     .map(field => [field.label, describeSetting(field, raw)] as const).filter(([, note]) => note));
   const describe = (field: SettingDef) => [field.label, describeSetting(field, {})] as const;
   const analysisHelp = [
     describe(automatic),
-    ['分析强度', '预设调整初评用时和求解节点数。「自定义」还可调整追加用时和搜索参数。'],
-    ['分析方法', 'MCTS 模拟后续对局，神经网络可直接预测或引导搜索。切换后重新估算，保留已有证明。'],
-    ['复制设置', '只复制兼容项。每个落点的用量单独保留，自动匹配按目标规则重新选择。'],
+    ['分析强度', '预设调整初评用时和求解节点。自定义可调整追加用时与搜索参数。'],
     describe(solver),
-    ['求解目标', '默认查最快胜、最长抵抗和保和步数是否唯一。完整求解还会列全保和步数，耗时更长。'],
+    ['求解目标', '默认查最快胜、最长抵抗和保和步数是否唯一。完整求解列全保和步数。'],
     describe(automation),
   ] as const;
-  const displayGroup = [...displayFields, CANDIDATE_MARKS];
-  const displayHelp = [odds, exact, visibility, bothMarks, board, boardCurrent, boardHover, CANDIDATE_MARKS].map(describe);
-  const hintHelp = [
-    ...HINT_SETTINGS.map(describe),
-    ['提示时机', '分别保留两种延迟。到时还没算完的，算好后再提示。'],
-    ['建议标记', '蓝色光晕标出推荐位置。棋谱和分析页沿用同一次分析。'],
-  ] as const;
-  const hintBlock = $derived(game.room.hintBlock(game.aiTurn));
   const temporary = $derived(ratings.liveVisible && raw['visibility'] !== 'always');
   const builtin = [
     { id: 'quick', name: '快速', stepMs: 120, proofNodes: 250_000 },
@@ -57,16 +43,9 @@
   const time = $derived(withDefaults(ratingTime, raw));
   const active = $derived(currentPreset(presets, time));
 
-  function commit({ hintMarks, ...changes }: Settings) {
-    if (hintMarks !== undefined) prefs.setAppSettings({ hintMarks });
-    if (!Object.keys(changes).length) return;
-    if ('visibility' in changes) ratings.hideForGame();
-    prefs.setRating('odds' in changes ? oddsPatch(String(changes['odds'])) : changes);
-  }
-
   function strength(select: HTMLSelectElement) {
     const chosen = presets.find(preset => preset.id === select.value);
-    if (chosen) commit(withDefaults(ratingTime, chosen.settings));
+    if (chosen) prefs.setRating(withDefaults(ratingTime, chosen.settings));
     else {
       select.value = active?.id ?? '';
       params.editAi('rating', 'budget');
@@ -92,59 +71,27 @@
 
   function preview(field: SettingDef, values: Settings) {
     const key = field.key, time = budgetPreview(key, values, game.track.max);
-    if (values[key] === raw[key] || !['stepMs', 'totalSec', 'proofNodes', 'iterations', 'visits', 'exploration'].includes(key))
+    if (values[key] === raw[key] || !['stepMs', 'totalSec', 'proofNodes', 'iterations', 'visits'].includes(key))
       return time;
     const checked = checkedRating(values);
     const result = checked.ok && impact(checked.values);
-    return result ? time + '本分支已有分析中，' + result + '。' : time;
-  }
-
-  // 从棋盘或分析页跳来时，直接定位到对应控件。离开后只清理自己的定位请求。
-  function locate(name?: Detail) {
-    return (control: HTMLElement) => {
-      const target = params.detail;
-      if (!target?.pinned || target.name !== name) return;
-      const frame = requestAnimationFrame(() => {
-        if (params.detail !== target) return;
-        control.focus({ preventScroll: true });
-        control.scrollIntoView({ block: 'center', inline: 'nearest' });
-      });
-      const release = () => { if (params.detail === target) params.detail = null; };
-      control.addEventListener('blur', release);
-      return () => {
-        cancelAnimationFrame(frame);
-        control.removeEventListener('blur', release);
-      };
-    };
+    return result ? time + result + '。' : time;
   }
 </script>
 
-{#snippet header(title: string, fields: readonly SettingDef[], items: readonly (readonly [string, string])[])}
-  <SettingBar group={title} disabled={fields.every(field => field.default === displays[field.key])}
-    onreset={() => commit(withDefaults(fields, {}))}>
-    {#snippet help()}
-      <SettingHelp {title} {items}/>
-      {#if fields === analysisFields && game.shared}<SettingAccess label="仅本机"/>{/if}
-    {/snippet}
-  </SettingBar>
-{/snippet}
-
-{#snippet item(field: SettingDef, icon: Glyph, name?: Detail)}
-  <InlineSetting {field} values={displays} {icon} locate={locate(name)}
-    onchange={value => commit({ [field.key]: value })}>
-    {#if field === bothMarks}
-      {#key displays[field.key]}
-        <span class="sample" in:stamp aria-hidden="true">
-          {#if displays[field.key]}<RatingMark grade="best" size={18}/>{/if}
-          <ResultMark result="draw" size={18}/>
-        </span>
-      {/key}
-    {/if}
-  </InlineSetting>
+{#snippet item(field: SettingDef, icon: Glyph, name: Detail)}
+  <InlineSetting {field} values={raw} {icon} locate={locate(name)}
+    onchange={value => prefs.setRating({ [field.key]: value })}/>
 {/snippet}
 
 <div class="group">
-  {@render header('分析', analysisFields, analysisHelp)}
+  <SettingBar group="局面分析" scope={game.shared ? '仅本机' : undefined}
+    disabled={analysisFields.every(field => field.default === raw[field.key])}
+    onreset={() => prefs.setRating(withDefaults(analysisFields, {}))}>
+    {#snippet help()}
+      <SettingHelp title="局面分析" items={analysisHelp}/>
+    {/snippet}
+  </SettingBar>
   {@render item(automatic, 'clock', 'automatic')}
   <SettingRow name="budget" title="分析强度" icon="chart" summary={timeLabel(raw)}>
     {#snippet quick()}
@@ -155,16 +102,15 @@
       </select>
     {/snippet}
     <PresetPicker group="rating-time" label="用时预设" {builtin} draft={time}
-      describe={presetSummary} onapply={settings => commit(withDefaults(ratingTime, settings))}/>
-    <SettingsForm defs={budget} values={raw} validate={checkedRating} onapply={commit} extraFor={preview}
-      icons={{ limit: 'adjust', stepMs: 'clock', totalSec: 'clock', hintMs: 'hint', proofNodes: 'balance',
-        idleSec: 'balance', idleAISeconds: 'search', iterations: 'branch', visits: 'search', exploration: 'trial' }}
+      describe={presetSummary} onapply={settings => prefs.setRating(withDefaults(ratingTime, settings))}/>
+    <SettingsForm defs={budget} values={raw} validate={checkedRating} onapply={changes => prefs.setRating(changes)} extraFor={preview}
+      icons={{ limit: 'adjust', stepMs: 'clock', totalSec: 'clock', proofNodes: 'balance',
+        idleSec: 'balance', idleAISeconds: 'search', iterations: 'branch', visits: 'search' }}
       headings={{ limit: '初评', [raw['goal'] === 'off' ? 'idleAISeconds' : 'idleSec']: '追加用时',
         mode: '神经网络', iterations: 'MCTS' }}>
       {#snippet help()}<SettingHelp title="分析强度" items={budgetHelp}/>{/snippet}
     </SettingsForm>
   </SettingRow>
-  {@render method()}
   {@render item(solver, 'balance', 'solver')}
   {@render item(automation, 'search', 'automation')}
   {#if !ratings.canDeepen}
@@ -174,47 +120,12 @@
   {/if}
 </div>
 
-<div class="group">
-  {@render header('显示', displayGroup, displayHelp)}
-  {@render item(odds, 'chart', 'odds')}
-  {@render item(exact, 'check', 'exact')}
-  {@render item(visibility, 'eye', 'visibility')}
-  {#if !game.notStarted && game.room.ratesAllowed}
-    {#if ratings.permission}
-      <p class="tone-warning">{ratings.permission}</p>
-    {:else if temporary || ratings.hidden}
-      <button class="minor temporary" onclick={() => temporary ? ratings.hideForGame() : ratings.revealForGame()}>
-        {temporary ? '结束本局临时查看' : '仅本局显示'}
-      </button>
-    {/if}
-  {/if}
-  {@render item(bothMarks, 'rating')}
-  <h4>棋盘标记</h4>
-  {@render item(board, 'history', 'marks')}
-  {@render item(boardCurrent, 'hint')}
-  {@render item(boardHover, 'eye')}
-  {@render item(CANDIDATE_MARKS, 'board', 'hintContent')}
-</div>
-
-<div class="group">
-  <SettingsForm group="落子建议" defs={HINT_SETTINGS} values={prefs.appSettings} onapply={changes => prefs.setAppSettings(changes)}
-    icons={{ hintTurns: 'hint', hintDelaySeconds: 'clock', aiHintDelaySeconds: 'clock' }}
-    controls={{ hintTurns: locate('suggestions') }}>
-    {#snippet help()}<SettingHelp title="落子建议" items={hintHelp}/>{/snippet}
-  </SettingsForm>
-  {#if hintBlock}<p class="tone-warning">{hintBlock}</p>{/if}
-</div>
-
 <style>
   .group { display: grid; min-width: 0; gap: 3px; }
-  .group + .group { border-top: 1px solid var(--line); padding-top: 10px; }
-  h4 { margin: 4px 0 0; font-size: var(--fs-sm); }
-  .sample { display: flex; align-items: center; gap: 2px; transform-origin: left center; }
   select {
     flex: none; width: min(46%, var(--value-w)); min-width: 0; min-height: 32px;
     font-size: var(--fs-sm); font-weight: 400; padding-inline: 8px;
   }
-  .temporary { justify-self: end; padding: 3px 0 5px; font-size: var(--fs-sm); }
   @container (max-width: 350px) {
     select { padding-inline: 5px; }
   }

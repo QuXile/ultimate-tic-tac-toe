@@ -21,7 +21,7 @@ struct Board : Turn {
 
   int play(int m) {
     const int b = m / 9, c = m % 9;
-    if (request.crossK) return Turn::put(boards, b, c);
+    if (request.crossK) return Turn::put<Scoring>(boards, b, c);
     auto &here = boards[b];
     const int made = here.put(side, c);
     int decision = None;

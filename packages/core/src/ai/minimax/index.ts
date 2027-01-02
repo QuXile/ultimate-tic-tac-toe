@@ -13,7 +13,7 @@ export function minimaxAi(rule: Rule): AIFactory {
     create(settings, context, rng = randomRng()) {
       const config = {
         ...resolveMinimaxBudget(settings),
-        cache: context?.cache, strategy: settings['strategy'],
+        cache: context?.cache,
         temperature: readNumber(settings, 'temperature', TEMPERATURE.default, TEMPERATURE.min, TEMPERATURE.max),
       };
       const note = readNoteInfo(settings) && context?.note;

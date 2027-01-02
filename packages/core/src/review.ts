@@ -117,6 +117,8 @@ export interface Assessment {
   /** 关键着与妙手互斥。二者都是 AI 首选，不改基础分档或求解结论。 */
   critical?: boolean;
   brilliant: boolean;
+  /** 初看接近首选，复核后确认有明显 AI 损失。保留失误或严重失误的分档。 */
+  trap?: boolean;
   tempo?: 'fastest' | 'longest';
   /** 评级是否成立，与落点胜负、损失精度各自独立。 */
   exact: boolean;
@@ -266,6 +268,28 @@ function isBrilliant(choices: RatingCandidate[], move: RatingCandidate, gap: num
   });
 }
 
+// 初看只比同轮分差。MCTS 还要在四组模拟中至少三次接近当组首选。
+function trapTest({ choices, units, weakUnits }: RatingAnalysis, leader: RatingCandidate) {
+  if (!units || units < 3 * weakUnits) return;
+  const near = LOSS_LIMITS[0] / 100 + 1e-10;
+  const peaks = weakUnits ? [0, 0, 0, 0] : undefined;
+  let high = 0;
+  for (const c of choices) {
+    if (c.weak === undefined) return;
+    high = Math.max(high, c.weak);
+    if (!peaks) continue;
+    if (c.impressions?.length !== 4) return;
+    for (let i = 0; i < 4; i++) peaks[i] = Math.max(peaks[i]!, c.impressions[i]!);
+  }
+  return (move: RatingCandidate) => {
+    if (high - move.weak! > near || !leads(leader, move, LOSS_LIMITS[1] / 100)) return false;
+    if (!peaks) return true;
+    let misses = 0;
+    for (let i = 0; i < 4; i++) if (peaks[i]! - move.impressions![i]! > near && ++misses > 1) return false;
+    return true;
+  };
+}
+
 // 对手可选的应手已包含在各着上下界里。计算最大损失时要排除本着，不能拿它自己的上界减下界。
 export function lossBounds(choices: RatingCandidate[]) {
   let floor = 0, highest = 0, second = 0;
@@ -294,7 +318,8 @@ export function byEstimate(a: Assessment, b: Assessment) {
 }
 
 // AI 自己比较全部合法着法，不能把证明或初看分拿来补齐缺失的估算。
-function compareEstimates(choices: RatingCandidate[], tolerance: number) {
+function compareEstimates(analysis: RatingAnalysis, tolerance: number) {
+  const { choices } = analysis;
   if (choices.some(c => c.estimate === undefined))
     return choices.some(c => c.estimate === undefined && c.weak === undefined) ? 'incomplete' : 'shallow';
   if (choices.every(c => c.estimate === choices[0]!.estimate)) return 'flat';
@@ -304,12 +329,13 @@ function compareEstimates(choices: RatingCandidate[], tolerance: number) {
   const unstable = (c: RatingCandidate) => checked &&
     Math.abs((first - c.first!) - (second - c.second!)) > tolerance + 1e-10;
   const leader = choices.reduce((a, b) => aiOrder(a, b, unstable(a), unstable(b)) <= 0 ? a : b);
-  return (actual: RatingCandidate): AiAssessment => {
+  const assess = (actual: RatingCandidate): AiAssessment => {
     const loss = leader.estimate! - actual.estimate!;
     const checks: AiAssessment['checks'] = checked ? [first - actual.first!, second - actual.second!] : undefined;
     // 复核分歧只提示波动并优先复查，不清除同一轮已经完成的估分。
     return { leader: leader.id, grade: aiGrade(loss), loss, checks, unstable: unstable(actual) };
   };
+  return { assess, testTrap: checked && !unstable(leader) ? trapTest(analysis, leader) : undefined };
 }
 
 export function assessMoves(analysis: RatingAnalysis, policy: RatingPolicy): Assessment[] {
@@ -320,17 +346,19 @@ export function assessMoves(analysis: RatingAnalysis, policy: RatingPolicy): Ass
   const same = proved === choices.length && choices.every(c => c.low === best.low);
   const preferred = bestTempo(choices, best);
   const bounds = lossBounds(choices);
-  const compareAI = analysis.equivalent ? 'symmetric' : compareEstimates(choices, policy.tolerance);
+  const compareAI = analysis.equivalent ? 'symmetric' : compareEstimates(analysis, policy.tolerance);
   const aiReason: Assessment['aiReason'] = typeof compareAI === 'string' ? compareAI : undefined;
+  const { assess, testTrap } = typeof compareAI === 'string' ? {} : compareAI;
   return choices.map((actual): Assessment => {
     const tempo = preferred && actual.score === best.score && (actual === best || typeof best.steps === 'number' && actual.steps === best.steps) ? preferred : undefined;
-    const ai = typeof compareAI === 'function' ? compareAI(actual) : undefined;
+    const ai = assess?.(actual);
     // 仅对唯一选出的首选扫描一遍对手。全是一手终局时两次读数是同一个结果，不算复核。
     const decisive = analysis.units > 0 && ai?.leader === actual.id && !!ai.checks && !ai.unstable &&
       choices.every(c => c === actual || leads(actual, c, .10));
     const deepEnough = !actual.impressions || analysis.units >= 3 * analysis.weakUnits;
     const brilliant = decisive && deepEnough && isBrilliant(choices, actual, policy.reversal);
-    const base = { actual, best, ai, aiReason, tempo, brilliant, critical: decisive && !brilliant };
+    const trap = (ai?.grade === 'mistake' || ai?.grade === 'blunder') && !ai.unstable && !!testTrap?.(actual);
+    const base = { actual, best, ai, aiReason, tempo, brilliant, critical: decisive && !brilliant, trap };
     if (same || analysis.equivalent) return {
       ...base, grade: 'equal', exact: true, loss: null, reason: same ? 'equal' : 'symmetric',
     };

@@ -4,7 +4,7 @@
   "width": 40,
   "rules": {
     "standard": { "name": "标准规则", "preset": "standard-default", "corpus": "standard-default", "nodes": 171, "edges": 822 },
-    "line-lead": { "name": "连线数领先", "preset": "standard-lead", "corpus": "standard-lead", "nodes": 171, "edges": 822 },
+    "line-lead": { "name": "连线争宫", "preset": "standard-lead", "corpus": "standard-lead", "nodes": 171, "edges": 822 },
     "local-lines": { "name": "宫内连线", "preset": "scoring-default", "corpus": "scoring-uttt", "nodes": 163, "edges": 774 },
     "cross-lines": { "name": "宫间连线", "preset": "scoring-cross-balanced", "corpus": "scoring-cross-balanced", "nodes": 315, "edges": 1686 }
   },

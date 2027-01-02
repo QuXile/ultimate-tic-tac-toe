@@ -1,6 +1,6 @@
 import type { MatchConfig } from '../archive';
 import { createPosition } from '../mechanics';
-import { calibrationOf, resolveStrategy, searchProfile } from './strategy';
+import { searchPlan, searchProfile } from './strategy';
 import type { WinRateEstimate } from '../types';
 
 export const CALIBRATION_MIN = 1_000;
@@ -10,8 +10,7 @@ export type Calibration = 'standard' | 'scoring' | false;
 
 export function calibrationFor({ settings }: Pick<MatchConfig, 'settings'>, strategy = 'auto'): Calibration {
   const profile = searchProfile(createPosition(settings));
-  const item = resolveStrategy(profile, 'mcts', strategy, 'rating');
-  return item ? calibrationOf(profile.preset, item) : false;
+  return searchPlan(profile, 'mcts', strategy).calibration;
 }
 
 function probabilities(advantage: number, tie: number): readonly [number, number, number] {

@@ -4,6 +4,7 @@
   import { params } from '../params.svelte';
   import { canSpeak } from './talk.svelte';
   import Icon from '../Icon.svelte';
+  import PanelState from '../PanelState.svelte';
   import Mark from '../Mark.svelte';
 
   let { floating, close }: { floating: boolean; close: () => void } = $props();
@@ -94,7 +95,7 @@
           <Icon name={peer.mic ? 'mic' : 'headset'} size={14}/>
           <span>{name}{peer.id === room.id ? '（我）' : ''}</span>
           {#if voice && peer.id !== room.id}
-            {const label = $derived(muted ? `恢复收听「${name}」` : `静音「${name}」的声音，仅自己生效`)}
+            {const label = $derived(muted ? `恢复收听「${name}」` : `仅本机静音「${name}」`)}
             <button title={label} aria-label={label} aria-pressed={muted} onclick={() => voice.toggleMember(peer.id)}>
               <Icon name={muted ? 'silence' : 'volume'} size={15}/>
             </button>
@@ -122,11 +123,10 @@
     </div>
     {#if !canSpeak}
       <p class="tip">
-        当前仅可收听。
         {#if window.isSecureContext}
-          开麦请用系统浏览器，并允许使用麦克风。
+          开麦请用系统浏览器并授权麦克风。
         {:else}
-          开麦请用受信任的 HTTPS 链接，或在 Windows 版粘贴当前链接加入。
+          开麦请用受信任的 HTTPS 链接或 Windows 版。
         {/if}
       </p>
     {/if}
@@ -135,13 +135,10 @@
     <div class="lines scroll-y" role="log" aria-label="房间消息" bind:this={list} bind:clientHeight={height}
       onscroll={({ currentTarget: box }) => following = box.scrollHeight - box.scrollTop - box.clientHeight < 16}>
       {#if !talk.lines.length}
-        <div class="empty">
-          <Icon name="chat" size={28}/>
-          <strong>{chat ? '暂无消息' : '房主已关闭文字聊天'}</strong>
-          {#if chat}<span>全员可见 · 关房后清空</span>{/if}
-        </div>
+        <PanelState icon="chat" title={chat ? '暂无消息' : '房主已关闭文字聊天'}
+          detail={chat ? '全员可见 · 关房后清空' : undefined} compact/>
       {:else}
-        <p class="tip">全员可见 · 最多保留 {HISTORY_LIMIT} 条 · 关房后清空</p>
+        <p class="tip">全员可见 · 最近 {HISTORY_LIMIT} 条 · 关房后清空</p>
         {#each talk.lines as line (line.id)}
           {const mine = $derived(line.from === room.id)}
           <article class={{ mine }}>
@@ -183,7 +180,7 @@
       {#if talk.draft.length > MESSAGE_LIMIT - 30}
         <small class="num">{MESSAGE_LIMIT - talk.draft.length}</small>
       {/if}
-      <button type="submit" class="primary" aria-label="发送消息" title="发送消息" disabled={!ready || talk.sending || !talk.draft.trim()}>
+      <button type="submit" class="accent" aria-label="发送消息" title="发送消息" disabled={!ready || talk.sending || !talk.draft.trim()}>
         <Icon name="send" size={18}/>
       </button>
     </form>
@@ -195,7 +192,7 @@
 <style>
   .chat {
     position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
-    background: var(--surface); font-size: 13px; border-radius: 0 0 var(--r-lg) var(--r-lg);
+    background: var(--surface); font-size: var(--fs-sm); border-radius: 0 0 var(--r-lg) var(--r-lg);
   }
   header, .call, button, .author, form, .status, .roster, .roster div {
     display: flex; align-items: center; gap: 6px;
@@ -205,7 +202,7 @@
   header { padding: 10px var(--panel-x); border-bottom: 1px solid var(--line); flex: none; }
   .join { color: var(--accent-strong); background: var(--accent-soft); padding-inline: 10px; }
   .join:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
-  .off, .tip, .author { color: var(--fg-3); font-size: 12px; }
+  .off, .tip, .author { color: var(--fg-3); font-size: var(--fs-xs); }
   .tip { margin: 0; text-align: center; padding: 8px 14px; }
   .close { margin-right: -6px; }
   .roster {
@@ -222,10 +219,8 @@
   .call .hangup { color: var(--danger); }
   .call .live { background: var(--primary); color: white; }
   .call button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--accent); }
-  .messages { min-height: 0; flex: 1; position: relative; container-type: inline-size; }
+  .messages { min-height: 0; flex: 1; position: relative; container-type: size; }
   .lines { position: absolute; inset: 0; padding-top: 4px; }
-  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--fg-3); height: 100%; min-height: 76px; gap: 4px; }
-  .empty strong { color: var(--fg-2); font-weight: 550; }
   article {
     display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
     margin: 6px 0 14px var(--panel-x); width: calc(100cqi - var(--panel-x) * 2);
@@ -239,10 +234,10 @@
   .unread { --enter-from: 4px; }
   .stone { width: 14px; }
   bdi { min-width: 0; overflow-wrap: anywhere; color: var(--fg-2); font-weight: 600; }
-  article p { max-width: 88%; overflow-wrap: anywhere; padding: 7px 11px; margin: 0; font-size: 14px; background: var(--surface-2); border-radius: 2px var(--r-md) var(--r-md); }
+  article p { max-width: 88%; overflow-wrap: anywhere; padding: 7px 11px; margin: 0; font-size: var(--fs-md); background: var(--surface-2); border-radius: 2px var(--r-md) var(--r-md); }
   .mine p { background: var(--accent-soft); border-radius: var(--r-md) 2px var(--r-md) var(--r-md); }
   .unread { position: absolute; bottom: 8px; right: 16px; padding-inline: 10px; background: var(--surface); box-shadow: var(--shadow-2); color: var(--accent-strong); border: 1px solid var(--line); }
-  .status { padding: 4px var(--panel-x); color: var(--warn); background: var(--warn-soft); font-size: 12px; justify-content: space-between; }
+  .status { padding: 4px var(--panel-x); color: var(--warn); background: var(--warn-soft); font-size: var(--fs-xs); justify-content: space-between; }
   form, .paused { padding: 12px var(--panel-x); border-top: 1px solid var(--line); }
   form { position: relative; }
   form input { flex: 1; min-width: 0; height: var(--control-h); padding-right: 33px; }
@@ -257,8 +252,6 @@
   @media (max-height: 710px) {
     header, form { padding-block: 6px; }
     .roster { top: 43px; }
-    .empty :global(svg) { display: none; }
-    .empty { min-height: 50px; }
   }
   @media (min-width: 560px) and (min-aspect-ratio: 1/1) and (max-height: 560px) {
     .floating { left: auto; width: var(--chat-width); }
@@ -272,7 +265,7 @@
       position: absolute; top: 7px; right: 46px; left: 91px;
       gap: 4px; padding: 0; background: none; justify-content: flex-end;
     }
-    .floating .call span { font-size: 12px; }
+    .floating .call span { font-size: var(--fs-xs); }
     .floating .mic:not(.live) { background: var(--accent-soft); color: var(--accent-strong); }
     .floating .hangup { background: var(--danger-soft); }
   }

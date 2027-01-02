@@ -101,7 +101,7 @@ function openings() {
   const groups = cfg.balanced ? rule.symmetryGroups(initial, grid, rule.legal(initial, grid)) : null;
   for (let i = 0; i < cfg.count; ++i) {
     const length = levels[i % levels.length];
-    const ai = engine.create({ budget: 'work', depth: 4, temperature: 0, strategy: old.plan.strategy }, undefined, rng);
+    const ai = engine.create({ budget: 'work', depth: 4, temperature: 0 }, undefined, rng);
     for (let retry = 0; ; ++retry) {
       if (retry > 500) throw Error('独立起点不足');
       const group = groups?.[i % groups.length];

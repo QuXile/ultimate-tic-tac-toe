@@ -24,9 +24,9 @@ export function resetAsk(snap: Snap, next?: MatchConfig): string | null {
     ? `新棋盘将使用「${ruleName(next.settings)}」。\n${ruleById(next.ruleId).describeSettings(next.settings)}`
     : '新棋盘沿用当前规则和座位。';
   return [
-    `本局已走 ${moves} 步。${others ? `还有 ${others} 条分支。` : ''}`,
+    `本分支 ${moves} 步${others ? `，另有 ${others} 条分支` : ''}。`,
     summary,
-    '保留存档后可随时继续本局。删除存档后无法恢复。',
+    '保留存档可续局，删除后无法恢复。',
   ].join('\n');
 }
 
@@ -87,9 +87,8 @@ export function undoPlan(snap: Snap): UndoPlan | null {
         : '选择撤销范围',
     confirmMessage:
       alt === null
-        ? (trial ? `删除 ${deleted} 步推演落子，删除后无法恢复。` : `删除 ${deleted} 步，删除后无法恢复。`) +
-          note
-        : `这次撤销会越过分支点，只删除当前分支的落子。\n` +
+        ? `删除 ${deleted} 步${trial ? '推演落子' : ''}，无法恢复。` + note
+        : `继续撤销将越过分支点。\n` +
           `「${alt.label}」撤到第 ${alt.to} 步，删除 ${alt.deleted} 步。\n` +
           `「继续撤销」撤到第 ${to} 步，删除 ${deleted} 步。\n` +
           '其他分支不受影响，已删除的落子无法恢复。',

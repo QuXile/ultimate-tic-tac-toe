@@ -51,7 +51,41 @@ def selected(data, ids):
     return frames
 
 
-def pick(data, seed, quota):
+def disagreements(data, source, model, role):
+    """只复查网络首选不在原搜索并列首选中的未证训练帧。"""
+    import torch
+    from data import predict
+    from frames import frame_rows
+    from networks import load
+
+    with np.load(folder(source) / "labels.npz") as old:
+        if str(old["digest"]) != data.digest:
+            raise ValueError("旧搜索策略与当前数据集不匹配")
+        ids, proof, policy = old["ids"], old["proof"], old["policy"]
+    n = len(data.table("train"))
+    if (ids.ndim != 1 or ids.dtype.kind not in "iu" or len(np.unique(ids)) != len(ids)
+            or (ids < 0).any() or (ids >= n).any() or proof.shape != ids.shape
+            or proof.dtype.kind != "i" or not np.isin(proof, [-1, 0, 1, 2]).all()
+            or policy.dtype.kind != "f" or policy.shape != (len(ids), 81)
+            or (policy < 0).any() or not np.allclose(policy.sum(1), 1)):
+        raise ValueError("旧搜索策略行号、证明或概率无效")
+    net, _ = load(model, role, data.device)
+    packed = frame_rows(data.path, "train")
+    eligible = np.zeros(n, bool)
+    for start in range(0, len(ids), CHUNK):
+        part = slice(start, start + CHUNK)
+        frames = packed[ids[part]]
+        prior = policy[part]
+        if prior[(frames[:, :81] & 4) == 0].any():
+            raise ValueError("旧搜索策略含非法着")
+        _, logits = predict(net, data, torch.from_numpy(frames).to(data.device))
+        choice = logits.argmax(1).cpu().numpy()
+        differs = prior[np.arange(len(choice)), choice] < prior.max(1)
+        eligible[ids[part]] = (proof[part] == 2) & differs
+    return eligible, (ids, proof, policy)
+
+
+def pick(data, seed, quota, candidates=None):
     rng = np.random.default_rng(seed)
     table = data.table("train")
     game, ply, _, _, group = table[:, 3:].T
@@ -62,6 +96,8 @@ def pick(data, seed, quota):
             scores = batch[:, 92:].view(np.float32)[:, 21:23]
             keep &= np.abs(scores[:, 0]-scores[:, 1])*72 < 1.1
         eligible[start:start+len(batch)] = keep
+    if candidates is not None:
+        eligible &= candidates
     used = np.zeros(1+game.max(), np.int32)
     families = np.zeros(1+group.max(), np.int32)
     result = []
@@ -104,7 +140,10 @@ def search(job):
         data = Dataset(folder(a.dataset), "cuda")
     table = data.table("train")
     paths = read(data.path / "paths.json")
-    ids = pick(data, a.seed, a.per_stage)
+    candidates = previous = None
+    if "search" in job["config"]:
+        candidates, previous = disagreements(data, a.search, a.model, a.role)
+    ids = pick(data, a.seed, a.per_stage, candidates)
     config = dict(job["config"], digest=data.digest, binary=sha(binary("teacher" if cpu else "puct")))
     meta = out / "config.json"
     version = bind_config(meta, config)
@@ -142,6 +181,17 @@ def search(job):
     meta = dict(positions=len(ids), families=len(np.unique(table[ids, 7])),
                 games=len(np.unique(table[ids, 3])), solved=int((proof != 2).sum()),
                 multiple=int(((counts > 0).sum(1) > 1).sum()), votes=int(counts.sum()))
+    if previous is not None:
+        # 保持原表顺序和未复查行。不能把重复局面交给训练端多次覆盖和加权。
+        old_ids, old_proof, old_policy = previous
+        index = np.full(len(table), -1, dtype=np.int64)
+        index[old_ids] = np.arange(len(old_ids))
+        rows = index[ids]
+        assert (rows >= 0).all() and (old_proof[rows] == 2).all()
+        old_proof[rows], old_policy[rows] = proof, policy
+        meta.update(disagreements=int(candidates.sum()), retained=len(old_ids) - len(ids))
+        np.save(out / "refreshed.npy", ids)
+        ids, proof, policy = previous
     write(out / "summary.json", meta)
     tmp = out / "labels.tmp.npz"
     np.savez(tmp, ids=ids, proof=proof, policy=policy, digest=data.digest)

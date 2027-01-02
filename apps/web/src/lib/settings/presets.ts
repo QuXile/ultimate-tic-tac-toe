@@ -31,7 +31,7 @@ export function currentPreset(presets: readonly NamedPreset[], draft: Settings) 
 
 export function activeSettings(defs: readonly SettingDef[], settings: Settings): Settings {
   return Object.fromEntries(defs
-    .filter(def => def.type !== 'text' && !['noteInfo', 'strategy'].includes(def.key) && !def.key.endsWith('Strategy') && def.visibleWhen?.(settings) !== false)
+    .filter(def => def.type !== 'text' && def.key !== 'noteInfo' && def.key !== 'strategy' && def.visibleWhen?.(settings) !== false)
     .map(def => [def.key, settings[def.key] ?? def.default]));
 }
 
@@ -58,7 +58,7 @@ export function describeAi(settings: Settings): string {
 
 export function evaluationPresets(defs: readonly SettingDef[], target: 'fairness' | 'heatmap', neural: boolean) {
   function preset(name: string, values: Settings): NamedPreset {
-    const settings = activeSettings(defs, { ...withDefaults(defs, values), [target + 'Engine']: neural ? 'gnn' : 'mcts' });
+    const settings = activeSettings(defs, withDefaults(defs, values));
     return { id: 'builtin:' + name, name, settings };
   }
   const search = target + 'Search', method = target + 'Method';
@@ -80,8 +80,8 @@ export function describeEvaluation(settings: Settings): string {
     const note = goal === 0 ? ' · 持续评估' : goal ? ' · 目标 ' + formatMargin(Number(goal)) : '';
     if (method === 'quick') return `每批模拟 ${formatCount(Number(settings[prefix + 'Playouts']))} 次` + note;
     if (method === 'duel') return `每步最多模拟 ${formatCount(Number(settings[prefix + 'MovePlayouts']))} 次` + note;
-    if (method === 'value') return prefix === 'heatmap' ? '直接预测首步' : '比较合法首步';
-    if (method === 'verify') return `逐手对弈 · 每步访问 ${settings[prefix + 'Visits']} 次 · 探索 ${settings[prefix + 'Exploration']}` + note;
+    if (method === 'value') return prefix === 'heatmap' ? '直接预测全部首步' : '直接预测合法首步';
+    if (method === 'verify') return `逐手对弈 · 每步访问 ${settings[prefix + 'Visits']} 次` + note;
   }
   return '自定义评估';
 }

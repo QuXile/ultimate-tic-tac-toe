@@ -67,7 +67,7 @@
   {#if mine || signed || canAnswer}
     <button class="answer" disabled={room.locked || remaining === 0} onclick={() => reply(false)}>{mine ? '撤回请求' : signed ? '撤回同意' : '拒绝'}</button>
     {#if canAnswer}
-      <button class="answer primary" disabled={room.locked || remaining === 0} onclick={() => reply(true)}>同意</button>
+      <button class="answer accent" disabled={room.locked || remaining === 0} onclick={() => reply(true)}>同意</button>
     {/if}
   {/if}
 </div>
@@ -77,24 +77,24 @@
     animation: appear var(--dur) var(--ease);
     display: flex; align-items: center; gap: 7px; padding: 9px 10px;
     color: var(--accent-strong); background: var(--accent-soft); border-radius: var(--r-md);
-    font-size: 13px; line-height: 1.4; min-width: 0;
+    font-size: var(--fs-sm); line-height: 1.4; min-width: 0;
   }
   .request :global(svg) { flex-shrink: 0; }
   .summary { min-width: 0; flex: 1; overflow-wrap: anywhere; }
   .headline { display: flex; align-items: baseline; gap: 8px; }
-  small { font-size: 12px; color: var(--fg-2); white-space: nowrap; }
-  .people { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--fg-2); }
+  small { font-size: var(--fs-xs); color: var(--fg-2); white-space: nowrap; }
+  .people { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--fs-xs); color: var(--fg-2); }
   .compact { padding: 5px 6px 5px 10px; }
   .detail { max-width: 100%; color: inherit; background: none; border: 0; display: flex; align-items: center; gap: 6px; padding: 0; }
   .detail .truncate { white-space: normal; text-align: left; overflow-wrap: anywhere; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .detail span:last-child:not(:first-child) { white-space: nowrap; }
-  .answer { font-size: 13px; padding: 4px 10px; min-height: 30px; white-space: nowrap; }
-  .answer:not(.primary) { border-color: var(--line); }
+  .answer { font-size: var(--fs-sm); padding: 4px 10px; min-height: 30px; white-space: nowrap; }
+  .answer:not(.accent) { border-color: var(--line); }
   @media (max-width: 690px) {
-    .request { gap: 5px; padding: 5px 6px; font-size: 12px; }
+    .request { gap: 5px; padding: 5px 6px; font-size: var(--fs-xs); }
     .request > :global(svg) { display: none; }
-    .answer { font-size: 12px; padding: 4px 7px; }
-    .detail { font-size: 12px; text-align: left; }
+    .answer { font-size: var(--fs-xs); padding: 4px 7px; }
+    .detail { font-size: var(--fs-xs); text-align: left; }
     .request:not(.compact) { flex-wrap: wrap; justify-content: flex-end; }
     .request:not(.compact) .summary { flex-basis: 100%; }
   }

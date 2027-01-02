@@ -1,7 +1,7 @@
+import { errorHint, headline } from './uiText';
 import type { WinRateView } from './decide/rate';
 import {
-  EVALUATIONS,
-  gameRule, ruleName,
+  gameRule, matchIssues, ruleName,
   ROOT_BRANCH,
   activeOf,
   branchLength, branchMoves,
@@ -39,7 +39,7 @@ import { requestNotice, roomNotice } from './decide/room';
 import { RoomClient } from './room/room.svelte';
 import { privateRound, roomSeats, roomTransition, sharedArchive, type PrivateStart } from './room/transition';
 import { PrivateRoom } from '../../lan/match';
-import { matchIssue, modelEntry, models, modelsFor, seatIssue, type Model } from '../../models/catalog';
+import { modelEntry, models, modelsFor, seatIssue, type Model } from '../../models/catalog';
 import { isLocalModel, listLocalModels } from '../../models/local';
 import { historyDecision, type Command, type GameCommand, type HistoryCommand, type RoomView } from '../../lan/protocol';
 import { tableFrame, sameRound, rememberRound } from './table';
@@ -87,7 +87,7 @@ class Game {
         this.#privateReview = this.#review;
         this.#home?.session.pause();
       }
-      if (params.banner?.kind === 'notice') params.dismiss();
+      params.resetMessages();
     }
     this.#review = change.review;
     if (change.reset) {
@@ -99,10 +99,7 @@ class Game {
       this.clearBoardPreview();
       params.clearNoteBanner();
     }
-    if (!view.options.allowRates) {
-      params.forgetDetail('fairness');
-      params.ruleTools.mapRequested = false;
-    }
+    if (!view.options.allowRates) params.forgetDetail('openingAnalysis');
     if (previous && !change.reset) {
       const text = requestNotice(previous, view, id, Date.now());
       if (text && this.room.panel) this.room.notice = text;
@@ -130,6 +127,7 @@ class Game {
 
   #leaveRoom(view: RoomView | null, host: boolean, reason?: string): void {
     params.cancel();
+    if (view) params.resetMessages();
     if (!view) {
       if (this.#resume) this.#session?.start();
     } else {
@@ -146,7 +144,7 @@ class Game {
     }
     this.#resume = false;
     this.#privateReview = LIVE_VIEW;
-    params.notice(reason && (!view || host) ? reason : (reason ?? '') + '已回到私人对战。');
+    params.notice(reason || '已回到私人对战', reason && view && !host ? '已回到私人对战。' : undefined);
   }
 
   #detachSession(): void {
@@ -201,12 +199,7 @@ class Game {
   modelUse(id: string) {
     const uses = (s: Seat) => s.kind === 'ai' && s.aiId === 'gnn' && s.settings['model'] === id;
     if (this.#home?.session.state.archive.config.seats.some(uses) || this.config.seats.some(uses)) return '私人对战棋手';
-    if (prefs.rating['engine'] === 'gnn' && prefs.rating['gnn'] === id) return '局面分析';
-    const raw = prefs.appSettings;
-    for (const [key, label] of [['fairness', '公平性'], ['heatmap', '首步热力图']] as const) {
-      const p = EVALUATIONS[key];
-      if (raw[p.engine] === 'gnn' && raw[p.model] === id) return label;
-    }
+    if (prefs.rating['engine'] === 'gnn' && prefs.rating['gnn'] === id) return '评估方法';
     return null;
   }
 
@@ -264,15 +257,15 @@ class Game {
       try {
         if (!restored.ok) throw new Error(restored.error);
         this.#openPrivate({ source: 'save', archive: restored.archive, id: saves.activeId });
-        if (!params.banner) params.notice(`已恢复对局，共 ${activeOf(restored.archive)} 步。`);
+        if (!params.banner) params.notice(`已恢复对局，共 ${activeOf(restored.archive)} 步`);
         return;
       } catch (error) {
-        params.error('未能恢复上次对局。原存档已保留，可在「存档」中导出。', String(error));
+        params.error('未能恢复上次对局', errorHint(error, '') + '原存档已保留，可在「存档」中导出。');
       }
     }
     const { config, error } = prefs.draft;
     this.#openPrivate({ source: 'new', config: config ?? matchConfig(this.rule, this.rule.defaults(), prefs.seats) });
-    if (error) params.error('棋盘设置无效，已恢复默认规则。', error);
+    if (error) params.warn('棋盘设置无效，已恢复默认规则', error);
   }
 
   get snap() { return this.#model.snap; }
@@ -284,15 +277,19 @@ class Game {
   get dragStep() { return this.#model.dragStep; }
   set dragStep(step: number | null) { this.#model.dragStep = step; }
   hoverStep(step: number | null): void { this.#model.hoverStep(step); }
-  previewMatch(step: number | null): void { this.#model.locatorStep = step; }
+  get previewCandidate() { return this.previewStep === null ? undefined : this.#model.previewCandidate; }
+  previewMatch(step: number | null, id?: number): void {
+    this.#model.locatorPreview = step === null ? null : { step, id };
+  }
   clearBoardPreview(): void { this.#model.clearBoardPreview(); }
 
   readonly rows = $derived(historyRows(this.projection));
   readonly track = $derived(progress(this.projection));
   readonly status = $derived(statusLine(this.projection));
   readonly primaryAction = $derived(primaryAction(this.projection));
-  readonly aiBlock = $derived(this.liveTrial || this.primaryAction.kind === 'pause' ? null
-    : matchIssue(this.liveArchive.config.seats, this.seatModels));
+  readonly aiIssues = $derived(this.liveTrial || this.primaryAction.kind === 'pause' ? []
+    : matchIssues(this.liveArchive.config.seats, this.seatModels));
+  readonly aiBlock = $derived(this.aiIssues[0]);
   readonly seats = $derived(seatRows(this.projection));
   get seatsEditable(): boolean {
     return seatsEditable(this.projection);
@@ -324,15 +321,24 @@ class Game {
   }
 
 
+  boardFeedback = $state('');
+  #feedbackTimer?: ReturnType<typeof setTimeout>;
+  #feedback(text = '') {
+    clearTimeout(this.#feedbackTimer);
+    this.boardFeedback = headline(text);
+    if (this.boardFeedback) this.#feedbackTimer = setTimeout(() => this.boardFeedback = '', 2400);
+  }
+
   play(board: number, cell: number): void {
     if (params.analyzing || this.room.locked || this.previewStep !== null || params.confirm) return;
     const reason = reasonFor(this.projection, board, cell);
-    if (reason.kind !== 'ok') return params.notice(reason.message, reason.detail);
+    if (reason.kind !== 'ok') return this.#feedback(reason.message);
+    this.#feedback();
     const player = this.projection.current;
     if (this.reviewing) return this.#askForkMove(player, board, cell);
     if (this.aiTurn) {
       if (!this.room.canSubstitute) {
-        params.notice(this.room.negotiating ? '请先处理已有的对局请求。' :
+        this.#feedback(this.room.negotiating ? '请先处理已有的对局请求。' :
           this.room.waiting ? '请等待棋手入座或重连。' : '只有房主和有暂停权限的在座棋手能替 AI 落子。');
         return;
       }
@@ -340,13 +346,13 @@ class Game {
       return;
     }
     if (!this.room.controls(player)) {
-      params.notice(this.room.spectator ? '正在观战。' : '等待对方落子。');
+      this.#feedback(this.room.spectator ? '正在观战。' : '等待对方落子。');
       return;
     }
     const from = this.projection.run;
     if (from === 'playing') return void this.#act({ action: 'move', board, cell });
     const first = from === 'idle';
-    if (!this.canControl) return params.notice(this.aiBlock?.message || (this.room.waiting
+    if (!this.canControl) return this.#feedback(this.aiBlock?.message || (this.room.waiting
       ? '请等待棋手入座或重连。' : first ? '请等待房主开始对局。' : '请等待房主继续对局。'));
     const label = first ? '开始并落子' : '继续并落子';
     const before = this.turnKey;
@@ -355,7 +361,7 @@ class Game {
       message: `第 ${this.track.cursor + 1} 步 · 第 ${board + 1} 宫第 ${cell + 1} 格`,
       confirmLabel: label, run: () => {
         if (this.projection.run !== from || this.reviewing || !this.canControl ||
-            !this.room.controls(player) || before !== this.turnKey) return params.warn('棋局已变化，请重新选择。');
+            !this.room.controls(player) || before !== this.turnKey) return this.#feedback('棋局已变化，请重新选择。');
         void this.#act({ action: 'move', board, cell, from });
       },
     });
@@ -365,15 +371,15 @@ class Game {
     const { branch, cursor: at } = this.archive;
     const edit = { action: 'forkMove', branch, at, board, cell } as const;
     const decision = this.#decision(edit);
-    if (typeof decision === 'string') return params.notice(decision);
+    if (typeof decision === 'string') return this.#feedback(decision);
     const before = this.turnKey;
     const vote = decision.voters.length > 0;
     params.ask({
       player, title: '新建分支并落子？', severity: 'notice',
       message: `分支 ${branch} · 第 ${at + 1} 步 · 第 ${board + 1} 宫第 ${cell + 1} 格\n` +
-        '保留原分支，在新分支记为人类落子，之后保持暂停。' + (vote ? '须经相关棋手同意。' : ''),
+        '保留原分支，新分支按人类落子并暂停。' + (vote ? '须经相关棋手同意。' : ''),
       confirmLabel: vote ? '申请分支落子' : '新建分支并落子', run: () => {
-        if (!this.reviewing || before !== this.turnKey) return params.warn('棋局已变化，请重新选择。');
+        if (!this.reviewing || before !== this.turnKey) return this.#feedback('棋局已变化，请重新选择。');
         this.#edit(edit);
       },
     });
@@ -384,20 +390,20 @@ class Game {
     const board = Math.floor(id / cells), cell = id % cells;
     const edit = { action: 'trialMove', branch, at: step - 1, board, cell } as const;
     const decision = this.#decision(edit);
-    if (typeof decision === 'string') return params.warn(decision);
+    if (typeof decision === 'string') return this.#feedback(decision);
     const before = this.turnKey, revision = this.room.view?.revision, save = saves.activeId;
     const line = branchMoves(this.archive).slice(0, step);
     const vote = decision.voters.length > 0;
     params.ask({
       player: this.rows[step - 1]!.player, title: '试走这一步？', severity: 'notice',
       message: `分支 ${branch} · 第 ${step} 步改走第 ${board + 1} 宫第 ${cell + 1} 格。\n` +
-        '在临时分支继续试走，退出推演时删除，原棋谱保留。' +
+        '退出时删除推演，保留原谱。' +
         (this.shared ? '推演全员可见。' : '') + (vote ? '须经相关成员同意。' : ''),
       confirmLabel: vote ? '申请推演' : '进入推演', run: () => {
         const moves = branchMoves(this.archive);
         if (before !== this.turnKey || save !== saves.activeId || revision !== this.room.view?.revision ||
             line.some((move, i) => moves[i] !== move) || !this.canSpeculate || this.liveTrial)
-          return params.warn('棋局已变化，请重新选择。');
+          return this.#feedback('棋局已变化，请重新选择。');
         void this.#act(edit).then(ok => {
           if (!ok) return;
           params.clearNoteBanner();
@@ -420,18 +426,18 @@ class Game {
     const before = this.turnKey;
     if (this.projection.run === 'playing' && !await this.#act({ action: 'pause' })) return;
     const valid = () => this.projection.run === 'paused' && !this.reviewing && this.room.canSubstitute && before === this.turnKey;
-    if (!valid()) return params.warn('棋局已变化，请重新选择。');
+    if (!valid()) return this.#feedback('棋局已变化，请重新选择。');
     const proposed = this.room.opponent;
     const submit = async (fork: boolean) => {
-      if (!valid()) return params.warn('棋局已变化，请重新选择。');
+      if (!valid()) return this.#feedback('棋局已变化，请重新选择。');
       if (!await this.#act({ action: 'substitute', board, cell, fork })) return;
-      params.notice(proposed ? '已申请代下，等待同意。' :
-        (fork ? '已新建分支并落子。' : '已代下。') + (this.projection.outcome ? '本局已结束。' : '点击「继续」恢复对局。'));
+      if (proposed) params.notice('已申请代下，等待同意');
+      else params.notice((fork ? '已新建分支并落子' : '已代下') + (this.projection.outcome ? '，本局已结束' : '，点「继续」恢复对局'));
     };
     params.ask({
       player, title: '替 AI 落一子？', severity: 'notice',
-      message: `第 ${this.track.cursor + 1} 步 · 第 ${board + 1} 宫第 ${cell + 1} 格\n仅此步记为人类，之后仍由 AI 执子。\n` +
-        (proposed ? '须经对方同意。' : '') + '确认或取消后，对局都不会自动继续。',
+      message: `第 ${this.track.cursor + 1} 步 · 第 ${board + 1} 宫第 ${cell + 1} 格\n仅此步记为人类落子。\n` +
+        (proposed ? '须经对方同意。' : '') + '确认或取消后仍暂停。',
       confirmLabel: '直接落子', run: () => void submit(false),
       alt: this.room.guest && !this.room.view?.options.allowBranches ? undefined :
         { label: '新建分支后落子', run: () => void submit(true) },
@@ -446,7 +452,7 @@ class Game {
       const run = () => {
         const swap = this.projection.alternateNext;
         void this.#act({ action: 'again' }).then(ok => {
-          if (ok && !this.shared) params.notice(swap ? '已换边开局。' : '已重新开始。');
+          if (ok && !this.shared) params.notice(swap ? '已换边开局' : '已重新开始');
         });
       };
       if (!this.shared && !saves.writeError) return run();
@@ -470,21 +476,21 @@ class Game {
   }
 
   #edit(edit: HistoryCommand, revision = this.room.view?.revision): void {
-    if (this.room.view?.revision !== revision) return params.warn('棋局已变化，请重新选择。');
+    if (this.room.view?.revision !== revision) return this.#feedback('棋局已变化，请重新选择。');
     const decision = this.#decision(edit);
-    if (typeof decision === 'string') return params.warn(decision);
+    if (typeof decision === 'string') return this.#feedback(decision);
     void this.#act(edit).then(ok => {
       if (!ok || decision.voters.length) return;
       params.clearNoteBanner();
       if (edit.action === 'undo' && this.branchName === edit.branch && this.track.max === edit.to) {
         if (this.shared || this.otherBranch) this.setPosition(edit.to);
-        if (!decision.live) params.notice(`分支 ${edit.branch} 已撤到第 ${edit.to} 步，实战不变。`);
+        if (!decision.live) params.notice(`分支 ${edit.branch} 已撤到第 ${edit.to} 步，实战不变`);
       }
       if (this.shared && decision.live) return;
-      if (edit.action === 'forkMove') params.notice(`已在新分支 ${this.branchName} 落子，原分支不变。`);
+      if (edit.action === 'forkMove') params.notice(`已在新分支 ${this.branchName} 落子，原分支不变`);
       if (edit.action === 'fork') params.notice(edit.trial
-        ? `已进入推演分支 ${this.branchName}。可以替双方试走，退出时会删除这条分支。`
-        : `已从第 ${edit.at} 步新建分支 ${this.branchName}。`);
+        ? `已进入推演 ${this.branchName}，退出时删除此分支`
+        : `已从第 ${edit.at} 步新建分支 ${this.branchName}`);
     });
   }
 
@@ -524,7 +530,7 @@ class Game {
   swapSeats(): void {
     if (!this.canSwap) return;
     void this.#act({ action: 'swap' }).then(ok => {
-      if (ok && !this.shared) params.notice('已交换双方。');
+      if (ok && !this.shared) params.notice('已交换双方');
     });
   }
 
@@ -612,7 +618,7 @@ class Game {
   deleteBranch(branch: string): void {
     const edit = { action: 'delete', branch } as const;
     const decision = this.#decision(edit);
-    if (typeof decision === 'string') return params.warn(decision);
+    if (typeof decision === 'string') return this.#feedback(decision);
     const removed = descendantsOf(this.archive, branch);
     if (!removed.length || branch === ROOT_BRANCH) return;
     const exit = branch === this.liveArchive.branch && this.liveTrial;
@@ -650,18 +656,17 @@ class Game {
       if (model) return modelEntry(this.seatModels, model)?.name ?? this.modelName(model);
     }
     if (id === 'human') return this.shared && !this.reviewing ? this.room.occupant(player)?.name ?? '人类 · 空位' : '人类';
-    if (id === 'dual') return '混合决策';
     return this.rule.ais.find(ai => ai.id === id)?.name ?? 'AI';
   }
 
   setSeat(target: Player, seat: Seat, onApplied?: () => void): void | Promise<boolean> {
     if (!this.seatsEditable) {
-      params.warn('请先退出推演或回到最新一步，再修改座位。');
+      params.notice('请退出推演或回到实战末尾后再修改座位');
       return;
     }
     if (this.seatAccess.disabled) return;
     const issue = seatIssue(seat, this.seatModels);
-    if (issue) return params.warn(issue + '。');
+    if (issue) return params.notice(issue);
     const apply = async (replace?: number) => {
       const ok = await this.#act({ action: 'seat', player: target, seat, ...(replace === undefined ? {} : { replace }) });
       if (ok) onApplied?.();
@@ -717,7 +722,7 @@ class Game {
       : this.notStarted ? '' : '当前对局会保留在你的存档中。';
     params.ask({
       title: loading ? '向房间载入存档副本？' : '重置房间棋盘？',
-      message: `${description}\n房间号不变，成员无需重新加入。${reminder}`,
+      message: `${description}\n无需重新加入房间。${reminder}`,
       confirmLabel: loading ? '载入副本' : '重置棋盘',
       run,
     });
@@ -728,8 +733,7 @@ class Game {
     if (!save && saves.activeId && !await saves.remove([saves.activeId])) return;
     params.closePanel();
     this.#openPrivate({ source: 'new', config: next ?? this.config });
-    if (save && saves.writeError) params.warn('原对局尚未保存，请在关闭页面前到「存档」中导出。');
-    else params.notice(next ? '已应用新设置。棋盘已重置。' : '棋盘已重置。');
+    if (!saves.writeError) params.notice(next ? '已应用规则并重置棋盘' : '已重置棋盘');
   }
 
   get hasMatch(): boolean {
@@ -764,7 +768,7 @@ class Game {
     if (this.room.guest || saves.activeId === id) return;
     const result = saves.archiveOf(id);
     if (!result.ok) {
-      params.error('这份存档无法读取。', result.error);
+      params.warn('无法读取存档', result.error);
       return;
     }
     if (this.shared) {
@@ -780,8 +784,8 @@ class Game {
 
     const moves = activeOf(result.archive);
     const name = ruleName(result.archive.config.settings);
-    const status = this.live.outcome ? '对局已结束，可回看棋谱。' : '对局已暂停，继续落子会更新这份存档。';
-    params.notice(`已载入「${name}」，共 ${moves} 步。${status}`);
+    const status = this.live.outcome ? '已结束' : '续弈将更新原存档';
+    params.notice(`已载入「${name}」· ${moves} 步 · ${status}`);
   }
 
   deleteSelected(ids: readonly string[]): void {
@@ -803,10 +807,10 @@ class Game {
         if (!await saves.remove(ids)) return;
         if (reset) {
           this.#openPrivate({ source: 'new', config: this.config });
-          params.notice(`已删除 ${n} 份存档。棋盘已重置。`);
+          params.notice(`已删除 ${n} 份存档，棋盘已重置`);
           return;
         }
-        params.notice(`已删除 ${n} 份存档。`);
+        params.notice(`已删除 ${n} 份存档`);
       },
     });
   }
@@ -815,7 +819,7 @@ class Game {
     const name = exportName('moves', this.saveStamp, this.branchName);
     downloadText(name, logText(this.projection, rates, grades));
 
-    params.notice(`已导出${this.speculating ? '推演' : ''}棋谱「${name}」。`);
+    params.notice(`已导出${this.speculating ? '推演' : ''}棋谱「${name}」`);
   }
 
   async applyOptions(changes: Settings): Promise<boolean> {
@@ -835,6 +839,7 @@ class Game {
   }
 
   dispose(): void {
+    this.#feedback();
     this.#model.dispose();
     this.room.dispose();
     this.#detachSession();
@@ -862,7 +867,6 @@ class Game {
   }
 
   #prepare(activeId: string | null, review = LIVE_VIEW): void {
-    if (params.aiEditor !== null) params.closePanel();
     const config = this.#session!.state.archive.config;
     if (activeId === null) saves.beginRow();
     else if (saves.activeId !== activeId) saves.activate(activeId);
@@ -886,6 +890,7 @@ class Game {
     const frame = tableFrame(current, this.#review.cursor, this.#review.branch);
     const previous = reset ? null : this.#model.frame?.base.archive;
     const archive = frame.base.archive;
+    if (!previous || previous.cursor !== archive.cursor || previous.branch !== archive.branch) this.#feedback();
     this.#model.publish(frame, this.shared ? this.#receivedAt : Date.now());
     if (params.banner?.step || params.reading?.step) params.syncNotes(archive.branch, this.rows);
     if (previous) this.#showNoteForNewMove(previous, archive);
@@ -893,7 +898,7 @@ class Game {
 
   #run(result: ActionResult): void {
     if (!result.ok) {
-      params.error(result.error ?? '这一步无法执行。');
+      if (!this.aiBlock && !this.live.error) params.notice(result.error ?? '无法执行此操作');
       return;
     }
     if (result.notice !== undefined) params.notice(result.notice);

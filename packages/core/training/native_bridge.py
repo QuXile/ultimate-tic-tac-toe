@@ -8,6 +8,7 @@ import subprocess
 import numpy as np
 
 from workspace import HERE, read
+from validation import SEARCH_BATCH
 
 REFERENCE = HERE / "selfplay-reference.mjs"
 
@@ -89,6 +90,8 @@ class Engine:
         from selfplay_gpu import Inference
         self.lib = native()
         self.gpu = Inference(capacity, data, roles)
+        if self.gpu.cuda and capacity > SEARCH_BATCH:
+            stack.callback(self.gpu.stream.synchronize)
         self.slots = np.empty(capacity, dtype=np.int32)
         self.result = np.empty((capacity*2, 85), dtype=np.int32)
         request = packet(data.rule)
@@ -118,25 +121,47 @@ class Engine:
 
     def search(self, indices, model, limit, cpuct, tactics, noise=0., refill=None, pause=None, mix=None):
         gpu = self.gpu
-        count, pending, steps = len(indices), 0, 0
-        self.slots[:count] = indices
-        while count:
-            pending = self.lib.search_batch(self.trees, self.slots.ctypes.data, count, pending, limit,
-                cpuct, tactics, noise, gpu.input.data_ptr(), gpu.output.data_ptr(),
-                self.result.ctypes.data, mix.sampling.ctypes.data if mix else None)
-            if pending < 0:
-                raise ValueError("搜索推理结果非有限")
-            if pending:
-                gpu.run(model, pending)
-            # 仍在搜索的排在前面。已选好走法的棋盘可以立刻落子并进入下一批。
-            used = pending
-            if refill:
-                for j in range(pending, count):
-                    slot = int(self.slots[j])
-                    if refill(slot, None):
-                        self.slots[used] = slot
-                        used += 1
-                steps += 1
-                if steps % 64 == 0 and pause.exists():
-                    break
-            count = used
+        size = len(indices)
+        split = size > SEARCH_BATCH
+        if size > len(self.slots) or (split and (not gpu.cuda or size > 2 * SEARCH_BATCH)):
+            raise ValueError("超出批容量")
+        self.slots[:size] = indices
+        # CPU 推进一批棋局时，另一批可在 GPU 上推理。每批只等待自己的完成事件。
+        chunks = []
+        counts = []
+        for offset in range(0, size, SEARCH_BATCH):
+            slots = self.slots[offset:min(size, offset + SEARCH_BATCH)]
+            ready = gpu.ready[len(chunks)] if split else None
+            chunks.append((slots, offset, gpu.input[offset:].data_ptr(), gpu.output[offset:].data_ptr(), ready))
+            counts.append(len(slots))
+        pending = [0] * len(chunks)
+        sampling = mix.sampling.ctypes.data if mix else None
+        steps = 0
+        while any(counts):
+            for i, (slots, offset, inputs, outputs, ready) in enumerate(chunks):
+                count = counts[i]
+                if not count:
+                    continue
+                if ready is not None and pending[i]:
+                    ready.synchronize()
+                n = self.lib.search_batch(self.trees, slots.ctypes.data, count, pending[i], limit,
+                    cpuct, tactics, noise, inputs, outputs, self.result.ctypes.data, sampling)
+                if n == -2:
+                    raise ValueError("批次大小或搜索次数超出本机引擎范围")
+                if n < 0:
+                    raise ValueError("搜索推理结果非有限")
+                if n:
+                    gpu.run(model, n, offset, ready)
+                pending[i] = n
+                if refill:
+                    for j in range(n, count):
+                        slot = int(slots[j])
+                        if refill(slot, None):
+                            slots[n] = slot
+                            n += 1
+                counts[i] = n
+            steps += 1
+            if refill and steps % 64 == 0 and pause.exists():
+                if split:
+                    gpu.stream.synchronize()
+                break

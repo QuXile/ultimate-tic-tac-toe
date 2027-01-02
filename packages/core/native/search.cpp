@@ -34,13 +34,20 @@ EXPORT(candidates) int candidates(int neuralSearch, int prior) {
   return neuralSearch && wins ? -rootMoves.count : rootMoves.count;
 }
 
-EXPORT(evaluate) int evaluate() {
-  grid.configure();
-  if (grid.small() && !grid.scoring) prepareSmall(false);
-  if (grid.lead) prepareLead();
-  general::Board board;
+template<class Board> static int evaluateLeaf() {
+  Board board;
   board.init();
-  return board.value();
+  return board.estimate();
+}
+
+EXPORT(evaluate) int evaluate() {
+  if (!request.valid() || !request.supportsMinimax(request.profile())) return -INF;
+  grid.configure();
+  switch (request.kernel(grid.profile)) {
+    case Standard: return evaluateLeaf<standard::Board>();
+    case Scoring: return evaluateLeaf<points::Board>();
+    default: return evaluateLeaf<leadCross::Board>();
+  }
 }
 
 EXPORT(neuralStart) int neuralStart(u32 seed, int path, double c, int limit) {

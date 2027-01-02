@@ -44,7 +44,7 @@ async function request<T>(body: object, signal?: AbortSignal, origin = ''): Prom
     body: JSON.stringify(body),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(10000),
   });
-  if (response.status === 404) throw new Rejected('联机版本不匹配，请刷新页面并确认双方使用相同版本。');
+  if (response.status === 404) throw new Rejected('联机版本不符，请刷新并核对版本。');
   const reply = await response.json() as { result: T; error?: string };
   if (reply.error) throw new Rejected(reply.error);
   return reply.result;
@@ -56,6 +56,11 @@ function message(error: unknown): string {
 
 const nicknameKey = STORAGE_PREFIX + 'name';
 const key = (code: string, origin: string): string => STORAGE_PREFIX + 'room:' + origin + ':' + code;
+
+// 收起面板不丢输入。换房时只沿用已保存的昵称，邀请链接不写入偏好。
+function roomForm(nickname = '', code = '') {
+  return { nickname, code, joining: joinOnly || !!code, keepAI: true, adapter: '', rename: null as string | null, filter: '' };
+}
 
 interface Events {
   receive(view: RoomView, previous: RoomView | null, restored: boolean): void;
@@ -72,8 +77,8 @@ export class RoomClient {
   https = $state(false);
   networkBusy = $state(false);
   panel = $state(false);
-  invite = $state('');
-  name = $state('');
+  form = $state(roomForm());
+  settingsExpanded = $state(false);
   page = $state<'members' | 'invite'>('members');
   notice = $state('');
   offline = $state(false);
@@ -83,7 +88,7 @@ export class RoomClient {
   readonly #events: Events;
   constructor(events: Events) {
     this.#events = events;
-    try { this.name = browserStorage.getItem(nicknameKey) ?? ''; } catch { /* 仅本次使用 */ }
+    try { this.form.nickname = browserStorage.getItem(nicknameKey) ?? ''; } catch { /* 仅本次使用 */ }
   }
 
   get id(): number { return this.ticket?.id ?? 0; }
@@ -103,8 +108,8 @@ export class RoomClient {
   get hintRestriction(): string | null { return this.hintBlock(false); }
 
   hintBlock(ai: boolean): string | null {
-    if (this.connecting || this.offline) return '正在连接房间，建议暂不可用';
-    if (this.hostAway) return '正在等待房主重连';
+    if (this.connecting || this.offline) return '正在连接房间';
+    if (this.hostAway) return '等待房主重连';
     if (this.view?.options.allowHints === false) {
       return this.host ? '请先在联机设置中允许落子建议' : '房主未开启落子建议';
     }
@@ -164,20 +169,20 @@ export class RoomClient {
     if (!holder) return;
     const self = holder.id === this.id;
     const run = () => {
-      if (this.view?.places[player] !== holder.id) return params.warn('座位已变化，请重新选择。');
+      if (this.view?.places[player] !== holder.id) return params.notice('座位已变化，请重新选择');
       void this.act({ action: 'stand', member: holder.id });
     };
     if (self && (this.view?.game.run !== 'playing' || this.view.game.outcome)) return run();
     params.ask({
       title: self ? '回到观战席？' : `将「${holder.name}」移至观战席？`,
-      message: '该座位将腾空。对局会暂停，棋盘和棋谱保留。',
+      message: '座位将腾空，对局暂停，棋谱保留。',
       confirmLabel: '确认离座', run,
     });
   }
 
   #remember(name: string): void {
-    this.name = name.trim();
-    try { browserStorage.setItem(nicknameKey, this.name); } catch { /* 仅本次使用 */ }
+    this.form.nickname = name.trim();
+    try { browserStorage.setItem(nicknameKey, this.form.nickname); } catch { /* 仅本次使用 */ }
   }
 
   open(): void {
@@ -187,19 +192,19 @@ export class RoomClient {
     const via = query.get('via');
     const input = via ? `http://${via}/?room=${code}` : code;
     const target = invitation(input);
-    this.invite = target ? input : '';
-    if (canShare && this.invite) {
+    this.form = roomForm(this.form.nickname, target ? input : '');
+    if (canShare && target) {
       try {
-        const raw = sessionStorage.getItem(key(code, target!.origin));
+        const raw = sessionStorage.getItem(key(code, target.origin));
         if (raw) {
           this.#restored = true;
-          this.origin = target!.origin;
+          this.origin = target.origin;
           this.#connect(JSON.parse(raw) as Ticket);
           return;
         }
-      } catch { this.notice = '无法恢复房间连接，请重新加入。'; }
+      } catch { this.notice = '重连失败，请重新加入。'; }
     }
-    if (this.invite) this.show();
+    if (target) this.show();
   }
 
   show(page: 'members' | 'invite' = 'members'): void {
@@ -217,7 +222,7 @@ export class RoomClient {
       const links = await request<LanLink[]>({ action: 'info' });
       if (!desktop || !this.panel) this.addresses = links;
     } catch {
-      this.notice = '无法获取邀请地址，请确认房间服务正在运行。';
+      this.notice = '无法获取邀请地址，请检查房间服务。';
     } finally { if (!desktop) this.networkBusy = false; }
   }
 
@@ -251,7 +256,7 @@ export class RoomClient {
       this.page = typeof input === 'string' ? 'members' : 'invite';
       history.replaceState(null, '', address(ticket.code, origin));
       try { sessionStorage.setItem(key(ticket.code, origin), JSON.stringify(ticket)); }
-      catch { this.notice = '当前浏览器无法记住房间，刷新后需要重新加入。'; }
+      catch { this.notice = '未能记住房间，刷新后需重新加入。'; }
       this.#connect(ticket);
     } catch (error) { this.notice = message(error); }
     finally { this.busy = false; }
@@ -273,7 +278,10 @@ export class RoomClient {
     this.view = view;
     if (!view.options.allowVoice && previous?.options.allowVoice) this.talk.endVoice('房主已关闭语音。');
     this.#events.receive(view, previous, this.#restored);
-    if (!previous) this.panel = !this.#restored;
+    if (!previous) {
+      this.form = roomForm(this.form.nickname);
+      this.panel = !this.#restored;
+    }
     this.#restored = false;
     return true;
   }
@@ -329,7 +337,7 @@ export class RoomClient {
     } catch (error) {
       if (this.ticket === ticket) {
         if (this.panel) this.notice = message(error);
-        else params.warn(message(error));
+        else params.notice(message(error));
       }
       return false;
     } finally { this.busy = false; }
@@ -367,7 +375,7 @@ export class RoomClient {
     this.talk.reset();
     this.view = null;
     this.panel = false;
-    this.invite = '';
+    this.form = roomForm(this.form.nickname);
     this.notice = '';
     this.offline = false;
     this.#events.depart(last, ticket.id === HOST, reason);

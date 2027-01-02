@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { advance, load } from './engine.mjs';
+import { advance, load, mctsMode } from './engine.mjs';
 
 const { GAMES = '20', AI = 'minimax', OPPONENT, ITERATIONS = '2000', DEPTH = '6', MS = '1000',
   LEVEL, OPPONENT_LEVEL = LEVEL, MODEL, OPPONENT_MODEL, NODES = '0', VISITS = '128',
@@ -14,7 +14,6 @@ const manual = { budget: BUDGET ?? (+MS ? 'both' : 'work'), iterations: +ITERATI
 // 各执一方的 Wasm 实例独立，避免两棵树互相覆盖。
 async function engine(path = '.', id, side) {
   const source = `export * as core from '@uttt/core'; export const side = ${side};`;
-  if (id === 'dual') return { ...await load(path, source), partner: await load(path, source + 'export const extra = true;') };
   if (id !== 'gnn') return load(path, source);
   const web = resolve(path, 'apps/web');
   const { define, modelDir } = await import(pathToFileURL(resolve(web, 'models/build.ts')));
@@ -30,40 +29,33 @@ async function player(api, rule, config, id, level, model, strategy) {
   if (!factory) throw Error('找不到 AI ' + id);
   const grade = level && core.levelSettings && core.AI_LEVELS.find((l, i) => l.label === level || i + 1 === +level);
   if (level && !grade) throw Error('找不到思考预设 ' + level);
+  const list = core.availableModels(config, api.models ?? []);
   let heads, predict;
   if (id === 'gnn') {
-    const list = core.availableModels(config, api.models);
     const pick = core.resolveModel(list, model);
     if (!pick && !PRESET) return;
     if (!pick) throw Error(core.modelIssue(model, list) + '，请检查 PRESET 与模型');
     ({ id: model, heads } = pick);
     predict = await api.predict(model, rule, config);
   }
-  const profile = core.searchProfile(rule.create(config));
   const defaults = grade || (predict && core.AI_LEVELS[1]);
-  const settings = defaults ? core.levelSettings(defaults, profile, heads) : {};
-  for (const { kind, key } of core.resourcesFor(id)) {
-    if (kind === 'gnn') continue;
-    const value = (key === 'minimaxStrategy' ? strategy?.split('/')[1] : strategy?.split('/')[0]) ?? 'auto';
-    const issue = core.strategyIssue(profile, kind, value);
-    if (issue && !PRESET && value === 'auto') {
+  const settings = defaults ? core.levelSettings(defaults, list.profile, heads) : {};
+  if (id === 'mcts') settings.strategy = mctsMode(strategy);
+  else if (strategy !== undefined) throw Error('只有 MCTS 可以指定搜索方式。');
+  if (id === 'minimax') {
+    const issue = core.seatIssue({ kind: 'ai', aiId: id, settings }, list);
+    if (issue && PRESET) throw Error(issue);
+    if (issue) {
       console.log(core.ruleName(config), '跳过', id, issue);
       return;
     }
-    if (issue) throw Error(issue);
-    settings[key] = core.resolveStrategy(profile, kind, value).id;
   }
   if (!grade) Object.assign(settings, manual);
   if (predict) settings.model = model;
-  const partner = api.partner?.gameRule;
   function create(rng, cache) {
-    const run = partner && (({ aiId, settings, state, player }) => {
-      const engine = aiId === 'mcts' ? rule : partner;
-      return engine.ais.find(a => a.id === aiId).create(settings, { cache }, rng).selectMove(state, player);
-    });
-    return factory.create(settings, { cache, run, loadModel: async () => predict }, rng);
+    return factory.create(settings, { cache, loadModel: async () => predict }, rng);
   }
-  return { name: [predict ? model : id, settings.strategy, settings.minimaxStrategy, grade?.label].filter(Boolean).join('/'), create };
+  return { name: [predict ? model : id, settings.strategy, grade?.label].filter(Boolean).join('/'), create };
 }
 
 const current = await engine('.', AI, 0);
@@ -118,4 +110,4 @@ for (const preset of current.BUILTIN_PRESETS) {
     '胜/负/和', results.join('/'), '得分率', score + '%',
     '每步毫秒', elapsed.map((t, i) => (t / moves[i]).toFixed(2)).join(' / '));
 }
-if (!matches) throw Error('没有双方都能使用的规则，请检查 PRESET、策略与模型设置。');
+if (!matches) throw Error('没有双方都能使用的规则，请检查 PRESET、搜索方式与模型。');

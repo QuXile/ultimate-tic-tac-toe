@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ratings } from './ratings.svelte';
-  import { checkSettings, describeSetting, seatIssue, resourcesFor, resolveAiSettings, type Player, type SettingDef, type Settings } from '@uttt/core';
+  import { checkSettings, describeSetting, seatIssue, searchPlan, resolveAiSettings, type Player, type SettingDef, type Settings } from '@uttt/core';
   import { game } from '../game.svelte';
   import { reveal } from '../motion';
   import CopySettings from './CopySettings.svelte';
@@ -13,6 +13,7 @@
   import InlineSetting from '../settings/InlineSetting.svelte';
   import SettingHelp from '../settings/SettingHelp.svelte';
   import PanelBody from '../PanelBody.svelte';
+  import SearchDetails from './SearchDetails.svelte';
   import AiChoice from './AiChoice.svelte';
   import SeatMembers from '../match/SeatMembers.svelte';
   import { prefs } from '../prefs.svelte';
@@ -28,48 +29,39 @@
   const values = $derived<Settings>(seat.kind === 'ai' ? seat.settings : {});
   const neural = $derived(factory && factory.id === 'gnn');
   const models = $derived(game.seatModels);
-  const resources = $derived(factory ? resourcesFor(factory.id) : []);
-  const method = $derived(factory && [factory.id, ...resources.map(f => values[f.key])].join(':'));
+  const family = $derived(factory && (factory.id === 'mcts' || factory.id === 'minimax') ? factory.id : null);
+  const method = $derived(neural ? 'gnn:' + values['model'] : factory && factory.id);
   const defaults = $derived.by(() => {
     if (!factory) return {};
-    const keys = Object.fromEntries(resources.map(f => [f.key, values[f.key] ?? 'auto']));
-    const base = resolveAiSettings(factory, { noteInfo: values['noteInfo'] ?? false, ...keys });
+    const base = resolveAiSettings(factory, {
+      noteInfo: values['noteInfo'] ?? false,
+      model: values['model'] ?? 'auto',
+    });
     return neural ? selectSeatModel(base, models, values['model']) : base;
   });
 
   const validate = (input: Settings) => checkSettings(defs, input);
   const valueOnly = $derived(neural && modelEntry(models, values['model'])?.heads === 'value');
-  const fields = $derived(defs.filter(def => !resources.some(f => f.key === def.key)
+  const fields = $derived(defs.filter(def => def.key !== 'model' && def.key !== 'strategy'
     && (!valueOnly || def.key !== 'mode')));
   const advanced = $derived(fields.filter(d => ['temperature', 'exploration'].includes(d.key)));
   const basic = $derived(fields.filter(d => !advanced.includes(d) && d.key !== 'noteInfo'));
   const logging = $derived(fields.find(d => d.key === 'noteInfo'));
-  const unavailable = $derived(seat.kind === 'ai' && seatIssue({ ...seat, settings: values }, models));
-  const choices = $derived([
-    { id: 'human', name: '人类' },
-    ...game.rule.ais.map(ai => ({ id: ai.id, name: game.seatLabel(target, ai.id), description: ai.description })),
-  ]);
   const { editable, disabled } = $derived(game.seatAccess);
-  const canEditParams = $derived(editable && !unavailable);
+  const showParams = $derived(!pending && !!factory && !seatIssue(seat, models));
   const builtin = $derived(aiPresets(defs, defaults, models.profile, !!valueOnly));
   const search = $derived(activeSettings(defs, values));
   const level = $derived(currentPreset(builtin, search));
   const parameterHelp = $derived.by(() => {
     const items: [string, string][] = [
-      ['思考预设', '内置四档按每步搜索量区分，耗时取决于设备和局面。调整后可另存预设。'],
-      ['恢复参数', '重置计算量和选点偏好，保留策略、模型和搜索记录开关。'],
+      ['思考预设', '四档按搜索量区分，耗时随设备和局面变化。'],
+      ['恢复参数', '保留模型与搜索记录开关。'],
     ];
-    if (valueOnly) {
-      items.push(['纯价值模型怎么选点', '模型只判断局势。首步之后，引擎先检查一步胜负，再按连线机会和对手可用的应手分配搜索次数。']);
-    } else if (neural && search['mode'] !== 'policy') {
-      items.push(['初级怎么选点', '双头模型本身已学到走法偏好。初级只访问 4 次，并提高温度，给次优走法更多机会。']);
+    if (family === 'mcts') {
+      items.push(['搜索树', '按节点上限估算，不含查表和预留空间。' + (game.shared ? '' : '耗时参考本机模拟速度。')]);
+    } else if (valueOnly) {
+      items.push(['纯价值模型', '模型只判断局势，引擎按成线机会和对手的应手分配搜索次数。']);
     }
-    if (factory && factory.id === 'dual') {
-      items.push(['混合决策', '两路并行，按对局进度随机采纳其中一路，越接近收官越倾向 Minimax。复制到评估时只用 MCTS。']);
-    }
-    items.push(['局面分析', '建议、胜率和评级共用分析结果，概率校准不影响棋手选点。']);
-    if (factory && !unavailable) items.push(['复制设置', '复制到另一席时也会复制记录搜索信息的开关。' + (factory.id === 'minimax'
-      ? '评估不支持 Minimax。' : '每步限时可复制到局面分析，每步用量可复制到公平性和首步热力图的逐手对弈。')]);
     return items;
   });
 
@@ -78,13 +70,13 @@
     for (const def of list) {
       if (def.visibleWhen?.(values) === false) continue;
       const note = def.key === 'budget'
-        ? '按时间自动时，AI 会在限时内尽量多搜。兼有限时和搜索量时，达到任一上限就停止。提前结束时仍会等待落子间隔。'
+        ? '按时间自动时，AI 会在限时内尽量多搜。同时限量时先到上限即停，仍遵守落子间隔。'
         : describeSetting(def, values);
       if (note) items.push([def.label, note]);
     }
     if (list === basic && 'budget' in search) {
-      items.push(['沿用上一步的分析', '同一棋手在原对局继续时，可以复用走过的分支。模拟和访问次数包含沿用的部分。']);
-      if ('depth' in search) items.push(['如何分配节点', '深搜时优先检查有希望的应手。需要严格按深度搜索时，选择固定搜索量并将节点上限设为 0。']);
+      if (family !== 'minimax') items.push(['搜索复用', '模拟和访问次数包含复用的部分。']);
+      if ('depth' in search) items.push(['如何分配节点', '只按深度搜索时，选固定搜索量并将节点上限设为 0。']);
     }
     if (list === advanced && 'exploration' in search)
       items.push(['探索与温度', '探索影响搜索时的尝试次数，温度影响最终选点时的随机性。']);
@@ -95,16 +87,16 @@
     return prefs.aiSeat(target, game.rule.ais.find(ai => ai.id === id)!);
   }
 
-  function choose(id: string, keys: Settings) {
+  function choose(id: string, key?: string) {
     if (id === 'human') return game.setSeat(target, { kind: 'human' });
     const next = seat.kind === 'ai' && seat.aiId === id ? seat : saved(id);
-    const settings = id === 'gnn' ? selectSeatModel(next.settings, models, keys['model']) : { ...next.settings, ...keys };
+    const settings = id === 'gnn' ? selectSeatModel(next.settings, models, key) : next.settings;
     if (seat === next && settingsEqual(settings, next.settings)) return;
     game.setSeat(target, { ...next, settings });
   }
 
   function commit(changes: Settings) {
-    if (seat.kind !== 'ai' || !canEditParams || disabled) return;
+    if (seat.kind !== 'ai' || !showParams || disabled) return;
     const next = validate({ ...values, ...changes });
     if (next.ok && !settingsEqual(values, next.values)) return game.setSeat(target, { ...seat, settings: next.values });
   }
@@ -120,13 +112,12 @@
     <div class="section-head">
       <h3 class="block-title"><Icon name="person" size={18}/>落子方式</h3>
       <SettingHelp title="落子方式" items={[
-        ['MCTS 和 Minimax', 'MCTS 模拟后续对局，Minimax 逐层考虑对方的最佳应对。混合决策同时运行两者。'],
-        ['神经网络', '纯价值模型配合搜索选点。双头模型还会给出走法偏好，可以直接选点。'],
-        ['对局中更换棋手', '人类和 AI 之间切换时暂停对局，保留棋谱。改动 AI 参数会重启当前搜索。'],
+        ['MCTS 和 Minimax', 'MCTS 模拟后续对局，Minimax 逐层考虑对方的最佳应对。'],
+        ['神经网络', '纯价值模型需引导搜索，双头模型还可直接选点。'],
+        ['对局中更换棋手', '切换人类和 AI 时暂停对局，保留棋谱。'],
         ['计算位置', '私人对战在本机计算，联机棋手由房间服务器计算。'],
-        ...logging ? [[logging.label, describeSetting(logging, values)] as const] : [],
+        ...showParams && logging ? [[logging.label, describeSetting(logging, values)] as const] : [],
       ]}/>
-      <SwapSeats/>
     </div>
     {#if !editable}
       <div class="section-head">
@@ -134,48 +125,38 @@
         <SettingAccess locked label={game.room.guest ? '仅房主可修改' : game.speculating ? '退出推演后可修改' : '回到实战末尾后可修改'}/>
       </div>
     {/if}
-    <AiChoice label={playerName(target) + '由谁落子'}
-      role={playerName(target)} {choices} active={factory ? factory.id : 'human'}
+    <AiChoice label={playerName(target) + '算法'} lastAi={() => prefs.lastAi(target)}
+      role={playerName(target)} choices={game.rule.ais} active={factory ? factory.id : 'human'}
       {models} config={game.config} remote={game.shared} reading={!editable} {disabled} bind:pending
-      read={(id, field) => (factory && id === factory.id ? values : saved(id).settings)[field.key]}
-      onselect={choose}/>
-    {#if !pending && factory}
-      {#if logging}
-        <InlineSetting field={logging} {values} icon="note" reading={!canEditParams} {disabled}
-          onchange={noteInfo => commit({ noteInfo })}/>
-      {/if}
-      {#if valueOnly && values['mode'] === 'policy' && !models.unsupported.some(m => m.id === values['model'])}
-        <div class="section-head">
-          <span class="tone-error">{unavailable}</span>
-          {#if editable}<button {disabled} onclick={() => choose('gnn', { model: values['model']! })}>改用引导搜索</button>{/if}
-        </div>
-      {/if}
-    {:else if !pending && game.room.host && game.room.occupant(target) && editable}
+      readModel={() => (neural ? values : saved('gnn').settings)['model']}
+      policyBlocked={valueOnly && values['mode'] === 'policy'} onselect={choose}/>
+    {#if showParams && logging}
+      <InlineSetting field={logging} {values} icon="note" reading={!editable} {disabled}
+        onchange={noteInfo => commit({ noteInfo })}/>
+    {:else if !pending && !factory && game.room.host && game.room.occupant(target) && editable}
       <p class="section-note">切换到 AI 后，当前棋手会回到观战席，对局暂停。</p>
-    {:else if !pending && editable && game.projection.run === 'playing'}
+    {:else if !pending && !factory && editable && game.projection.run === 'playing'}
       <p class="section-note">切换到 AI 将暂停对局。</p>
     {/if}
   </section>
   {#if game.shared && !game.reviewing && !game.speculating}
     <SeatMembers player={target} {seat}/>
   {/if}
-  {#if !pending && factory && (basic.length || advanced.length)}
+  {#if showParams && factory && (basic.length || advanced.length)}
     {#key method}
       <section class="block" in:reveal>
         <div class="section-head">
           <h3 class="block-title">思考参数</h3>
           <SettingHelp title="思考参数" items={parameterHelp}/>
-          {#if canEditParams}
+          {#if editable}
             {#if game.shared}<SettingAccess label="全房间"/>{/if}
             <button class="minor" title="恢复 {factory.name} 的默认参数" disabled={disabled || settingsEqual(defaults, values)}
               onclick={() => commit(defaults)}>
               <Icon name="reset" size={14}/>恢复参数
             </button>
-          {:else if unavailable}
-            <SettingAccess locked label={neural ? '模型不可用 · 只读' : editable ? '请先选择策略' : '策略不可用 · 只读'}/>
           {/if}
         </div>
-        {#if canEditParams}
+        {#if editable}
           <PresetPicker group={'ai:' + factory.id} label="思考预设" {builtin} draft={search}
             accepts={valueOnly ? settings => settings['mode'] !== 'policy' : undefined}
             {disabled} describe={describeAi} onapply={commit}/>
@@ -187,7 +168,7 @@
         {/if}
         {#snippet edit(group: string, list: SettingDef[])}
           {#if list.some(def => def.visibleWhen?.(values) !== false)}
-            <SettingsForm {group} defs={list} {values} {defaults} reading={!canEditParams} {disabled} {validate}
+            <SettingsForm {group} defs={list} {values} {defaults} reading={!editable} {disabled} {validate}
               onapply={commit} extraFor={mctsExtra}
               icons={{ mode: 'hint', budget: 'adjust', timeLimitMs: 'clock', iterations: 'chart', visits: 'chart',
                 depth: 'search', nodeLimit: 'branch', exploration: 'trial', temperature: 'adjust' }}>
@@ -196,11 +177,29 @@
           {/if}
         {/snippet}
         {@render edit('计算量', basic)}
-        {#key values['mode']}
-          {@render edit('选点偏好', advanced)}
-        {/key}
+        {#if family}
+          <SearchDetails plan={searchPlan(models.profile, family, values['strategy'])}
+            onmode={family === 'mcts' ? strategy => commit({ strategy }) : undefined}
+            reading={!editable} {disabled}>
+            {@render edit('选点偏好', advanced)}
+          </SearchDetails>
+        {:else}
+          {#key values['mode']}{@render edit('选点偏好', advanced)}{/key}
+        {/if}
       </section>
     {/key}
   {/if}
 </PanelBody>
-{#if !pending && factory}<CopySettings source={target}/>{/if}
+{#if (!game.shared || game.room.mayPropose) || (showParams && editable)}
+  <footer>
+    <SwapSeats/>
+    {#if showParams && editable}<CopySettings source={target}/>{/if}
+  </footer>
+{/if}
+
+<style>
+  footer {
+    display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 11px var(--panel-x); border-top: 1px solid var(--line);
+  }
+</style>

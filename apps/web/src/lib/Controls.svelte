@@ -5,8 +5,7 @@
   import AnalysisSignal from './ai/AnalysisSignal.svelte';
   import Icon from './Icon.svelte';
   let { compact = false } = $props();
-  // 棋手与评估编辑页都属于设置。入口只决定返回位置。
-  const active = $derived(params.aiEditor === null ? params.panel : 'settings');
+  const active = $derived(params.panel);
   const tabs = [
     { id: 'none', label: '对局', icon: 'board' },
     { id: 'analysis', label: '分析', icon: 'rating' },
@@ -63,14 +62,14 @@
   @media (max-height: 740px) { button { height: 42px; } }
   @media (max-width: 540px) {
     .compact { position: absolute; inset: auto 0 0; padding: 0 6px; border-top: 1px solid var(--line); }
-    .compact button { width: auto; height: 39px; gap: 5px; font-size: 13px; border-radius: 0; }
+    .compact button { width: auto; height: 39px; gap: 5px; font-size: var(--fs-sm); border-radius: 0; }
     .compact .active { background: transparent; }
     .compact::after { display: block; bottom: 0; }
     .compact button span { display: inline; }
     .compact i { right: 3%; }
   }
   @media (max-width: 340px) { .compact button { gap: 3px; } }
-  @media (min-width: 741px) and (max-width: 880px) { button { gap: 4px; font-size: 13px; } }
+  @media (min-width: 741px) and (max-width: 880px) { button { gap: 4px; font-size: var(--fs-sm); } }
   @media (min-width: 741px) and (min-height: 561px) and (max-height: 650px) {
     button { height: 38px; }
   }

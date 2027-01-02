@@ -3,7 +3,6 @@
   import { game } from '../game.svelte';
   import { Menu } from '../menu.svelte';
   import Icon from '../Icon.svelte';
-  let { compact = false }: { compact?: boolean } = $props();
   const branches = $derived(game.archive.branches);
   const fork = $derived(game.forkDecision);
   const menu = new Menu({
@@ -13,8 +12,8 @@
   });
 </script>
 
-<svelte:window onclick={menu.outside} onfocusin={menu.outside} onresize={menu.place} />
-<div class={['branch', { compact }]} bind:this={menu.root}>
+<svelte:window onclick={menu.outside} onfocusin={menu.outside}/>
+<div class="branch" bind:this={menu.root}>
   <button class="trigger num" aria-haspopup="menu" aria-expanded={menu.open} title="查看分支 · {game.branchName}" aria-label="分支 {game.branchName}"
     bind:this={menu.trigger} onclick={() => void menu.toggle()} onkeydown={menu.onKeydown}>
     <Icon name="branch" size={15}/>
@@ -22,7 +21,7 @@
     <Icon name="down" size={14}/>
   </button>
   {#if menu.open}
-    <div class="menu scroll-y" role="menu" tabindex="-1" aria-label="分支列表" bind:this={menu.panel} onkeydown={menu.onKeydown}>
+    <div class="menu scroll-y" role="menu" tabindex="-1" aria-label="分支列表" {@attach menu.attach} onkeydown={menu.onKeydown}>
       <div class={['scroll-y', { manage: !game.room.guest && branches.length > 1 }]}>
         {#each branches as branch, index (branch.name)}
           {const current = $derived(branch.name === game.branchName)}
@@ -38,7 +37,7 @@
               {const label = $derived(trial ? '继续推演' : '切为实战')}
               <button class={['resume', { trial }]}
                 aria-label="{label} · 分支 {branch.name}" disabled={typeof action === 'string'}
-                title={typeof action === 'string' ? action : action.voters.length ? '申请切到这条分支的最后一步，需相关成员同意' : '切到这条分支的最后一步'}
+                title={typeof action === 'string' ? action : action.voters.length ? '切至分支末尾，需相关成员同意' : '切至分支末尾'}
                 onclick={event => {
                   event.stopPropagation();
                   void menu.close();
@@ -62,15 +61,15 @@
           </div>
         {/each}
       </div>
-      {#if game.shared || branches.length > 1}
-        <p class="hint"><Icon name="eye" size={14}/>{!game.room.mayPropose ? '观战中，可自由回看各分支'
-          : game.liveTrial ? '推演中，仅可回看其他分支'
-          : game.room.guest && !game.room.view?.options.allowBranches ? '房主已关闭申请，可自由回看'
+      {#if branches.length > 1}
+        <p class="hint"><Icon name="eye" size={14}/>{!game.room.mayPropose ? '观战时仅可回看'
+          : game.liveTrial ? '推演时其他分支仅可回看'
+          : game.room.guest && !game.room.view?.options.allowBranches ? '房主已关闭分支申请'
           : '点名称回看，不改变实战'}</p>
       {/if}
       {#if game.room.mayPropose}
         <button class="new" disabled={typeof fork === 'string'}
-          title={typeof fork === 'string' ? fork : game.shared ? '保留原分支，全房间从这一步改走新分支' : '从当前这一步开始新分支'}
+          title={typeof fork === 'string' ? fork : game.shared ? '保留原分支，全房间从这一步改走新分支' : '保留原分支'}
           onclick={() => { game.newBranch(); void menu.close(); }}>
           <Icon name="plus" size={16}/>{game.room.opponent ? '申请从' : '在'}第 {game.track.cursor} 步新建分支
         </button>
@@ -80,7 +79,7 @@
 </div>
 
 <style>
-  .branch { position: relative; min-width: 0; }
+  .branch { position: relative; flex: none; max-width: min(112px, 32%); }
   .prefix { margin-right: .25em; }
   button { display: flex; align-items: center; gap: 6px; border: 0; background: none; }
   .trigger { max-width: 100%; padding: 0 8px; height: 32px; color: var(--fg-2); background: var(--surface-2); }
@@ -88,15 +87,15 @@
     background: var(--accent-soft); color: var(--accent-strong);
   }
   .menu {
-    display: flex; flex-direction: column; max-height: var(--room, 300px); scroll-margin-block: 10px;
-    position: absolute; top: calc(100% + 5px); left: -48px; z-index: 4; width: min(272px, 100vw - 64px);
+    display: flex; flex-direction: column; scroll-margin-block: 10px;
+    position: absolute; z-index: 4; width: min(272px, 100vw - 64px);
     border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow-2); border-radius: var(--r-md);
   }
   .menu, .menu > div { scrollbar-gutter: auto; }
   .menu > div { min-height: 44px; max-height: min(212px, 28vh); padding: 4px; }
   .menu > :is(.hint, .new) { flex-shrink: 0; }
-  .hint { margin: 0; padding: 5px 12px 9px; display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: 12px; }
-  .live, .resume { justify-content: center; display: flex; align-items: center; font-size: 12px; width: 60px; padding: 0; white-space: nowrap; flex: none; height: 28px; color: var(--accent-strong); }
+  .hint { margin: 0; padding: 5px 12px 9px; display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--fs-xs); }
+  .live, .resume { justify-content: center; display: flex; align-items: center; font-size: var(--fs-xs); width: 60px; padding: 0; white-space: nowrap; flex: none; height: 28px; color: var(--accent-strong); }
   .live { font-weight: 600; }
   .resume { border: 1px solid var(--line); background: var(--surface); }
   .resume:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
@@ -114,24 +113,8 @@
   .del:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
   .new { border-radius: 0; outline-offset: -2px; padding: 10px 12px; border-top: 1px solid var(--line); color: var(--accent-strong); width: 100%; }
   .new:hover:not(:disabled) { background: var(--accent-soft); }
-  @media (max-width: 380px) {
+  @container log-head (width < 376px) {
     .trigger { padding-inline: 5px; gap: 4px; }
     .trigger :global(svg:first-child) { display: none; }
-  }
-  @container log-head (max-width: 520px) {
-    .compact .trigger { max-width: 72px; padding-inline: 6px; gap: 3px; }
-    .compact .prefix { display: none; }
-  }
-  @container log-head (max-width: 420px) {
-    .compact .trigger { max-width: 51px; }
-    .compact .trigger :global(svg:first-child) { display: none; }
-    .compact .menu { left: -30px; }
-  }
-  @container log-head (max-width: 365px) {
-    .compact .menu { left: 0; }
-  }
-  @container log-head (max-width: 324px) {
-    .compact .trigger { width: 30px; padding-inline: 4px; justify-content: center; }
-    .compact .trigger :global(svg) { display: none; }
   }
 </style>

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { describeSetting, gameRule as rule, GOALS, ownershipBan, ruleName, type SettingDef, type Settings, type SettingValue } from '@uttt/core';
+  import {
+    describeSetting, gameRule as rule, GOALS, openingMasks, ownershipBan, resolveGrid, ruleName,
+    type SettingDef, type Settings, type SettingValue,
+  } from '@uttt/core';
   import { editRules } from './edit';
   import WinConditions from './WinConditions.svelte';
   import { game } from '../game.svelte';
@@ -8,9 +11,9 @@
   import { prefs } from '../prefs.svelte';
   import { params } from '../params.svelte';
   import { reveal } from '../motion';
-  import FairnessMeter from './FairnessMeter.svelte';
+  import OpeningAnalysis from './OpeningAnalysis.svelte';
+  import { sentence } from '../uiText';
   import Icon from '../Icon.svelte';
-  import OpeningField from './OpeningField.svelte';
   import RulePresets from './RulePresets.svelte';
   import RoutingField from './RoutingField.svelte';
   import InlineSetting from '../settings/InlineSetting.svelte';
@@ -23,6 +26,13 @@
   let body = $state<HTMLDivElement>();
   const reading = $derived(game.room.guest || (params.inspectRules && pending));
   const draft = $derived<Settings>(reading ? game.config.settings : prefs.settings);
+  const grid = $derived.by(() => {
+    try { return resolveGrid(draft); } catch { return null; }
+  });
+  const masks = $derived.by(() => {
+    if (!grid) return null;
+    try { return openingMasks(grid, draft); } catch { return null; }
+  });
   const fieldErrors = $derived<Readonly<Record<string, string>>>(reading ? {} : validation.fieldErrors);
   const ruleError = $derived(reading || Object.keys(fieldErrors).length > 0 ? null : validation.error);
   const invalid = $derived(!reading && validation.error !== null);
@@ -69,6 +79,23 @@
     const edit = editRules(draft, values);
     adjustment = edit.adjusted.length ? edit : null;
     prefs.useConfig(edit.next);
+    game.syncIdleDraft();
+  }
+
+  let lastOpening = $state.raw<{ before: Settings; next: Settings }>();
+  function editOpening(values: Settings) {
+    if (reading || !grid) return;
+    const before = draft;
+    change(values);
+    lastOpening = { before, next: prefs.settings };
+  }
+
+  function undoOpening() {
+    if (reading || lastOpening?.next !== draft) return;
+    const { before } = lastOpening;
+    lastOpening = undefined;
+    params.ruleTools.cursor = undefined;
+    prefs.useConfig(before);
     game.syncIdleDraft();
   }
 
@@ -131,7 +158,6 @@
 
 <SidePanel panel="rules" bind:body title={reading ? '本局规则' : '规则'}>
   <section class="block choice">
-    <FairnessMeter />
     <RulePresets {reading} {draft} {invalid} {live} onapply={values => {
       separate = false;
       params.ruleTools.cursor = undefined;
@@ -140,14 +166,18 @@
     }}/>
   </section>
 
+  <OpeningAnalysis {grid} {masks} {reading} settings={draft} pending={pending && !reading}
+    error={fieldErrors['firstBoards'] ?? fieldErrors['firstCells']} onchange={editOpening}
+    undo={lastOpening?.next === draft ? undoOpening : undefined}/>
+
   <section class="block board-size">
     <div class="section-head">
       <h3 class="block-title"><Icon name="board" size={18}/>棋盘与连线</h3>
       <SettingHelp title="棋盘与连线" items={[
-        ['棋盘和宫的行列数相同', `当前有 ${cols} 列、${rows} 行，共 ${cols * rows} 宫。每宫 ${cols * rows} 格，整盘共 ${(cols * rows) ** 2} 格。`],
-        ['连子长度', `横向、纵向或斜向连成一线所需的棋子数。选「自动」时取行列数中较小的一个，当前为 ${Math.min(cols, rows)}。`],
-        ['三种连线', '宫内连线决定归属和落子限制。宫间连线必须跨过宫界。全盘连宫只看宫的归属。后两项可以独立设置长度。'],
-        ['调整尺寸后', '自定义的首步限制和落子映射可能不再适用。请按新尺寸重新选格和指定目标宫，或恢复原尺寸。'],
+        ['尺寸', '棋盘与宫的行列数相同。'],
+        ['连子长度', `横、竖、斜方向均可连线。「自动」取行列数的较小值（${Math.min(cols, rows)}）。`],
+        ['三种连线', '宫内连线影响归属和禁落。宫间连线跨宫界。全盘连宫按宫的归属判断。'],
+        ['调整尺寸后', '若首步限制或落子映射失效，请重新设置或恢复原尺寸。'],
       ]}/>
       <span class="tone-note num">{cols * rows} 宫 · {(cols * rows) ** 2} 格</span>
     </div>
@@ -160,16 +190,10 @@
     <div class="section-head">
       <h3 class="block-title"><Icon name="route" size={18}/>落子规则</h3>
       <SettingHelp title="落子规则" items={[
-        ['首步限制', '先选宫，再选格。九宫棋盘选「四角宫」和「中央格」，共有 4 个起点。限制仅对首步生效，不改变 AI 适用范围。'],
-        ['位置范围', '中央取最靠近中心的位置。外圈包括四角，边位去掉四角。2 × 2 只有角，边位也取整圈。'],
-        ['逐宫自定义', '点击「编辑」可以给不同宫指定不同的格子。对称编辑会同时改变所有对称位置。'],
-        ['首步热力图', '热力图比较所有起点，包括受限格。「最接近均衡」列出双方机会最接近的起点。'],
-        ['落子映射', '落子的格号决定对方下一手的目标宫。九宫棋盘落在第 1 格，同号指引会送到第 1 宫，中心对称会送到第 9 宫。'],
+        ['落子映射', '按落子的格号指定对方下一手的目标宫。'],
       ]}/>
     </div>
     <div class="field-list">
-      <OpeningField settings={draft} error={fieldErrors['firstBoards'] ?? fieldErrors['firstCells']} {reading}
-        onchange={change}/>
       <RoutingField settings={draft} error={fieldErrors['routing']} {reading}
         onchange={routing => change({ routing })}/>
     </div>
@@ -179,9 +203,9 @@
       <h3 class="block-title"><Icon name="ban" size={18}/>归属与禁落</h3>
       <SettingHelp title="归属与禁落" items={[
         ...access.map(def => [def.label, describeSetting(def, draft)] as const),
-        ['分别设置禁落', '按各方视角判断，自由选宫也受限制。关闭时双方都采用先手的条件。'],
-        ['归属与落子', '宫中央的大棋子表示归属。只有宫内连线影响归属和落子权限。不判归属会停用依赖归属的禁落、计分和胜负条件。'],
-        ['棋盘标记', '实线框标出当前落子宫。斜纹和右下角减号表示哪方不得落子，轮到另一方时只保留角标。灰色禁止符号表示双方都不能下。'],
+        ['分别设置禁落', '自由选宫也受限制。关闭后双方沿用先手条件。'],
+        ['归属与落子', '宫内水印表示归属。不判归属会停用相关禁落、计分和胜负条件。'],
+        ['棋盘标记', '右下角标明禁落方，灰色禁止符号表示双方禁落。在「设置 → 常规」选择空格斜线或逐格图标。'],
       ]}/>
       {#if !reading}
         <label class="split" title={split ? '关闭后双方都采用先手的条件' : '分别设置先手和后手的条件'}>
@@ -197,17 +221,17 @@
     <div class="section-head">
       <h3 class="block-title"><Icon name="trophy" size={18}/>计分与胜负</h3>
       <SettingHelp title="计分与胜负" items={[
-        ['宫间连线与全盘连宫', '宫间连线由跨过宫界的连续棋子组成。全盘连宫由归属同一方的宫连成。长度只在对应的计分或胜负条件启用后生效。'],
-        ['计分方式', '总分按当前棋盘上的数量和各项分值相乘后相加。单独比较某类线数时，只看条数。'],
-        ['即时获胜', '每次落子后先检查。满足任意一项即胜，即使这手也触发了终局判定。'],
-        ['终局判定', '如果无人即时获胜，达到结算条件时再按顺序比较。例如全盘连宫即胜，无人连成时比总分，同分再比宫数。'],
+        ['宫间连线与全盘连宫', '长度只在对应的计分或胜负条件启用后生效。'],
+        ['计分方式', '总分为各项数量乘分值后相加。单独比较线数时只看条数。'],
+        ['即时获胜', '每手落子后优先检查，满足任一项即胜。'],
+        ['终局判定', '无人即时获胜时，终局按顺序比较，平局再比下一项。'],
       ]}/>
     </div>
     <div class={['sizes lines', { single: !owns }]}>
       {@render fields(lengths, 'stacked')}
     </div>
     <WinConditions bind:this={conditions} settings={draft} {reading} {missingGoal} errors={fieldErrors} onchange={change} {showOwnership}/>
-    {#if ruleError && !missingGoal}<p class="tone-error" tabindex="-1" role="alert">{ruleError}</p>{/if}
+    {#if ruleError && !missingGoal}<p class="tone-error" tabindex="-1" role="alert">{sentence(ruleError)}</p>{/if}
   </section>
 
   {#snippet actions()}
@@ -237,7 +261,7 @@
         </div>
         {#if live && pending && !reading}
           <button onclick={restoreLive}><Icon name="reset" size={15}/>恢复本局规则</button>
-          <button class="primary" disabled={invalid || game.room.locked} onclick={() => game.applyDraftAndReset()}>应用并重置棋盘</button>
+          <button class="accent" disabled={invalid || game.room.locked} onclick={() => game.applyDraftAndReset()}>应用并重置棋盘</button>
         {/if}
       </footer>
     {/if}
@@ -267,7 +291,7 @@
   }
   @container (max-width: 360px) {
     .sizes { gap: 6px; }
-    .page-actions button { font-size: 12px; }
+    .page-actions button { font-size: var(--fs-xs); }
     .page-actions > button :global(svg) { display: none; }
   }
 </style>

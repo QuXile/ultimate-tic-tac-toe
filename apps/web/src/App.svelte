@@ -23,7 +23,6 @@
 
   ratings.connect();
   const compact = new MediaQuery('(max-width: 740px), (max-aspect-ratio: 1/1), (max-height: 560px)');
-  const narrow = new MediaQuery('(max-width: 450px)');
   const room = game.room;
   const hosting = $derived(desktop && room.addresses.length > 0);
   const place = $derived(hosting ? '局域网已开启' : '私人对战');
@@ -37,7 +36,7 @@
   const analyzing = $derived(params.analyzing);
   const started = $derived(!game.notStarted);
   let guide = $state(game.notStarted);
-  $effect.pre(() => { if (started) guide = false; });
+  $effect.pre(() => { if (started || analyzing) guide = false; });
   const talk = room.talk;
   const chatOpen = $derived(!!room.view && talk.open && !panelOpen && !analyzing);
   const micLabel = $derived(talk.micFull ? '麦位已满' : talk.voice?.mic === 'on' ? '关闭麦克风' : talk.voice?.mic === 'asking' ? '取消开麦' : '打开麦克风');
@@ -60,6 +59,14 @@
     talk.open = !chatOpen;
     if (talk.open) params.closePanel();
     else chatButton?.focus({ preventScroll: true });
+  }
+
+  function toggleRoom(page: 'members' | 'invite') {
+    if (room.connecting) return;
+    if (room.panel && (!room.ticket || room.page === page)) {
+      room.panel = false;
+      room.notice = '';
+    } else room.show(page);
   }
 
   let themeReady = false;
@@ -98,14 +105,13 @@
           <img width="36" height="36" alt="" src="./favicon.svg"/>
           <span>终极井字棋<small>ULTIMATE TIC-TAC-TOE</small></span>
         </h1>
+        <Banner />
         {#if proposal}
           <div class={['proposal', { folded: foldedRequest === proposal.expires }]} role="status">
             {#key proposal.id}<RoomRequest request={proposal}/>{/key}
             <button class="fold" aria-label="收起请求" title="收起后可在观战席处理"
               onclick={() => foldedRequest = proposal.expires}><Icon name="down" size={17}/></button>
           </div>
-        {:else if !narrow.current}
-          <Banner />
         {/if}
         {#if compact.current}<Controls compact />{/if}
         <button class="theme" title={prefs.dark ? '切换到浅色' : '切换到深色'} aria-label="深色模式"
@@ -135,14 +141,15 @@
           {/if}
           {#if room.ticket}
             <button class="watchers" title="查看棋手、观战席和请求" aria-label="观战席 · {room.watchers.length} 人"
-              aria-haspopup="dialog" aria-expanded={room.panel && room.page === 'members'} onclick={() => room.show()}>
+              aria-haspopup="dialog" aria-controls="room-panel" aria-expanded={room.panel && room.page === 'members'}
+              onclick={() => toggleRoom('members')}>
               <Icon name="eye" size={18}/><span>观战席</span><b class="num">{room.watchers.length}</b>
             </button>
           {/if}
-          <button class={['invite', { room: !!room.ticket }]} aria-haspopup="dialog"
+          <button class={['invite', { room: !!room.ticket }]} aria-haspopup="dialog" aria-controls="room-panel" data-panel-anchor
             title={room.ticket ? connection + ' · 房间与邀请' : hosting ? '管理局域网与邀请' : canShare ? '邀请或加入房间' : '查看联机方法'}
             aria-label={room.ticket ? `房间与邀请 · ${role} · ${room.ticket.code}` : `${place} · ${enterLabel}`}
-            aria-expanded={room.panel && (!room.ticket || room.page === 'invite')} onclick={() => room.show('invite')}>
+            aria-expanded={room.panel && (!room.ticket || room.page === 'invite')} onclick={() => toggleRoom('invite')}>
             {#if room.view && !room.view.open}<Icon name="lock" size={14}/>{/if}
             <i class={{ offline: room.offline || room.hostAway, waiting: room.waiting }}></i>
             <span class="state">{room.ticket ? connection : place}</span>
@@ -157,9 +164,6 @@
         </div>
       </div>
     </header>
-    {#if narrow.current && !proposal}
-      <div class={['notice', { caption: panelOpen && !analyzing && params.aiEditor === null }]}><Banner /></div>
-    {/if}
     <main class="stage">
       <BoardStage covered={compact.current && panelOpen} />
       <aside class="side-col" aria-label="对局工作区">
@@ -168,7 +172,9 @@
           <div class={['panels', { analyzing, chatting: chatOpen && !compact.current }]} inert={panelOpen}>
             {#if analyzing}
               <div class="analysis-page" bind:this={analysisPage}>
-                {#await import('./lib/match/RatingPanel.svelte') then { default: RatingPanel }}
+                {#await import('./lib/match/RatingPanel.svelte')}
+                  <div class="loading" role="status">正在加载分析…</div>
+                {:then { default: RatingPanel }}
                   <RatingPanel/>
                 {:catch error}
                   <PanelError name="着法分析" {error}/>
@@ -186,13 +192,7 @@
               {/await}
             {/if}
           </div>
-          {#if params.aiEditor !== null}
-            {#await import('./lib/ai/AiSettings.svelte') then { default: AiSettings }}
-              <AiSettings target={params.aiEditor}/>
-            {:catch error}
-              <PanelError name="棋手与评估设置" {error} dismiss={() => params.back()}/>
-            {/await}
-          {:else if params.panel === 'rules'}
+          {#if params.panel === 'rules'}
             {#await import('./lib/rules/RulesPanel.svelte') then { default: RulesPanel }}
               <RulesPanel />
             {:catch error}
@@ -231,7 +231,7 @@
   .bar, .stage { margin-inline: auto; padding-inline: clamp(20px, 3.2vw, 56px); }
   .bar, h1, .bar button { display: flex; align-items: center; }
   .bar { width: min(100%,1512px); height: 100%; gap: 14px; }
-  h1 { margin: 0 auto 0 0; gap: 10px; font-size: 18px; font-weight: 720; letter-spacing: .03em; line-height: 1.2; white-space: nowrap; }
+  h1 { margin: 0; gap: 10px; font-size: 18px; font-weight: 720; letter-spacing: .03em; line-height: 1.2; white-space: nowrap; }
   small { display: block; font-size: 9px; margin-top: 3px; letter-spacing: .095em; color: var(--fg-3); font-weight: 650; }
   i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); transition: background-color var(--dur); }
   i.waiting { background: var(--warn); }
@@ -244,10 +244,10 @@
   .bar .invite:hover:not(:disabled), .bar .invite[aria-expanded=true] { background: var(--accent-soft); border-color: var(--accent); }
   .invite b { font-weight: 650; }
   .mine { width: 18px; height: 18px; display: flex; }
-  .state { font-size: 13px; font-weight: 450; padding-right: 10px; border-right: 1px solid var(--line-strong); color: var(--fg-2); }
+  .state { font-size: var(--fs-sm); font-weight: 450; padding-right: 10px; border-right: 1px solid var(--line-strong); color: var(--fg-2); }
   .room b { letter-spacing: .06em; }
   .room-tools { display: flex; align-items: center; gap: 5px; flex: none; }
-  .bar :is(.watchers,.chat-link,.quick-mic) { position: relative; color: var(--fg-2); padding-inline: 9px; font-size: 13px; }
+  .bar :is(.watchers,.chat-link,.quick-mic) { position: relative; color: var(--fg-2); padding-inline: 9px; font-size: var(--fs-sm); }
   .watchers b { color: var(--accent-strong); min-width: 1ch; }
   .bar :is(.watchers,.chat-link,.quick-mic):hover, .bar .chat-link[aria-expanded=true], .bar .quick-mic {
     color: var(--accent-strong); background: var(--accent-soft);
@@ -260,17 +260,8 @@
     font-size: 10px; min-width: 15px; line-height: 15px; top: -3px;
   }
   .chatting :global(.log) { display: none; }
-  .proposal { min-width: 0; margin-right: auto; max-width: 480px; }
+  .proposal { min-width: 0; max-width: 480px; }
   .bar .fold { display: none; }
-  .notice {
-    position: fixed; z-index: var(--z-toast); top: calc(var(--topbar-h) + 6px);
-    left: 12px; right: 12px; pointer-events: none;
-  }
-  .notice :global(.banner) { pointer-events: auto; box-shadow: var(--shadow-2); border: 1px solid var(--line); }
-  .notice.caption { left: 58px; right: 58px; top: var(--topbar-h); height: 50px; display: flex; }
-  .notice.caption :global(.banner) { box-shadow: none; border: 0; }
-  .notice.caption :global(.message) { --lines: 2; }
-  @media (max-height: 480px) { .notice.caption { height: 42px; } }
   .stage {
     display: grid; grid-template-columns: minmax(0, 1fr) var(--sidebar-w);
     --stage-width: min(100vw, clamp(1070px, 100dvh + 460px, 1450px));
@@ -288,14 +279,20 @@
     container-type: size; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     border-bottom: 1px solid var(--line);
   }
+  .analysis-page:has(> :global([role=alert])) { overflow-y: auto; }
+  .loading {
+    place-self: center; color: var(--fg-3); font-size: var(--fs-sm);
+    animation: appear var(--dur) var(--ease) var(--reveal) backwards;
+  }
   .panels { grid-template-rows: auto minmax(0, 1fr); }
-  /* 给候选表约六成高度，并为原棋谱的表头、导航和至少两行落子预留空间。 */
-  .panels.analyzing { grid-template-rows: minmax(0, 3fr) minmax(276px, 2fr); }
+  /* 定位导航可能换行，按棋谱自身的表头、行高和操作区留出空间。 */
+  .panels.analyzing { grid-template-rows: minmax(0, 3fr) minmax(var(--log-min, 276px), 2fr); }
+  .panels.analyzing:has(:global(.log.searching)) { --log-min: min-content; }
   @media (max-height: 760px), (max-width: 1100px) {
-    .panels.analyzing { grid-template-rows: minmax(0, 3fr) minmax(244px, 2fr); }
+    .panels.analyzing { --log-min: 244px; }
   }
   @media (max-height: 650px) {
-    .panels.analyzing { grid-template-rows: minmax(0, 3fr) minmax(212px, 2fr); }
+    .panels.analyzing { --log-min: 212px; }
   }
   .panels[inert] { visibility: hidden; content-visibility: hidden; }
   @media (max-width: 1100px) {
@@ -313,12 +310,15 @@
     .analysis-page { scroll-margin-top: calc(var(--topbar-h) + 10px); }
     .panels.analyzing {
       --room-y: calc(100dvh - var(--topbar-h) - 36px);
-      grid-template-rows: clamp(320px, var(--room-y) * .6, 500px) clamp(232px, var(--room-y) * .4, 376px);
+      --log-min: 232px;
+      grid-template-rows: clamp(320px, var(--room-y) * .6, 500px) minmax(var(--log-min), clamp(232px, var(--room-y) * .4, 376px));
     }
+    /* 列表到头或无内容时，让滚轮和触摸继续滚动页面，浮层与聊天仍独立滚动。 */
+    .panels :global(.scroll-y:not(dialog *, [popover] *, .chat *)) { overscroll-behavior-y: auto; }
     .panels[inert] { visibility: visible; content-visibility: visible; }
     h1 { gap: 7px; font-size: 16px; }
-    .bar:has(:global(.banners)) h1 span { display: none; }
-    .bar .invite { padding: 0 9px; margin-left: 4px; font-size: 13px; gap: 5px; }
+    @media (max-width: 970px) { .bar h1 span { display: none; } }
+    .bar .invite { padding: 0 9px; margin-left: 4px; font-size: var(--fs-sm); gap: 5px; }
   }
   @media (max-width: 740px), (max-aspect-ratio: 1/1) {
     .stage { width: min(100%, 620px); grid-template-columns: minmax(0, 1fr); padding-block: 10px 24px; gap: 14px; }
@@ -381,7 +381,8 @@
     }
   }
   @media (max-width: 620px) {
-    .bar:has(:global(.banners)) h1, .bar:has(.room) h1 span, small { display: none; }
+    .bar:has(.room) h1 span, small { display: none; }
+    .bar:not(:has(.room)) h1 { margin-right: 8px; }
     h1 img { width: 30px; height: 30px; }
     .bar { gap: 0; justify-content: flex-end; }
   }
@@ -398,7 +399,7 @@
   }
   @media (max-width: 450px) {
     .invite > :global(svg) { display: none; }
-    .state { padding-right: 5px; font-size: 12px; }
+    .state { padding-right: 5px; font-size: var(--fs-xs); }
     .bar .invite { padding-inline: 7px; }
     .bar:has(.room) h1 { margin-right: auto; }
   }
@@ -407,7 +408,7 @@
     .bar:has(.room) :global(nav) { margin-right: auto; }
   }
   @media (max-width: 385px) {
-    .invite b span, .bar .room i { display: none; }
+    .invite:not(.room) .state, .bar .room i { display: none; }
     .bar:has(.room) { padding-inline: 8px; }
     .bar .watchers { padding-inline: 4px; }
   }
@@ -422,7 +423,7 @@
     .room .mine, .bar .room i { display: none; }
     .bar:has(.room) { padding-inline: 6px; }
     .bar:has(.room) :is(.theme,.quick-mic,.chat-link) { min-width: 32px; width: 32px; padding: 0; }
-    .bar .room, .bar .calling .room { font-size: 12px; padding-inline: 4px; }
+    .bar .room, .bar .calling .room { font-size: var(--fs-xs); padding-inline: 4px; }
     .room b { letter-spacing: 0; }
   }
   @media (min-width: 741px) and (min-height: 561px) and (max-height: 650px) {

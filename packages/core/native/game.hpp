@@ -34,8 +34,13 @@ static inline int first(u32 x) { return __builtin_ctz(x); }
 static constexpr int BOARDS = 25, MOVES = BOARDS * BOARDS;
 static constexpr int MATE = 1000000, INF = 2000000;
 enum Job { Minimax, Mcts, Policy, Estimate, Random, Label };
-enum Kernel { Standard, Scoring, General, LeadRollout }; // LeadRollout 只在树外模拟中使用。
+enum Kernel { Standard, Scoring, General, LeadRollout }; // LeadRollout 供争宫求解使用，不累计步数。
 enum ProofFeature { MacroProof = 1, PointProof = 2, CrossOrder = 4, Transpositions = 8, CrossBits = 16 };
+enum MctsFeature {
+  LocalTactics = 1, FreeClaim = 2, ClaimPrior = 4, LeadPlay = 8, ScoreMargin = 16,
+  Adaptive = 32, StandardRollout = 64, PointRollout = 128, CrossRollout = 256,
+  FilterReplies = 512, RootPrior = 1024,
+};
 enum Restriction { Never, Line, AnyStuck, BothStuck, OwnLine, OtherLine, BothLines, OwnStuck, Owned, RivalOwned };
 enum Ownership { First, Last, Lead, Cancel, NoOwner };
 enum Metric { None, Score, Territory, Lines, Spanning, Fewer, Earlier, Macro };
@@ -88,10 +93,51 @@ struct Request {
     return General;
   }
 
-  // 精确证明只依赖实际规则和预算，不读取棋手或估算的启发策略。
+  bool fastCross(RuleProfile kind) const {
+    return kind == CrossPlay && cols == 3 && rows == 3 && k == 3 && end && both(Never) && identity();
+  }
+
+  // 不读取首步掩码。宫间的快速模拟还支持其他终局次序，Minimax 估值仅支持正式玩法。
+  bool supportsMinimax(RuleProfile kind) const {
+    return kernel(kind) != General || lineLead(kind) || (fastCross(kind) && ranking == ByMoves && fallback == 3);
+  }
+
+  // 设置预览和实际搜索共用。快速估算要保留胜和负频率，分差只影响逐手选点。
+  int mctsFeatures(RuleProfile kind, bool estimate, bool capped = false) const {
+    const bool scoring = kind == PointsPlay || kind == CrossPlay || kind == ExclusivePlay;
+    int flags = FilterReplies;
+    if (estimate) flags |= Adaptive;
+    else if (scoring) flags |= ScoreMargin;
+    if (k >= 4 || size() > (crossK ? 9 : 16)) flags |= RootPrior;
+    if (target || (kind == CombinedPlay && (macroWin || (boardWeight && (goalScore || (ranking & 15) == Score)))))
+      flags |= ClaimPrior;
+    if (!end && (macroWin || target)) flags |= FreeClaim;
+    if (macroWin || target || !crossK || k < max(rows, cols)) flags |= LocalTactics;
+    if (lineLead(kind)) flags |= LeadPlay;
+    if (!capped) {
+      const Kernel path = kernel(kind);
+      if (fastCross(kind)) flags |= CrossRollout;
+      else if (path == Scoring) flags |= PointRollout;
+      else if (path == Standard) flags |= StandardRollout;
+    }
+    return flags;
+  }
+
+  // 大棋盘只编码起始局面中仍可能落子的空格。双方都已禁落的宫不会再打开。
+  bool fitsTable() const {
+    if (size() <= 9) return true;
+    int empty = 0;
+    for (int bits = open[0] | open[1]; bits; bits &= bits - 1) {
+      const auto *board = marks + first(bits) * size();
+      for (int c = 0; c < size(); ++c) if (!board[c] && ++empty > 32) return false;
+    }
+    return true;
+  }
+
+  // 精确证明只依赖实际局面和预算，不读取棋手或估算的启发策略。
   int proofFeatures(int nodes) const {
     const auto kind = profile();
-    int flags = size() <= 9 && nodes >= 4096 ? Transpositions : 0;
+    int flags = nodes >= 4096 && fitsTable() ? Transpositions : 0;
     if (kind == LinePlay && owner == First && both(Line) && !ranking) flags |= MacroProof;
     if (end && both(Never) && identity()) {
       if (kind == PointsPlay) flags |= PointProof;

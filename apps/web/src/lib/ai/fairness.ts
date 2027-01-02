@@ -1,5 +1,6 @@
+import { errorHint } from '../uiText';
 import {
-  addTally, cellIndex, emptyTally, fairnessRates, randomUint32,
+  addTally, ANY_OPENING, cellIndex, emptyTally, fairnessRates, randomUint32,
   type AnyRule, type EstimateHandle, type EstimateHost, type FairnessTally, type ModelPrediction,
   type Move, type Settings, type WinRateBudget, type WinRateEstimate,
 } from '@uttt/core';
@@ -59,18 +60,39 @@ interface Group {
   sample: Sample;
 }
 
+function ruleKey(rule: AnyRule, settings: Settings, parameters: unknown) {
+  const values = rule.settings().map(d => d.visibleWhen?.(settings) === false ? d.default : settings[d.key] ?? d.default);
+  return JSON.stringify([rule.meta.id, rule.meta.version, values, parameters]);
+}
+
+// 首步落下后，原来的可选范围已失效。只共享直接预测，逐手对弈仍从各自的真实起点出发。
+interface Forecast {
+  cells: Map<number, ModelPrediction>;
+  pending?: EstimateHandle;
+}
+
+const forecasts = new Map<string, Forecast>();
+
+function forecastFor(rule: AnyRule, settings: Settings, model: string) {
+  const key = ruleKey(rule, { ...settings, ...ANY_OPENING }, model);
+  const forecast: Forecast = forecasts.get(key) ?? { cells: new Map() };
+  forecasts.delete(key);
+  forecasts.set(key, forecast);
+  if (forecasts.size > 4) forecasts.delete(forecasts.keys().next().value!);
+  return forecast;
+}
+
 function progress(rule: AnyRule, settings: Settings, budget: WinRateBudget, map: boolean) {
   const state = rule.create(settings), grid = rule.grid(settings);
+  const moves = map || budget.neural ? rule.legal(state, grid) : [];
   const groups: Group[] = [];
   const symmetry: number[][] = [];
   function group(cells: number[], move?: Move) {
     groups.push({ move, cells, sample: { tally: emptyTally(), checks: [], tolerance: Infinity } });
   }
   if (map) {
-    const symmetric = budget.neural && isSymmetricModel(budget.neural.model);
-    const moves = rule.legal(state, grid);
     const sets = rule.symmetryGroups?.(state, grid, moves) ?? moves.map(move => [move]);
-    const share = (!budget.neural && !budget.movePlayouts) || (budget.neural?.mode === 'value' && symmetric);
+    const share = !budget.neural && !budget.movePlayouts;
     for (const set of sets) {
       const cells = set.map(m => cellIndex(grid, m.board, m.cell));
       for (const i of cells) symmetry[i] = cells;
@@ -79,10 +101,60 @@ function progress(rule: AnyRule, settings: Settings, budget: WinRateBudget, map:
     // 外部模型可能依赖朝向，换边验证也要逐格独立采样。
     if (!share) for (const move of moves) group([cellIndex(grid, move.board, move.cell)], move);
   } else group([0]);
-  return { groups, groupCells: groups.map(group => group.cells), symmetry, state, grid, budget, cursor: 0, elapsed: 0 };
+  return { groups, groupCells: groups.map(group => group.cells), symmetry, state, grid, moves, budget, cursor: 0, elapsed: 0 };
 }
 
 type Progress = ReturnType<typeof progress>;
+
+function cacheForecast(rule: AnyRule, run: Progress, forecast: Forecast, result: WinRateEstimate) {
+  if (!('openings' in result) || !result.openings) throw Error('模型未返回首步预测');
+  const { model, openings } = result;
+  const index = (m: Move) => cellIndex(run.grid, m.board, m.cell);
+  for (const { move, probabilities } of openings.choices) {
+    forecast.cells.set(index(move), { engine: 'value', model, probabilities, visits: 1,
+      proven: false, elapsedMs: 0, playouts: 0, decided: false });
+  }
+  if (!openings.symmetric || !isSymmetricModel(model) || !rule.symmetryGroups) return;
+  const free = { ...run.state, nextBoard: null, opening: null };
+  for (const group of rule.symmetryGroups(free, run.grid, rule.legal(free, run.grid))) {
+    const source = group.find(m => forecast.cells.has(index(m)));
+    if (source) for (const move of group) forecast.cells.set(index(move), forecast.cells.get(index(source))!);
+  }
+}
+
+function showForecast(run: Progress, forecast: Forecast, map: boolean) {
+  if (map) {
+    const groups = new Map<ModelPrediction, number[]>();
+    for (const group of run.groups) {
+      const cell = group.cells[0]!;
+      const prediction = forecast.cells.get(cell);
+      if (!prediction) throw Error('首步预测不完整');
+      group.sample = { ...group.sample, prediction };
+      const cells = groups.get(prediction) ?? [];
+      cells.push(cell);
+      groups.set(prediction, cells);
+    }
+    if (run.budget.neural?.mode === 'value') run.groupCells = [...groups.values()];
+    return;
+  }
+  // 缓存代表可能不在当前首步范围内。按本次合法着顺序取最佳，平分时与引擎选同一着。
+  const distinct = new Set<ModelPrediction>();
+  let best = -Infinity, choice: ModelPrediction | undefined;
+  for (const move of run.moves) {
+    const prediction = forecast.cells.get(cellIndex(run.grid, move.board, move.cell));
+    if (!prediction) throw Error('首步预测不完整');
+    distinct.add(prediction);
+    const [win, draw] = prediction.probabilities;
+    if (win + draw / 2 > best) {
+      best = win + draw / 2;
+      choice = { ...prediction, opening: move };
+    }
+  }
+  if (choice) {
+    const first = run.groups[0]!;
+    first.sample = { ...first.sample, prediction: { ...choice, visits: distinct.size } };
+  }
+}
 
 function settled(sample: Sample, budget: WinRateBudget, goal: number): boolean {
   if (sample.tolerance === 0 || budget.neural?.mode === 'value' && sample.prediction) return true;
@@ -119,10 +191,10 @@ class Analysis {
   watch(rule: AnyRule, settings: Settings, budget: WinRateBudget, goal: number, active = true,
       waitFor?: (elapsed: number) => string): void {
     const map = this.kind === 'heatmap';
-    const values = rule.settings().map(d => d.visibleWhen?.(settings) === false ? d.default : settings[d.key] ?? d.default);
-    const key = JSON.stringify([rule.meta.id, rule.meta.version, values, budget]);
+    const key = ruleKey(rule, settings, budget);
     const cached = this.#cache.get(key);
-    if (!active && !cached && !map) return this.stop(true);
+    // 收起的热力图只读取同一规则和预算的进度，不建局面、分组或启动线程。
+    if (!active && !cached && (map || !budget.neural)) return this.stop(true);
     if (active && cached === this.#run && this.#started !== undefined && goal === this.#goal) return;
     this.#halt();
     if (this.#ruleId !== rule.meta.id) this.#release();
@@ -133,6 +205,9 @@ class Analysis {
     this.#cache.delete(key);
     this.#cache.set(key, run);
     if (this.#cache.size > 4) this.#cache.delete(this.#cache.keys().next().value!);
+    const shared = budget.neural && forecastFor(rule, settings, budget.neural.model);
+    const known = (m: Move) => shared?.cells.has(cellIndex(run.grid, m.board, m.cell));
+    if (shared && !run.groups[0]?.sample.prediction && run.moves.every(known)) showForecast(run, shared, map);
 
     let waitingSince = 0;
     const sample = async () => {
@@ -157,22 +232,44 @@ class Analysis {
       } : budget;
       let job: EstimateHandle | undefined;
       try {
-        const host = this.#host ??= createEstimateHost(rule.meta.id, this.kind);
-        const state = group.move ? rule.apply(run.state, run.grid, group.move) : run.state;
-        job = this.#pending = host.estimate({ settings, state, budget: batch, rngSeed: this.#seed++ >>> 0 });
-        const result = await job.result;
-        if (job !== this.#pending || !result) return;
+        const forecast = predict ? shared : undefined;
+        const missing = forecast && run.moves.filter(m => !known(m));
+        let elapsed = 0;
+        if (missing?.length && forecast?.pending) {
+          // 另一处正在预测。只等待自己的视图，不让一次收起或切换取消对方的任务。
+          const waiting = this.#pending = { result: forecast.pending.result, cancel() {} };
+          await waiting.result.catch(() => null);
+          if (this.#pending === waiting) {
+            this.#pending = undefined;
+            this.#timer = setTimeout(sample, 0);
+          }
+          return;
+        }
+        if (!missing || missing.length) {
+          const host = this.#host ??= createEstimateHost(rule.meta.id, this.kind);
+          const state = missing ? { ...run.state, opening: missing }
+            : group.move ? rule.apply(run.state, run.grid, group.move) : run.state;
+          job = this.#pending = host.estimate({ settings, state, budget: batch, rngSeed: this.#seed++ >>> 0 });
+          if (forecast) forecast.pending = job;
+          const result = await job.result.finally(() => { if (forecast) forecast.pending = undefined; });
+          if (job !== this.#pending || !result) return;
+          elapsed = result.elapsedMs;
+          if (forecast) cacheForecast(rule, run, forecast, result);
+          else {
+            group.sample = record(group.sample, result);
+            run.cursor = (index + 1) % run.groups.length;
+          }
+        }
+        if (forecast) showForecast(run, forecast, map);
         this.#pending = undefined;
-        group.sample = record(group.sample, result);
-        run.cursor = (index + 1) % run.groups.length;
         if (!nextGroup(run, goal)) return this.stop();
         if (Date.now() - this.#lastUpdate >= 120 || !map && predict) this.#emit();
-        const rest = map ? Math.min(120, result.elapsedMs / 3)
-          : predict ? 0 : Math.max(80, Math.min(1000, result.elapsedMs));
+        const rest = map ? Math.min(120, elapsed / 3)
+          : predict ? 0 : Math.max(80, Math.min(1000, elapsed));
         this.#timer = setTimeout(sample, rest);
       } catch (error) {
         if (job !== this.#pending) return;
-        this.#error = error instanceof Error ? error.message : String(error);
+        this.#error = errorHint(error, '本次评估未完成，请重试。');
         this.stop();
       }
     };

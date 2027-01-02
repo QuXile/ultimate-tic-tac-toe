@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { Worker } from 'node:worker_threads';
 import { build } from 'esbuild';
-import { benchmarkLayouts, modelSource } from './engine.mjs';
+import { modelSource } from './engine.mjs';
 import { compare } from './compare.mjs';
 import { searchDefines } from '@uttt/core/wasm';
 
@@ -17,11 +17,12 @@ const { asset, entry, builtin, layout, dir: modelRoot } = all ? { builtin: true,
 process.chdir(resolve(import.meta.dirname, '..'));
 process.env.UTTT_MODELS_DIR = modelRoot;
 const { modelDir, define } = await import('../models/build.ts');
-const { modelFiles, runtimeDir, serveModel } = await import('../models/assets.ts');
+const { modelDefines, modelFiles, runtimeDir, serveModel } = await import('../models/assets.ts');
 const models = JSON.parse(define.__UTTT_MODELS__).filter(m => all || !builtin || m.asset === asset.id);
 if (!all && (models.length !== 1 || models[0].id !== entry.id)) throw Error('测速目录应只包含当前导出的模型');
 const files = modelFiles(models, modelDir);
 const model = models[0].id;
+const selected = all ? define : modelDefines(models, { [model]: layout });
 function testCases() {
   if (all) return { seed: 246, steps: [1, 12, 24, 36], tolerance: 1e-4 };
   const own = resolve(dir, 'parity.json');
@@ -35,9 +36,8 @@ const cases = testCases();
 async function bundle(platform, entry) {
   const contents = (all ? 'import { collect } from "./parity.mjs";\n' : 'import { measure } from "./measure.mjs";\n') + entry;
   return (await build({
-    plugins: all ? [] : benchmarkLayouts({ [model]: layout }),
     stdin: { contents, resolveDir: import.meta.dirname }, platform, bundle: true, write: false,
-    format: 'esm', minify: true, define: { ...searchDefines, ...define, 'import.meta.env.DEV': 'false' },
+    format: 'esm', minify: true, define: { ...searchDefines, ...selected, 'import.meta.env.DEV': 'false' },
   })).outputFiles[0].text;
 }
 

@@ -16,8 +16,8 @@
   const sides = $derived([ratings.summary(0, step), ratings.summary(1, step)] as const);
   const covered = $derived(sides[0].analyzed + sides[1].analyzed);
   const proved = $derived(ratings.entries.slice(0, step).filter(e => e?.actual.exact).length);
-  const moments = $derived(locator.groups.filter(g => g.section === 'focus' || g.key === 'missing').map(({ key, title, steps }) => ({
-    key, title, list: steps.filter(n => n <= step),
+  const moments = $derived(locator.groups.filter(g => g.section === 'focus' || g.key === 'missing').map(({ key, title, hits }) => ({
+    key, title, list: hits.map(hit => hit.step).filter(n => n <= step),
   })).filter(item => item.list.length));
   const hasAi = $derived(sides.some(s => s.ai.count));
   const hasProof = $derived(sides.some(s => s.solvedCount || s.proof.count));
@@ -143,13 +143,9 @@
         </tbody>
       {/if}
     </table>
-    {#if hasAi || hasProof}
-      <p>点击次数可回看对应着法。</p>
-    {:else}
-      <p>暂无可比较的估分或求解结果。</p>
-    {/if}
+    {#if !hasAi && !hasProof}<p>暂无可比较的结果。</p>{/if}
   {:else}
-    <p>完成初评后可比较双方的评级与求解结果。</p>
+    <p>初评后可比较双方评级。</p>
   {/if}
 </div>
 
@@ -216,7 +212,7 @@
     .track { display: none; }
     .side, .value, .jump { flex-direction: column; align-items: flex-start; }
     :last-child > :is(.side, .value, .jump) { flex-direction: column; align-items: flex-end; }
-    .side small, .section td { font-size: 11px; }
+    .side small, .section td { font-size: var(--fs-dense); }
   }
   @media (pointer: coarse) {
     .moments button, .tally, .jump { min-height: 34px; }

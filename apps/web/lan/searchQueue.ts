@@ -1,27 +1,22 @@
 import type { AIHost, Move } from '@uttt/core';
 
 type Task = ReturnType<AIHost['request']>;
-interface Turn {
-  cost: number;
-  start(): void;
-}
 
 // 队列只控制整手何时开始。每个房间独立持有宿主、随机源、搜索树和模型。
-// 混合决策一次取得两条通道，排在它后面的单路请求不能反复抢走空位。
 export class RoomSearchQueue {
-  readonly #waiting: Turn[] = [];
+  readonly #waiting: (() => void)[] = [];
   #used = 0;
   readonly capacity: number;
 
   constructor(cores: number) {
-    this.capacity = Math.max(2, Math.floor(cores) - 1);
+    this.capacity = Math.max(1, Math.floor(cores) - 1);
   }
 
   #pump() {
-    while (this.#waiting.length && this.#used + this.#waiting[0]!.cost <= this.capacity) {
+    while (this.#waiting.length && this.#used < this.capacity) {
       const turn = this.#waiting.shift()!;
-      this.#used += turn.cost;
-      turn.start();
+      this.#used++;
+      turn();
     }
   }
 
@@ -34,21 +29,18 @@ export class RoomSearchQueue {
         let resolve!: (move: Move | null) => void, reject!: (error: unknown) => void;
         const promise = new Promise<Move | null>((accept, fail) => { resolve = accept; reject = fail; });
         let started = false;
-        const turn: Turn = {
-          cost: request.aiId === 'dual' ? 2 : 1,
-          start() {
-            started = true;
-            try {
-              active = host.request(request);
-              active.result.then(resolve, reject);
-            } catch (error) { reject(error); }
-          },
+        const turn = () => {
+          started = true;
+          try {
+            active = host.request(request);
+            active.result.then(resolve, reject);
+          } catch (error) { reject(error); }
         };
         const task: Task = {
           get note() { return active?.note; },
           result: promise.finally(() => {
             if (current === task) current = undefined;
-            if (started) this.#used -= turn.cost;
+            if (started) this.#used--;
             this.#pump();
           }),
           cancel: () => {

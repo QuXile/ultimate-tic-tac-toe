@@ -25,7 +25,7 @@ export function roomNotice(
   const { archive, run } = view.game;
   if (previous.round !== view.round) {
     if (run === 'idle') return '棋盘已重置。';
-    if (view.game.outcome) return '已载入结束的对局，可回看棋谱。';
+    if (view.game.outcome) return '已载入终局存档。';
     if (run === 'paused') return '已载入存档，对局已暂停。';
     return previous.places.some((occupant, p) => occupant !== view.places[p]) ? '已换边开局。' : '新局已开始。';
   }
@@ -38,7 +38,7 @@ export function roomNotice(
   }
   const before = previous.game.archive;
   if (before.branch !== archive.branch) {
-    if (isTrialName(archive.branch)) return `已进入推演 ${archive.branch}，房主和棋手都能替双方试走。`;
+    if (isTrialName(archive.branch)) return `已进入推演 ${archive.branch}。`;
     return `${isTrial(before) ? '已退出推演，' : ''}实战已切换到分支 ${archive.branch}。`;
   }
   const step = activeOf(archive);

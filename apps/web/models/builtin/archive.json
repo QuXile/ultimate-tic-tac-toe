@@ -113,39 +113,60 @@
       "reason": "保留纯价值网络及历史棋局兼容性。"
     },
     {
+      "id": "scoring-dual-m6",
+      "asset": "local-lines/models/scoring-dual-m6",
+      "sha256": "2f0d09a85c20d003e6a164c95396570191f98101f8a0bfb852b94c53c82a6d22",
+      "replacement": "scoring-dual-m6-next",
+      "reason": "第五批自弈续训版在等访问和等时换边对战中占优。保留原完整版用于复测和续训。"
+    },
+    {
       "id": "scoring-dual-m5",
       "asset": "local-lines/models/scoring-dual-m5",
       "sha256": "e242fe5c298d4309d7301b45eebc92a0a8fc66619515c024f475780178c96d53",
-      "replacement": "scoring-dual-m6",
+      "replacement": "scoring-dual-m6-next",
       "reason": "保留早期双头网络及评测对照。"
     },
     {
       "id": "scoring-dual-trial-play34-late",
       "asset": "local-lines/models/scoring-dual-trial-play34-late",
       "sha256": "3667121985dfc8be21304df0b9087632669a98e491b397e696060cc765052a0c",
-      "replacement": "scoring-dual-m6",
+      "replacement": "scoring-dual-m6-next",
       "reason": "保留宫内训练对照。"
     },
     {
       "id": "scoring-dual-trial-wide34-late",
       "asset": "local-lines/models/scoring-dual-trial-wide34-late",
       "sha256": "fce16b1eec280cb4f4d42dd23bd6242d0c3615504504c829a1678e9641774465",
-      "replacement": "scoring-dual-m6",
+      "replacement": "scoring-dual-m6-next",
       "reason": "保留宫内训练对照。"
     },
     {
       "id": "scoring-value-m3",
       "asset": "local-lines/models/scoring-value-m3",
       "sha256": "976b03ac55adf597cb61b87e64bb20ec8adab74a1dadb96c0267c3e54ce5e1ae",
-      "replacement": "scoring-dual-m6",
+      "replacement": "scoring-dual-m6-next",
       "reason": "保留纯价值网络及历史棋局兼容性。"
     },
     {
       "id": "cross-lines-routes-raw-001",
       "asset": "cross-lines/models/routes-raw-001",
       "sha256": "627e5695d4257e73359e6eafc871f1f31385f91d8cf1f441240700be50ed7bf0",
-      "replacement": "cross-lines-selfplay-002",
+      "replacement": "cross-lines-jan2-joint5",
       "reason": "宫间自弈教师，保留用于复现。"
+    },
+    {
+      "id": "cross-lines-selfplay-002",
+      "asset": "cross-lines/models/routes-selfplay-002",
+      "sha256": "32d60b0ac9ff8f00441148949e0e77cfda543e9ef38160245f2520ac3abfbb94",
+      "replacement": "cross-lines-jan2-joint5",
+      "reason": "第五批自弈版在同起点换边对战中占优。保留第二批自弈版用于复测和开局评估对照。"
+    },
+    {
+      "id": "line-lead-candidate-001",
+      "asset": "line-lead/models/candidate-001",
+      "sha256": "4cd1141647d85db0807a1b1065ca68423a04af2fe1714433def34f96bdd869fb",
+      "replacement": "line-lead-january-half-value-001",
+      "reason": "自弈 C 版在同起点换边对战中占优。保留首版监督权重用于复测和续训。"
     }
   ]
 }

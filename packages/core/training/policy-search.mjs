@@ -3,16 +3,15 @@ import { readFileSync } from 'node:fs';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { buildNative, nativeSearch } from './native.mjs';
 import { coreModule, pool, reference, workerCount } from './reference.mjs';
-import * as standard from './corpus.mjs';
-import * as local from './scoring.mjs';
+import { arenaRules } from './arena.mjs';
 
 if (isMainThread) {
   const [, , rule, file] = process.argv;
-  assert(['standard', 'local-lines'].includes(rule), '该规则暂不支持策略标注');
+  const { configure } = arenaRules(rule);
   const cfg = JSON.parse(readFileSync(file));
   const jobs = JSON.parse(readFileSync(0));
   const source = coreModule(), core = await import(source);
-  const plan = (rule === 'standard' ? standard : local).configuration(source, core, 'native');
+  const plan = configure(source, core, 'native');
   const accelerator = buildNative(plan);
   let index = 0;
   const result = [];

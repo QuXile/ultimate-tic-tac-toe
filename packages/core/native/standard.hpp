@@ -1,23 +1,47 @@
 namespace standard {
-// 仅用于默认标准规则。宫内使用三进制，双方宏观位图重叠的位置表示平局宫。
+// 仅用于默认标准规则。宫内使用三进制，满宫和归属宫都从可落子位图移除。
 struct Board {
   u64 hash;
   int16_t code[9];
   int16_t own[2], threats[2];
   int16_t open, next, side, ply, local, macro;
-  int value() const {
-    int v = local + macro;
-    int legal = next == 9 ? open : 1 << next;
-    int attack = legal & threats[side];
-    if (attack & wins[own[side]]) return MATE - ply - 1;
-    int defend = legal & threats[side ^ 1];
-    return (side ? -v : v) + standardBonus(next == 9, attack, defend);
+  // 末层只需要对方的合法宫、威胁和局面分，直接计算落子方的得分。
+  [[gnu::always_inline]] int leaf(int b, int c, bool checkWin) const {
+    const int p = side, q = p ^ 1, bit = 1 << b, at = 1 << c;
+    const auto &before = table[code[b]];
+    const int claim = (before.win[p] & at) ? bit : 0;
+    int legal = open, attack = threats[q] & ~bit, defend = threats[p] & ~bit;
+    int sum = local - before.value;
+    if (claim || before.empty == at) {
+      if (checkWin && (grid.completions(own[p]) & claim)) return MATE - ply - 1;
+      legal ^= bit;
+      if (!legal) return 0;
+      sum += macroValue(511 ^ legal, own[0] | (p ? 0 : claim), own[1] | (p ? claim : 0));
+    } else {
+      const auto &after = table[code[b] + (pow3[c] << p)];
+      attack |= !!after.win[q] << b;
+      defend |= !!after.win[p] << b;
+      sum += macro + after.value;
+    }
+    const int forced = legal & at;
+    if (forced) legal = at;
+    if (attack & legal & grid.completions(own[q])) return ply + 2 - MATE;
+    return (p ? -sum : sum) - standardBonus(!forced, attack & legal, defend & legal);
   }
   void calc() {
-    int closed = 511 & ~open;
-    macro = big[(closed & ~own[1]) | ((closed & ~own[0]) << 9)];
+    macro = macroValue(511 & ~open, own[0], own[1]);
+  }
+  int estimate() const {
+    const int legal = next == 9 ? open : 1 << next;
+    const int attack = threats[side] & legal;
+    if (attack & grid.completions(own[side])) return MATE - ply - 1;
+    const int sum = local + macro;
+    return (side ? -sum : sum) + standardBonus(next == 9, attack, threats[side ^ 1] & legal);
   }
   void init() {
+    prepareSmall(ClaimValue);
+    prepareMacro();
+    prepareBounds(false);
     *this = {};
     const auto &marks = request.marks;
     const auto &owners = request.owners;
@@ -47,11 +71,11 @@ struct Board {
   }
 };
 
-struct Engine : SearchBase<81> {
+struct Engine : SearchBase {
   int order(const Board &s, int skip, int *moves, bool root = false) {
     int n = 0;
     const int sym = !root && s.ply < 3 ? fixed(s) : -1;
-    const int p = s.side, q = p ^ 1, g1 = wins[s.own[p]], g2 = wins[s.own[q]];
+    const int p = s.side, q = p ^ 1, g1 = grid.completions(s.own[p]), g2 = grid.completions(s.own[q]);
     for (int boards = s.next == 9 ? s.open : 1 << s.next; boards; boards &= boards - 1) {
       int b = first(boards), here = 1 << b;
       const auto &cell = table[s.code[b]];
@@ -75,11 +99,15 @@ struct Engine : SearchBase<81> {
     }
     return n;
   }
-  int probe(const Board &s, int m, int d, int a, int beta, bool scout) {
+  [[gnu::always_inline]] int probe(const Board &s, int m, int d, int a, int beta, bool scout) {
     const int b = m / 9, c = m % 9, at = 1 << c, bit = 1 << b, p = s.side, q = p ^ 1;
-    // 和通用搜索一样，窄窗口触发复查时也计入第二次终局访问。
+    if (d == 1) {
+      visited();
+      return s.leaf(b, c, true);
+    }
+    // 窄窗口触发复查时也计入第二次终局访问。
     auto terminal = [&](int score) {
-      visited(1 + (scout && d > 1 && a + 1 < beta && score > a && score < beta));
+      visited(1 + (scout && a + 1 < beta && score > a && score < beta));
       return score;
     };
     const auto &before = table[s.code[b]];
@@ -97,7 +125,7 @@ struct Engine : SearchBase<81> {
     if (closed) {
       t.open &= ~bit;
       if (claim) {
-        if (wins[s.own[p]] & bit) return terminal(MATE - t.ply);
+        if (grid.completions(s.own[p]) & bit) return terminal(MATE - t.ply);
         t.own[p] |= bit;
       }
       if (!t.open) return terminal(0);
@@ -108,10 +136,6 @@ struct Engine : SearchBase<81> {
       t.threats[1] |= !!after.win[1] << b;
     }
     t.next = (t.open & at) ? c : 9;
-    if (d == 1) {
-      visited();
-      return -t.value();
-    }
     if (d > 3) {
       t.hash ^= keys[p].cell[m] ^ keys[p].turn[s.next] ^ keys[q].turn[t.next];
       if (claim) t.hash ^= keys[p].own[b];
@@ -126,42 +150,30 @@ struct Engine : SearchBase<81> {
     int limit = MATE - s.ply - 1, p = s.side;
     if (limit <= lower) return limit;
     if (-limit >= beta) return -limit;
-    if (wins[s.own[p]] & s.threats[p] & (s.next == 9 ? s.open : 1 << s.next)) return limit;
+    if (grid.completions(s.own[p]) & s.threats[p] & (s.next == 9 ? s.open : 1 << s.next)) return limit;
     // 最后两层不排序、不查置换表，仍逐着进行完整深度的 alpha-beta 搜索。
     if (d == 1) {
       int best = -INF;
       for (int boards = s.next == 9 ? s.open : 1 << s.next; boards; boards &= boards - 1) {
         int b = first(boards);
-        const int code = s.code[b], bit = 1 << b, q = p ^ 1;
+        const int code = s.code[b], q = p ^ 1;
         const auto &before = table[code];
         const int old = s.local + s.macro - before.value;
-        const int theirs = s.threats[q] & ~bit, ours = s.threats[p] & ~bit;
         int mask = before.empty;
         if (mask & (mask - 1)) {
-          const int upper = (p ? -old : old) + ceiling[0][code][p];
+          const int upper = (p ? -old : old) + ceiling[code][p];
           // 非夺宫着不会为对方增加威胁。另算对方能立即获胜的情况。
           const int floor = upper - standardBonus(true, s.threats[q], true);
-          if (floor >= beta && !(s.threats[q] & wins[s.own[q]]) && (mask & ~before.win[p])) return floor;
+          if (floor >= beta && !(s.threats[q] & grid.completions(s.own[q])) && (mask & ~before.win[p])) return floor;
           if (upper <= max(best, lower)) {
             best = max(upper, best);
             mask = before.win[p];
           }
         }
         for (int cells = mask; cells; cells &= cells - 1) {
-          int c = first(cells), t = 1 << c;
-          int v;
-          if (before.empty == t || (before.win[p] & t)) {
-            v = probe(s, b * 9 + c, 1, lower, beta, false);
-          } else {
-            if (!visited()) return 0;
-            const auto &after = table[code + (pow3[c] << p)];
-            const int forced = s.open & t, legal = forced ? forced : s.open;
-            const int attack = (theirs | ((!!after.win[q]) << b)) & legal;
-            const int defend = (ours | ((!!after.win[p]) << b)) & legal;
-            v = (attack & wins[s.own[q]]) ? s.ply + 2 - MATE
-                : (p ? -old - after.value : old + after.value) - standardBonus(!forced, attack, defend);
-          }
-          if (v >= beta || reply.timedOut) return v;
+          if (!visited()) return 0;
+          const int v = s.leaf(b, first(cells), false);
+          if (v >= beta) return v;
           best = max(v, best);
         }
       }
@@ -183,103 +195,112 @@ struct Engine : SearchBase<81> {
   }
 };
 
-struct State {
-  static constexpr int unit = 2;
-  int reward(int result, int player) const { return result == 3 ? 1 : result == 1 + player ? 2 : 0; }
-  int a[9]{}, owns[2]{}, left = 0, next = 9, side = 0;
+template<bool Lead> struct State {
+  static constexpr int unit = Lead ? 256 : 2;
+  int reward(int result, int p) const { return result == 3 ? unit / 2 : result == p + 1 ? unit : 0; }
+  int a[9]{}, own[2]{}, left = 0, next = 9, side = 0, available = 0;
   void init() {
     side = request.side;
     next = request.next;
-    const auto &owners = request.owners;
-    const auto &marks = request.marks;
-    for (int b = 0; b < 9; b++) {
-      if (owners[b]) {
-        owns[owners[b] - 1] |= 1 << b;
-        continue;
+    for (int b = 0; b < 9; ++b) {
+      if (request.owners[b]) {
+        own[request.owners[b] - 1] |= 1 << b;
+        if constexpr (!Lead) continue;
       }
-      a[b] = 511;
-      for (int c = 0; c < 9; c++) {
-        int v = marks[b * 9 + c];
-        if (v) a[b] ^= (1 << c) | (1 << (c + 9 * v));
-      }
-      left += pop(a[b] & 511);
+      for (int c = 0; c < 9; ++c) a[b] += request.marks[b * 9 + c] * pow3[c];
+      left += pop(table[a[b]].empty);
+      if (table[a[b]].empty) available |= 1 << b;
     }
   }
-  int count() const { return next == 9 ? left : pop(a[next] & 511); }
+  int count() const { return next == 9 ? left : pop(table[a[next]].empty); }
   Move at(int n) const {
-    int b = next;
-    if (b == 9) {
-      b = 0;
-      while (n >= pop(a[b] & 511)) n -= pop(a[b++] & 511);
-    }
-    return {b, cell(a[b] & 511, n)};
+    if (next == 9) return freeChoice(a, available, n);
+    return {next, cell(table[a[next]].empty, n)};
   }
-  inline int play(Move m) {
-    int b = m.board, c = m.cell, bit = 1 << c, s = 9 + 9 * side, q = a[b];
-    int won = 0;
-    if (wins[(q >> s) & 511] & bit) {
-      if (wins[owns[side]] & (1 << b)) won = side + 1;
-      owns[side] |= 1 << b;
-      left -= pop(q & 511);
-      a[b] = 0;
+  int leadMovesAt(int b, int p) const {
+    const int code = a[b];
+    auto score = [p](int i) { return p ? -points::scores[i] : points::scores[i]; };
+    return overtake(table[code].win[p], score(code), [&](int c) { return score(code + (pow3[c] << p)); });
+  }
+  // 树内落子和树外模拟共用封宫、归属与指引更新。模拟已从采样表取得成线和空格状态。
+  [[gnu::always_inline]] static int advance(int *a, int *own, int &side, int &next, int &available, int &left,
+                                            int b, int c, int change, int hasMore, u32 *cached = nullptr) {
+    const int bit = 1 << b;
+    if (!Lead && change) {
+      left -= pop(table[a[b]].empty);
+      available ^= bit;
     } else {
-      a[b] = q ^ bit ^ (bit << s);
-      left--;
+      a[b] += pow3[c] << side;
+      if (cached) cached[b] = options[a[b]];
+      --left;
+      if (!hasMore) available ^= bit;
     }
-    next = (a[c] & 511) ? c : 9;
+    if constexpr (Lead) {
+      if (change) {
+        const int score = points::scores[a[b]], mine = side ? -score : score;
+        if (mine >= 0) own[side ^ 1] &= ~bit;
+        change = mine > 0;
+      }
+    }
+    if (change) {
+      if (grid.completions(own[side]) & bit) return side + 1;
+      own[side] |= bit;
+    }
+    next = available & (1 << c) ? c : 9;
     side ^= 1;
-    return won;
+    return 0;
   }
+  int play(Move m) {
+    const auto &l = table[a[m.board]];
+    const int bit = 1 << m.cell;
+    int result = advance(a, own, side, next, available, left, m.board, m.cell, l.win[side] & bit, l.empty ^ bit);
+    if constexpr (Lead)
+      if (!result && !left) return Turn::scoringResult(pop(own[0]) - pop(own[1]), side);
+    return result;
+  }
+  int expand(Move m, int &prior) { return expandLead(*this, m, prior); }
+
+  // 3×3 同号指引的树外模拟。标准成线即封宫，争宫则保留空格并重新比较连线数。
   // 定向先成线再挡线，自由选宫先制胜再占宫。证明只看双方有无其他合法选择。
-  template<bool Solve> inline int simulate(Rng &rng, int &alternatives, u32 &steps) {
-    while (left) {
+  template<bool Solve> int simulate(Rng &rng, int &choices, u32 &steps) {
+    // 预先查好各宫的候选。每步只更新落子宫，下个指引宫无需再按局面查表。
+    u32 cached[9];
+    for (int b = 0; b < 9; ++b) cached[b] = options[a[b]];
+    int p = side, target = next, remaining = left, open = available;
+    while (remaining) {
       if constexpr (!Solve) ++steps;
-      int s = 9 + 9 * side, b = next, c, won;
-      int q, empty;
+      int b = target, c, change, hasMore;
       if (b != 9) {
-        q = a[b];
-        empty = q & 511;
-        if constexpr (Solve) alternatives |= !!(empty & (empty - 1)) << side;
-        won = wins[(q >> s) & 511] & empty;
-        int options = won ? won : (wins[(q >> (27 - s)) & 511] & empty);
-        if (!options) options = empty;
-        c = cell(options, rng.sample(pop(options)));
+        const u32 word = cached[b] >> (16 * p);
+        change = word & MAKES_LINE;
+        hasMore = word & MULTIPLE;
+        if constexpr (Solve) choices |= !!hasMore << p;
+        c = sampleOption(word, rng);
       } else {
-        if constexpr (Solve) alternatives |= (left > 1) << side;
+        if constexpr (Solve) choices |= (remaining > 1) << p;
         int take = 0;
-        for (int j = 0; j < 9; j++) take |= !!(wins[(a[j] >> s) & 511] & a[j]) << j;
-        if (take) {
-          int target = take & wins[owns[side]];
-          if (target) take = target;
-          b = cell(take, rng.sample(pop(take)));
-          q = a[b];
-          empty = q & 511;
-          won = wins[(q >> s) & 511] & empty;
-          c = cell(won, rng.sample(pop(won)));
-        } else {
-          int rank = rng.sample(left);
-          b = 0;
-          while (rank >= pop(a[b] & 511)) rank -= pop(a[b++] & 511);
-          q = a[b];
-          empty = q & 511;
-          c = cell(empty, rank);
-          won = 0;
+        for (int bits = Lead ? open & ~own[p] : open; bits; bits &= bits - 1) {
+          const int i = first(bits);
+          take |= !!(cached[i] & (u32(MAKES_LINE) << (16 * p))) << i;
         }
+        change = take;
+        if (take) {
+          const int goal = take & grid.completions(own[p]);
+          if (goal) take = goal;
+          b = cell(take, rng.sample(pop(take)));
+          const u32 word = cached[b] >> (16 * p);
+          c = sampleOption(word, rng);
+        } else {
+          const Move m = freeChoice(a, open, rng.sample(remaining));
+          b = m.board;
+          c = m.cell;
+        }
+        hasMore = (cached[b] >> (16 * p)) & MULTIPLE;
       }
-      if (won) {
-        if (wins[owns[side]] & (1 << b)) return side + 1;
-        owns[side] |= 1 << b;
-        left -= pop(empty);
-        a[b] = 0;
-      } else {
-        int bit = 1 << c;
-        a[b] = q ^ bit ^ (bit << s);
-        left--;
-      }
-      next = (a[c] & 511) ? c : 9;
-      side ^= 1;
+      if (int result = advance(a, own, p, target, open, remaining, b, c, change, hasMore, cached)) return result;
     }
-    return 3;
+    if constexpr (!Lead) return 3;
+    return Turn::scoringResult(pop(own[0]) - pop(own[1]), p);
   }
 };
 }

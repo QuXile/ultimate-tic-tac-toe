@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
-  import { resultNames, type Solved } from './marks';
+  import { prefs } from '../prefs.svelte';
+  import { blindSpotsEnabled, resultNames, type Solved } from './marks';
   import RatingMark from './RatingMark.svelte';
   import ResultMark from './ResultMark.svelte';
   import type { ReviewKey } from './reviewList';
@@ -15,7 +16,8 @@
 {#if kind === 'key'}<Icon name="hint" {size}/>
 {:else if kind === 'lostWin'}<Icon name="trophy" {size}/>
 {:else if kind === 'lostDraw'}<Icon name="balance" {size}/>
-{:else if kind === 'conflict'}<Icon name="swap" {size}/>
+{:else if kind === 'conflict'}
+  {#if blindSpotsEnabled(prefs.rating)}<RatingMark grade="blind" {size}/>{:else}<Icon name="swap" {size}/>{/if}
 {:else if kind === 'note'}<Icon name="note" {size}/>
 {:else if kind === 'missing'}<Icon name="clock" {size}/>
 {:else if kind === 'fastest' || kind === 'longest'}

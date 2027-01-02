@@ -146,6 +146,30 @@
       "asset": "standard/models/standard-value-m4"
     },
     {
+      "id": "scoring-dual-m6-next",
+      "name": "宫内 M6 完整版",
+      "heads": "dual",
+      "verified": [
+        "scoring-default"
+      ],
+      "symmetric": true,
+      "version": "M6 · 第五批自弈",
+      "description": "适用于宫内连线的引导搜索、落子建议和局面评估。可自定首步，空盘预测仅供参考。",
+      "training": "从原版 M6 续训，合并第三至第五批自弈，并对 6,144 个网络与搜索首选不一致的中盘局面加深搜索。",
+      "architecture": "5 层 · 64 维 · 宫与格之间传递消息 · 价值头与策略头",
+      "parameters": 206659,
+      "calibration": "价值温度 1.3174 · 策略温度 1.0911 · 和棋校正已写入模型",
+      "validation": "对原完整版同起点换边，每手 64 次访问的 3,072 局得分率为 52.38%，每手 20 毫秒的 1,024 局为 53.42%。7,091 个关键残局中，直接选点保住最优结果的比例为 94.63%。",
+      "network": {
+        "arch": "local-routes-v1",
+        "width": 64,
+        "depth": 5,
+        "encoding": "graph-v1"
+      },
+      "sha256": "06af924874de7f1033cba7d2254d0fd092fb6ef92cf3b64bfc680dc7de532b50",
+      "asset": "local-lines/models/m6-next"
+    },
+    {
       "id": "scoring-dual-m6",
       "name": "宫内 M6 完整版",
       "heads": "dual",
@@ -242,6 +266,30 @@
       "asset": "local-lines/models/scoring-value-m3"
     },
     {
+      "id": "cross-lines-jan2-joint5",
+      "name": "宫间自弈网络",
+      "heads": "dual",
+      "network": {
+        "encoding": "graph-v1",
+        "arch": "cross-routes-v1",
+        "width": 64,
+        "depth": 5
+      },
+      "verified": [
+        "scoring-cross-balanced"
+      ],
+      "asset": "cross-lines/models/jan2-joint5",
+      "sha256": "3c543620e2f718d1b00e3dd2012253bb30f9f2c9068db4d81a43733cf6e3604a",
+      "description": "比较宫内与跨宫的得分、反击和指引机会。适用于 3×3 宫间连线，可自定首步限制。",
+      "architecture": "5 层 · 64 维 · 48 项特征 · 价值头与策略头",
+      "training": "在第二批自弈版上继续学习三批共 40,800 局自弈数据，并复查中盘分歧。",
+      "calibration": "价值温度 1.0959 · 策略温度 1.1294 · 和棋修正",
+      "parameters": 207683,
+      "symmetric": true,
+      "version": "第五批自弈 · 第 5 轮",
+      "validation": "对第二批自弈版，现行预设同起点换边，每手 64 次访问得分率 54.21%，限时 120 毫秒为 53.94%。4,890 局各取一帧，胜和负命中率由 84.95% 降至 84.66%。首步直接预测与深搜结果差异较大。"
+    },
+    {
       "id": "cross-lines-selfplay-002",
       "name": "宫间自弈网络",
       "heads": "dual",
@@ -290,8 +338,32 @@
       "validation": "4,890 局各取一帧，胜和负命中 84.6%，对数损失 0.3836。网页高级档各 512 局换边，对 Minimax 得分率 83.6%，对 MCTS 为 80.3%。"
     },
     {
+      "id": "line-lead-january-half-value-001",
+      "name": "连线争宫指引网络",
+      "heads": "dual",
+      "network": {
+        "encoding": "graph-v1",
+        "arch": "lead-routes-v1",
+        "width": 64,
+        "depth": 5
+      },
+      "verified": [
+        "standard-lead"
+      ],
+      "asset": "line-lead/models/january-half-value-001",
+      "sha256": "224812fd578cde1c7592c55550d60da7d08f1d787c02173b5dde84f4af37ffa7",
+      "description": "判断追平、夺宫和指引对全盘连宫的影响。适用于 3×3 连线争宫，可自定首步限制。",
+      "architecture": "5 层 · 64 维 · 64 项特征 · 价值头与策略头",
+      "training": "在首版监督权重上加入 7,050 局自弈，降低自弈赛果的训练权重，采用第 8 轮的指数移动平均权重。",
+      "calibration": "价值温度 1.1031 · 策略温度 1.0417",
+      "parameters": 208707,
+      "symmetric": true,
+      "version": "自弈 C 版 · 第 8 轮",
+      "validation": "对首版，现行预设同起点换边，每手 64 次访问得分率 59.13%，限时 20 毫秒为 58.98%。7,036 局各取一帧，胜和负命中率由 74.36% 降至 74.09%。12,591 个关键残局直接选点最优率 95.04%。"
+    },
+    {
       "id": "line-lead-candidate-001",
-      "name": "连线数领先指引网络",
+      "name": "连线争宫指引网络",
       "heads": "dual",
       "network": {
         "encoding": "graph-v1",
@@ -304,7 +376,7 @@
       ],
       "asset": "line-lead/models/candidate-001",
       "sha256": "4cd1141647d85db0807a1b1065ca68423a04af2fe1714433def34f96bdd869fb",
-      "description": "判断追平、夺宫和指引对全盘连宫的影响。适用于 3×3 连线数领先，可自定首步限制。",
+      "description": "判断追平、夺宫和指引对全盘连宫的影响。适用于 3×3 连线争宫，可自定首步限制。",
       "architecture": "5 层 · 64 维 · 64 项特征 · 价值头与策略头",
       "training": "用 10 万局教师对弈中的训练分区和已解残局训练，采用第 11 轮的指数移动平均权重。",
       "calibration": "价值温度 1.0230 · 策略温度 1.0091",

@@ -45,7 +45,7 @@
 </script>
 
 <div class="taskbar" role="group" aria-label="分析任务">
-  <SideDetail name="calculation" title="计算详情" icon="clock" width={720} alignTop>
+  <SideDetail name="calculation" title="计算详情" icon="clock" width={720}>
     {#snippet trigger(props)}
       <button class="minor status" {title} aria-label="计算详情" {...props}>
         {#if activity.state !== 'off'}<AnalysisSignal state={activity.state}/>
@@ -73,7 +73,7 @@
       <button aria-label="取消分析" title="取消分析" onclick={() => ratings.stop()}><Icon name="close" size={14}/></button>
       <AnalysisControl initial/>
     {:else if ratings.issue}
-      <button onclick={() => params.editAi('rating', 'method')}>选择分析方法</button>
+      <button onclick={() => params.editAi('rating', 'method')}>选择评估方法</button>
     {:else if updating}
       <AnalysisControl/>
     {:else}
@@ -83,7 +83,7 @@
           <option value="branch">当前分支</option>
         </select>
       {/if}
-      <button class="primary" onclick={run} disabled={action.disabled} title={action.title}>{action.label}</button>
+      <button class="accent" onclick={run} disabled={action.disabled} title={action.title}>{action.label}</button>
     {/if}
   </div>
   {#if meters.length && (ratings.pending || updating)}
@@ -124,7 +124,7 @@
   }
   @container (max-width: 350px) {
     .actions button { padding-inline: 5px; }
-    .status { padding-right: 0; font-size: 11px; }
+    .status { padding-right: 0; font-size: var(--fs-dense); }
     .readout { gap: 3px; }
   }
   @container (height < 364px) { .taskbar { padding-block: 5px; } }

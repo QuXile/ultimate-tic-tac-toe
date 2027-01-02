@@ -98,7 +98,7 @@ export function chartView(snap: Snap, rule: AnyRule, rates: readonly WinRateView
   const readings = entries.map(row => row && stepReading(row, settings));
   return {
     steps: line.movers.length - 1, cursor: archive.cursor, movers: line.movers,
-    note: '轻点或用方向键查看读数，双击或按回车跳转。',
+    note: '单击或方向键查看，双击或回车跳转。',
     blocks: [...rates.length ? [rateBlock(rates, readings)] : [],
       ...readings.some(e => e?.aiLoss) ? [lossBlock(readings, line.movers, 'aiLoss')] : [],
       ...readings.some(e => e?.proofLoss) ? [lossBlock(readings, line.movers, 'loss')] : [], ...line.blocks],
@@ -115,7 +115,7 @@ function rateBlock(points: readonly WinRateView[], entries: readonly (StepReadin
   const hidden = [...new Set(points.filter(p => p.source === 'hidden').map(p => p.label))].join(' · ');
   const pending = points.filter(p => p.source === 'missing').length;
   const bounded = points.filter(p => p.proofOnly).length;
-  const boundNote = bounded ? bounded + ' 个局面仅有求解结果，暂无胜率' : '';
+  const boundNote = bounded ? bounded + ' 个局面仅有求解结果' : '';
   const ready = points.some(p => p.ready);
   const split = points.some(p => p.split);
   const adjusted = points.map(p => p.source === 'adjusted');
@@ -140,7 +140,7 @@ function rateBlock(points: readonly WinRateView[], entries: readonly (StepReadin
       if (!row?.tempo || p.source === 'hidden' || p.source === 'missing') return label;
       return '实着 · ' + tempoLabel(row) + ' · ' + label;
     }),
-    legendNote: (split ? '和棋平分，曲线为先手。' : '') + '空心为预测，' +
+    legendNote: (split ? '先手得分，和棋平分。' : '') + '空心为预测，' +
       (adjusted.includes(true) ? '菱形为界限修正，' : '') + '实心为已证或终局。',
     emptyText: ready ? '' : [hidden, boundNote].filter(Boolean).join(' · ') || '暂无局面分析结果。',
     partialText: ready ? [hidden, boundNote, pending && `还有 ${pending} 个局面未分析`].filter(Boolean).join(' · ') : '',
@@ -169,7 +169,7 @@ function lossBlock(entries: readonly (StepReading | undefined)[], movers: readon
       if (ai) return loss ? 'AI ' + aiLabel(row.grade) + ' · ' + loss : '';
       return [row.result && resultNames[row.result], tempoLabel(row), loss].filter(Boolean).join(' · ');
     }),
-    legendNote: ai ? '只比较同轮 AI 估分。' : lossUpper.some(n => n !== undefined) ? '竖虚线标出损失上下限。' : '仅计有损失证明的步骤。',
+    legendNote: ai ? '只比较同轮 AI 估分。' : lossUpper.some(n => n !== undefined) ? '竖虚线标出损失上下限。' : '仅计已证损失。',
     emptyText: ready ? '' : '暂无可计分的着法。', partialText: '',
   };
 }
@@ -193,7 +193,7 @@ function timeBlock(options: readonly Option[]): ChartBlock | null {
     labels: ['', ...options.map(o => o.thinkingMs === undefined ? '本步未计时' : '')],
     min: 0, max: Math.max(1, ...options.map(o => o.thinkingMs ?? 0)),
     right: { min: 0, max: Math.max(1, ...totals.map(t => t.values.at(-1)!)) },
-    legendNote: '实线为每步用时，虚线累计已计时的落子。', emptyText: '', partialText: '', breakAtGaps: false,
+    legendNote: '实线为每步用时，虚线为已计时总和。', emptyText: '', partialText: '', breakAtGaps: false,
   };
 }
 

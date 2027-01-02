@@ -102,7 +102,7 @@
   .right .on { outline-color: var(--color); }
   .right button:focus-visible { outline: 2px solid var(--accent); }
   i { width: 18px; height: 18px; }
-  .caption { display: flex; align-items: center; gap: 4px; color: var(--ink); font-size: 13px; white-space: nowrap; }
+  .caption { display: flex; align-items: center; gap: 4px; color: var(--ink); font-size: var(--fs-sm); white-space: nowrap; }
   @media (max-height: 840px), (max-width: 1100px) {
     .demo { --cap: 116px; gap: 8px; }
     .sample { gap: 7px; }

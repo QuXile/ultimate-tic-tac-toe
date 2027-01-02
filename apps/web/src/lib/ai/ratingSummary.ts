@@ -9,7 +9,7 @@ export type StatMark = AiMark | Solved | NonNullable<Assessment['tempo']>;
 export function recordMarks({ base, grade, result, tempo }: StepReading, step: number, record: (key: StatMark, step: number) => void) {
   if (base) {
     record(base, step);
-    // 特殊首选仍计入首选，五档合计等于实际计分步数。
+    // 特殊标记单独列出，五档合计仍等于实际计分步数。
     if (grade && grade !== base) record(grade, step);
   }
   if (result) record(result, step);

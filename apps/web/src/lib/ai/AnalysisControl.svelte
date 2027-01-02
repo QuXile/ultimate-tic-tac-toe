@@ -9,7 +9,7 @@
   const label = $derived(actions[action] + (initial ? '分析' : '深入分析'));
 </script>
 
-<button class={{ primary: initial, compact }} aria-label={label} title={label}
+<button class={['accent', { compact }]} aria-label={label} title={label}
   onclick={() => initial ? ratings.pause() : ratings.toggleIdle()}>
   {#key action}<Icon name={action === 'pause' ? 'pause' : 'play'} size={15}/>{/key}
   <span>{actions[action]}</span>
@@ -20,8 +20,6 @@
     display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 5px;
     height: 32px; padding: 0 10px; font-size: inherit; line-height: 1; white-space: nowrap;
   }
-  button:not(.primary) { color: var(--accent-strong); background: var(--accent-soft); border-color: transparent; }
-  button:not(.primary):hover { border-color: var(--accent); }
   button :global(svg) { animation: icon-in var(--dur) var(--settle); }
   button.compact { height: 28px; padding-inline: 7px; }
   @container (max-width: 390px) {

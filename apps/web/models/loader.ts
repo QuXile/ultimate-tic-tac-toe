@@ -1,10 +1,11 @@
 import type { InferenceSession, Tensor } from 'onnxruntime-web';
-import layouts from './builtin/layout.json';
 import { builtinPredictor, resolveModel, GRAPH_WIDTH, type ModelLoader, type Predictor } from '@uttt/core';
 import schema from '@uttt/core/graph.json' with { type: 'json' };
 import { isSymmetricModel, modelIssue, modelsFor, type Model, type ModelHeads } from './catalog';
 
 type Runtime = typeof import('onnxruntime-web');
+
+declare const __UTTT_MODEL_LAYOUTS__: Record<string, Parameters<typeof builtinPredictor>[1]>;
 
 export function matchesGraph({ inputNames, outputNames }: Pick<InferenceSession, 'inputNames' | 'outputNames'>, heads: ModelHeads) {
   const { inputs, optionalInputs, outputs } = schema.heads[heads];
@@ -77,8 +78,8 @@ export function modelLoader(runtime: URL, read: (id: string) => Promise<Uint8Arr
       await entry.session?.release();
     }
     const bytes = record ? new Uint8Array(await record.file.arrayBuffer()) : await read(id);
-    const layout = layouts[id as keyof typeof layouts];
-    const predict = !record && layout && builtinPredictor(bytes, layout, model.heads === 'dual');
+    const layout = !record && __UTTT_MODEL_LAYOUTS__[id];
+    const predict = layout && builtinPredictor(bytes, layout, model.heads === 'dual');
     const entry = predict ? { predict } : await openModel(runtime, bytes, model.name, model.heads);
     // 能运行专用内核并不代表通过了对称性验证。回退到 ORT 也沿用同一份清单。
     Object.assign(entry.predict, { symmetric: !record && isSymmetricModel(id) });

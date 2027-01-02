@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { build } from 'esbuild';
-import { benchmarkLayouts, modelSource } from './engine.mjs';
+import { modelSource } from './engine.mjs';
+import { modelDefines } from '../models/assets.ts';
 import { searchDefines } from '@uttt/core/wasm';
 import { arenaRules, pairedScores } from '../../../packages/core/training/arena.mjs';
 import { pool, workerCount } from '../../../packages/core/training/reference.mjs';
@@ -12,7 +13,8 @@ import { pool, workerCount } from '../../../packages/core/training/reference.mjs
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
 function model(root, key, layouts, strategy) {
-  if (key === 'mcts' || key === 'minimax') return { id: key, strategy };
+  if (key === 'minimax') return { id: key };
+  if (key === 'mcts') return { id: key, strategy: strategy === 'classic' ? 'classic' : 'auto' };
   const { dir, entry, layout } = modelSource(resolve(root, key));
   layouts[entry.id] = layout;
   if (entry.heads !== 'dual') throw Error('网页对战需要双头模型');
@@ -51,7 +53,6 @@ if (isMainThread) {
     throw Error('两份不同模型共用了模型标识。请用不同的 identifier 导出，避免误用同一权重。');
   const threads = Math.min(config.workers ?? Math.min(8, workerCount()), games / 2);
   const source = (await build({
-    plugins: benchmarkLayouts(layouts),
     stdin: { resolveDir: import.meta.dirname, contents: `
       import { enableSearch } from '../../../packages/core/src/ai/wasm';
       enableSearch();
@@ -61,7 +62,7 @@ if (isMainThread) {
       export { mctsSearch, MCTS_TUNING_DEFAULTS } from '../../../packages/core/src/ai/mcts';
       export { modelLoader } from '../models/loader';
     ` }, platform: 'node', format: 'esm', bundle: true, write: false,
-    define: { ...searchDefines, __UTTT_MODELS__: JSON.stringify(models.filter(m => m.dir)) },
+    define: { ...searchDefines, ...modelDefines(models.filter(m => m.dir), layouts) },
   })).outputFiles[0].contents;
   const url = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
   const { createRng, AI_LEVELS } = await import(url);
@@ -97,7 +98,7 @@ if (isMainThread) {
     if (!dir && id === 'minimax') return (s, rng, timeLimitMs, cache) => {
       let report;
       const move = minimaxSearch(rule, s, s.current, {
-        maxDepth: fixed.depth, nodeLimit: presetLevel && fixed.nodeLimit, temperature: fixed.temperature, strategy, timeLimitMs, cache,
+        maxDepth: fixed.depth, nodeLimit: presetLevel && fixed.nodeLimit, temperature: fixed.temperature, timeLimitMs, cache,
       }, rng, info => { report = info; });
       return { move, visits: report.nodes, reused: report.reused, timedOut: report.timedOut };
     };

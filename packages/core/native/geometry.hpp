@@ -52,12 +52,16 @@ struct Geometry {
   Through through[BOARDS];
   Cross across[MOVES];
   inline static int spread[512];
-  inline static uint16_t open[65536], completions[65536];
+  // 搜索一次只使用一种尺寸。小宫直接按占位查表，大宫复用这块空间保存分段的线集合。
+  union Index {
+    struct { uint16_t open[65536], completions[65536]; } dense;
+    struct { Half low[8192], high[4096]; int cover[6][256]; } split;
+  };
+  inline static Index index;
   inline static uint8_t scores[65536];
   int weights[BOARDS], neighbors[BOARDS];
-  inline static Half low[8192], high[4096];
-  inline static int cover[6][256];
 
+  int completions(int mark) const { return index.dense.completions[mark]; }
   bool small() const { return n == 9 && k == 3; }
 
   void configure() {
@@ -119,17 +123,21 @@ struct Geometry {
       if (k > 2) {
         // 每字节代表八条线，查一次表得到它们覆盖的所有格。
         for (int group = 0; group < 6; ++group) {
-          auto &cells = cover[group];
+          index.split.cover[group][0] = 0;
+          auto &cells = index.split.cover[group];
           for (int mask = 1; mask < 256; ++mask) {
             const int i = 8 * group + first(mask);
             cells[mask] = cells[mask & (mask - 1)] | (i < count ? lines[i] : 0);
           }
         }
-        fill(low, 0, 8191);
-        fill(high, 13, full >> 13);
+        fill(index.split.low, 0, 8191);
+        fill(index.split.high, 13, full >> 13);
       }
       return;
     }
+    index.dense.open[0] = 0;
+    auto &open = index.dense.open;
+    auto &completions = index.dense.completions;
     memset(completions, 0, (full + 1) * sizeof(*completions));
     memset(open, 0, (full + 1) * sizeof(*open));
     memset(scores, 0, full + 1);
@@ -159,7 +167,7 @@ struct Geometry {
     }
   }
 
-  u64 complete(int x) const { return low[x & 8191].complete & high[x >> 13].complete; }
+  u64 complete(int x) const { return index.split.low[x & 8191].complete & index.split.high[x >> 13].complete; }
 
   int adjacent(int x) const {
     const int horizontal = ((x << 1) & (full ^ leftColumn)) | ((x & ~leftColumn) >> 1);
@@ -168,9 +176,10 @@ struct Geometry {
   }
 
   int winning(int x) const {
-    if (n <= 16) return completions[x];
+    if (n <= 16) return completions(x);
     if (k == 2) return adjacent(x) & ~x;
-    const Half &a = low[x & 8191], &b = high[x >> 13];
+    const Half &a = index.split.low[x & 8191], &b = index.split.high[x >> 13];
+    const auto &cover = index.split.cover;
     const u64 bits = (a.oneShort & b.complete) | (a.complete & b.oneShort);
     int mask = cover[0][bits & 255] | cover[1][(bits >> 8) & 255] |
                cover[2][(bits >> 16) & 255] | cover[3][(bits >> 24) & 255];
@@ -228,7 +237,7 @@ struct Geometry {
       }
       return mask;
     }
-    if (n <= 16) return !(open[o] & empty) | (!(open[x] & empty) << 1);
+    if (n <= 16) return !(index.dense.open[o] & empty) | (!(index.dense.open[x] & empty) << 1);
     if (k > 2) return !(complete(full ^ o) & ~complete(x)) |
                        (!(complete(full ^ x) & ~complete(o)) << 1);
     const int near = adjacent(empty);

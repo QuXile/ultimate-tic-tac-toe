@@ -8,7 +8,7 @@ import { neuralSearch } from './search';
 export const visits = { key: 'visits', default: NORMAL.visits, min: 2, max: STRONGEST.visits };
 export const exploration = {
   key: 'exploration', label: '探索强度', type: 'float', default: modelExploration(), min: 0.1, max: 10,
-  description: '数值越大，越愿意尝试尚未充分搜索的走法。',
+  description: '值越大，越常尝试访问较少的走法。',
 } as const;
 const MODEL_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const modes: SettingDef[] = [
@@ -19,21 +19,21 @@ const modes: SettingDef[] = [
   {
     key: 'mode', label: '决策方式', type: 'select', default: 'puct',
     options: [{ value: 'puct', label: '引导搜索' }, { value: 'policy', label: '直接选点' }],
-    description: mode => mode === 'policy' ? '按双头模型的策略选点，只分析当前局面。'
-      : '用模型引导 PUCT 向前搜索。首次加载用时另计，最后一次分析可能略超时。',
+    description: mode => mode === 'policy' ? '双头模型直接选点。'
+      : '模型引导搜索。首次加载另计，最后一次分析可能略超时。',
   },
 ];
 
 const tuning: SettingDef[] = [
   { ...exploration, visibleWhen: s => s['mode'] !== 'policy' },
-  { ...TEMPERATURE, description: '设为 0 时选排名最高的走法。增大后，落子更有变化。' },
+  { ...TEMPERATURE, description: '0 选排名最高的走法，越大越随机。' },
   noteInfoSetting('在每步备注中记录模型、分析次数和用时。'),
 ];
 
 export function neuralAi(rule: Rule): AIFactory {
   const limit = visits;
   const budget = searchSettings('访问次数', { ...limit, type: 'int', label: '访问次数',
-    description: '每次沿一条分支向前搜索，起始局面计一次。' });
+    description: '每次搜索一条分支，起始局面计一次。' });
   const settings = [...modes, ...budget.map(def => ({ ...def, visibleWhen: (s: Settings) =>
     s['mode'] !== 'policy' && def.visibleWhen?.(s) !== false })), ...tuning];
   return {

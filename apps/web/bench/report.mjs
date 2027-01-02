@@ -25,28 +25,17 @@ function cases(b) {
     tests.set(`快速模拟 ${label} 4×3 / 2000 次`, () => b.estimateWinRateMcts(rule, state.grid, state, {
       budget: { playouts: 2000, timeLimitMs: 0 }, rng,
     }));
-    const ai = rule.ais.find(a => a.id === 'minimax').create({ strategy: b.specializedStrategy(b.searchProfile(state), 'minimax').id, budget: 'work', depth: 6, temperature: 0 }, undefined, rng);
-    tests.set(`Minimax ${label} 4×3 / 6 层`, () => ai.selectMove(state, state.current));
   }
   let seed = 0;
-  for (const [preset, label] of [
-    ['scoring-default', '积分'], ['standard-default', '标准'], ['conquest-default', '抢宫'], ['line-points', '组合'],
-  ]) {
-    for (const side of [3, 4]) {
-      const repeats = side === 3 ? 2 : preset === 'scoring-default' ? 18 : 1;
-      const settings = { ...b.presetSettings(preset), ...b.ANY_OPENING, cols: side, rows: side, k: side === 4 && preset !== 'scoring-default' ? 3 : 0 };
-      const states = (side === 3 ? [0, 6, 12] : [0]).map(
-        step => advance(b, rule, settings, step, 0x5eed0000 + ++seed * 101),
-      );
-      const ai = rule.ais.find(a => a.id === 'minimax').create({
-        strategy: b.specializedStrategy(b.searchProfile(states[0]), 'minimax').id, budget: 'work', depth: side === 3 ? 6 : 4, temperature: 0,
-      }, undefined, b.createRng(312));
-      tests.set(`Minimax ${label} ${side}×${side} / ${states.length * repeats} 次`, () => {
-        for (let i = 0; i < repeats; i++) {
-          for (const state of states) ai.selectMove(state, state.current);
-        }
-      });
-    }
+  for (const preset of b.BUILTIN_PRESETS) {
+    const settings = b.presetSettings(preset);
+    const states = [0, 6, 12].map(step => advance(b, rule, settings, step, 0x5eed0000 + ++seed * 101));
+    const ai = rule.ais.find(a => a.id === 'minimax').create({
+      budget: 'work', depth: 6, temperature: 0,
+    }, undefined, b.createRng(312));
+    tests.set(`Minimax ${preset.name} / 6 次`, () => {
+      for (let i = 0; i < 2; i++) for (const state of states) ai.selectMove(state, state.current);
+    });
   }
   for (const size of [3, 5]) {
     const settings = { ...rule.defaults(), cols: size, rows: size };
@@ -121,7 +110,6 @@ function cases(b) {
 }
 
 const probes = `
-  export { specializedStrategy } from '@uttt/core'
   export { estimateWinRateMcts } from './packages/core/src/winRate'
   export { mctsSearch, MCTS_TUNING_DEFAULTS } from './packages/core/src/ai/mcts'
   export * as wasm from './packages/core/src/ai/wasm'

@@ -70,7 +70,7 @@
     <section>
       <h3>{taskNames.refresh}<span>已处理 <b>{ratings.refresh.processed} / {ratings.refresh.total}</b> 步</span></h3>
       {@render meter(taskNames.refresh, ratings.refresh.processed, ratings.refresh.total)}
-      <p>新一轮估算完成前保留上次读数。已有证明继续生效。</p>
+      <p>重估期间保留上次读数和已有证明。</p>
     </section>
   {/if}
   <section>
@@ -84,32 +84,31 @@
       <p>剩余 {formatElapsed(ratings.allocation.left)} · 每步约 {formatElapsed(ratings.allocation.ms)}</p>
     {/if}
   </section>
-  {#if ratings.canDeepen}
+  {#if ratings.canDeepen && !plan.empty && !ratings.issue}
     <div class="scope">
       <strong>分支深入</strong>
       {#if !ratings.manual && ratings.idleEnabled}<span>自动深入{pending ? ' · ' + ratings.idleStatus : ''}</span>
-      {:else if !plan.empty && ratings.count < ratings.limit}<span>仅统计已初评步骤</span>
+      {:else if ratings.count < ratings.limit}<span>仅统计已初评步骤</span>
       {:else if !ratings.manual}<span>仅手动</span>{/if}
     </div>
-    {#if !plan.empty}
-      {#if plan.ai}{@render queue(taskNames.ai, plan.ai)}{/if}
-      {#if plan.proof}{@render queue(taskNames.proof, plan.proof, true)}{/if}
-      {#if plan.proof?.capped}<p>达到追加上限的步骤已停止计算，仍可能有未确定的结果或步数。</p>{/if}
-    {:else}
-      <p>完成初评后，才能继续深入该步。</p>
-    {/if}
+    {#if plan.ai}{@render queue(taskNames.ai, plan.ai)}{/if}
+    {#if plan.proof}{@render queue(taskNames.proof, plan.proof, true)}{/if}
+    {#if plan.proof?.capped}<p>达到上限后，结果或步数可能仍未确定。</p>{/if}
   {/if}
 
   <div class="settings">
-    <button class="minor" aria-label="调整计算上限" onclick={() => params.editAi('rating', 'budget')}>
-      计算上限<Icon name="adjust" size={14}/>
-    </button>
-    <button class="minor" onclick={() => params.editAi('rating', 'automation')}>
-      自动深入 · {auto === 'end' ? '终局后' : auto === 'paused' ? '暂停或终局' : '关闭'}<Icon name="adjust" size={14}/>
-    </button>
+    {#if ratings.issue}
+      <button class="minor" onclick={() => params.editAi('rating', 'method')}>选择评估方法<Icon name="adjust" size={14}/></button>
+    {:else}
+      <button class="minor" aria-label="调整计算上限" onclick={() => params.editAi('rating', 'budget')}>
+        计算上限<Icon name="adjust" size={14}/>
+      </button>
+      <button class="minor" onclick={() => params.editAi('rating', 'automation')}>
+        自动深入 · {auto === 'end' ? '终局后' : auto === 'paused' ? '暂停或终局' : '关闭'}<Icon name="adjust" size={14}/>
+      </button>
+    {/if}
   </div>
   {#if !ratings.issue}
-    {#if ratings.count && !ratings.refresh}<p class="hint">重新估算使用初评设置，保留已有证明。</p>{/if}
     <div class="actions">
       {#if !pending && ratings.count < ratings.limit}
         <button onclick={() => ratings.start('branch')}>分析剩余步骤</button>
@@ -117,7 +116,7 @@
         <button onclick={() => ratings.deepen('branch')}>深入本分支</button>
       {/if}
       {#if ratings.count}
-        <button disabled={pending} onclick={() => ratings.start('branch', true)}>重新估算本分支</button>
+        <button disabled={pending} title="按初评设置重估，保留已有证明" onclick={() => ratings.start('branch', true)}>重新估算本分支</button>
       {/if}
     </div>
   {/if}
@@ -153,5 +152,4 @@
   .actions button { flex: 1; min-height: 32px; justify-content: center; }
   p { color: var(--fg-2); margin: 0 0 12px; }
   section p { margin: 6px 0 0; }
-  .hint { margin: 5px 0 0; }
 </style>

@@ -8,8 +8,8 @@
   let {
     defs,
     group,
+    bare = false,
     icons,
-    controls,
     values: source,
     disabled = false,
     reading = false,
@@ -23,8 +23,8 @@
   }: {
     defs: readonly SettingDef[];
     group?: string;
+    bare?: boolean;
     icons?: Readonly<Record<string, ComponentProps<typeof InlineSetting>['icon']>>;
-    controls?: Readonly<Record<string, ComponentProps<typeof InlineSetting>['locate']>>;
     values: Settings;
     disabled?: boolean;
     reading?: boolean;
@@ -75,11 +75,13 @@
 </script>
 
 <div class="in-place">
-  <SettingBar {group} {scope} {reading} {help} disabled={disabled || unchanged} onreset={reset}/>
+  {#if !bare}
+    <SettingBar {group} {scope} {reading} {help} disabled={disabled || unchanged} onreset={reset}/>
+  {/if}
   {#each defs as field (field.key)}
     {#if !field.visibleWhen || field.visibleWhen(complete)}
       {#if headings?.[field.key]}<h4>{headings[field.key]}</h4>{/if}
-      <InlineSetting {field} values={complete} icon={icons?.[field.key]} locate={controls?.[field.key]} {reading} {disabled}
+      <InlineSetting {field} values={complete} icon={icons?.[field.key]} {reading} {disabled}
         error={checked.errors[field.key]} extra={extraFor?.(field, values)}
         onchange={(value, settled) => update(field, value, settled)}/>
     {/if}
@@ -90,7 +92,7 @@
   .in-place { display: grid; min-width: 0; gap: 3px; }
   h4 {
     display: flex; align-items: center; gap: 10px; margin: 10px 0 2px;
-    color: var(--accent-strong); font-size: 13px; font-weight: 600;
+    color: var(--accent-strong); font-size: var(--fs-sm); font-weight: 600;
   }
   h4::after { content: ''; height: 1px; background: var(--line); flex: 1; }
 </style>

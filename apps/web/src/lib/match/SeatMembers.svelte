@@ -56,9 +56,9 @@
   .row:first-child { flex-wrap: wrap; }
   .actions { margin-left: auto; flex: none; }
   h3 { min-width: 0; }
-  button, select { font-size: 13px; padding: 6px 10px; height: var(--control-h); }
+  button, select { font-size: var(--fs-sm); padding: 6px 10px; height: var(--control-h); }
   button { flex: none; white-space: nowrap; gap: 5px; }
   select { min-width: 0; flex: 1; text-overflow: ellipsis; }
-  p { font-size: 12px; color: var(--fg-3); margin: 0; }
+  p { font-size: var(--fs-xs); color: var(--fg-3); margin: 0; }
   @media (max-width: 380px) { button { padding-inline: 6px; } }
 </style>

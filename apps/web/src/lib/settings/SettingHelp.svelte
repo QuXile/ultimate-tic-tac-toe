@@ -16,7 +16,7 @@
       </button>
     {/snippet}
     <dl>
-      {#each items as [term, text]}
+      {#each items.filter(([, text]) => text) as [term, text]}
         <dt>{term}</dt>
         <dd>{text}</dd>
       {/each}

@@ -20,7 +20,7 @@ async function serve(algorithm, iterations) {
   try {
     const native = buildNative(plan);
     await Promise.all(Array.from({ length: count }, async () => {
-      const w = new Worker(new URL(import.meta.url), { workerData: { source, native, iterations, domain, algorithm, strategy: plan.strategy } });
+      const w = new Worker(new URL(import.meta.url), { workerData: { source, native, iterations, domain, algorithm } });
       workers.push(w);
       await once(w, 'message');
     }));
@@ -47,7 +47,7 @@ if (!isMainThread) {
   await search(initial, 1, core.createRng(1), 0, 1);
   parentPort.on('message', async ({ moves, seed }) => {
     const s = moves.reduce(advance, initial);
-    const m = await search(s, +(workerData.algorithm === 'mcts'), core.createRng(seed), workerData.iterations, workerData.iterations, undefined, workerData.strategy);
+    const m = await search(s, +(workerData.algorithm === 'mcts'), core.createRng(seed), workerData.iterations, workerData.iterations);
     parentPort.postMessage(m);
   });
   parentPort.postMessage(true);

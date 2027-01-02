@@ -20,10 +20,10 @@ export interface Predictor {
 }
 
 // 节点顺序及特征列属于模型接口，见 docs/models.md。
-export function supportsGraph(state: Position) {
+export function supportsGraph(state: Position, profile = searchProfile(state)) {
   const [x, o] = state.ban;
   if (x !== o || !['line', 'anyStuck', 'bothStuck', 'never'].includes(x)) return false;
-  const g = state.goals, { kind, preset } = searchProfile(state);
+  const g = state.goals, { kind, preset } = profile;
   if (preset === graph.rules['line-lead'].preset) return true;
   if (kind === 'points' || kind === 'cross') return g.ranking.length === 1 || g.fallback === 'draw';
   return g.ownership === 'first' && (kind === 'claim' && g.ranking[0] === 'territory' ||

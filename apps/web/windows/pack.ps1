@@ -56,7 +56,7 @@ if ($Release) {
     $dest = (New-Item -ItemType Directory -Force -Path "../../release/v$version").FullName
     $app = [IO.Path]::GetFileName($exe)
     Copy-Item -LiteralPath $exe -Destination $dest -Force
-    $readme = @{ 'README.md' = '../../README.md' }
+    $readme = @{ 'README.md' = '../../README.md'; 'design.md' = '../../design.md' }
     foreach ($file in Get-ChildItem -LiteralPath '../../docs' -File) {
         $readme["docs/$($file.Name)"] = $file.FullName
     }

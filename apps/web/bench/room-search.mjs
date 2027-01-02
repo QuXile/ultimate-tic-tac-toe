@@ -12,7 +12,7 @@ const { values } = parseArgs({ options: {
   cores: { type: 'string', default: String(availableParallelism()) },
   seed: { type: 'string', default: '92913' }, paths: { type: 'string' },
   lifecycle: { type: 'boolean' },
-  dual: { type: 'boolean' }, unrestricted: { type: 'boolean' }, separate: { type: 'boolean' },
+  unrestricted: { type: 'boolean' }, separate: { type: 'boolean' },
 } });
 const rooms = Number(values.rooms), turns = Number(values.turns), cores = Number(values.cores);
 const seed = Number(values.seed);
@@ -44,7 +44,7 @@ const track = () => { peak = Math.max(peak, process.memoryUsage.rss()); };
 const timer = setInterval(track, 10);
 const stopping = [];
 const samples = [], waits = [], starts = new WeakMap();
-const reused = { mcts: 0, minimax: 0 };
+const reused = { mcts: 0 };
 function createChannel() {
   created++;
   const channel = searchThread(url, modelDir, null, done => stopping.push(done));
@@ -57,31 +57,30 @@ function createChannel() {
     },
     listen(handlers) {
       return listen({ ...handlers, onMessage(data) {
-        if (data.note?.includes('沿用')) reused[data.note.startsWith('MCTS') ? 'mcts' : 'minimax']++;
+        if (data.note?.includes('沿用')) reused.mcts++;
         handlers.onMessage(data);
       } });
     },
   };
 }
-const pool = values.separate || values.unrestricted ? null : new AIWorkerPool(Math.max(4, queue.capacity), createChannel);
+const pool = values.separate || values.unrestricted ? null : new AIWorkerPool(Math.max(2, queue.capacity), createChannel);
 const host = () => {
   const local = pool?.host(game.meta.id) ?? new WorkerAIHost({ ruleId: game.meta.id, createChannel });
   const measured = {
     request(request) {
       if (starts.has(request)) waits.push(performance.now() - starts.get(request));
-      const cost = request.aiId === 'dual' ? 2 : 1;
-      active += cost;
+      active++;
       maximum = Math.max(maximum, active);
       const job = local.request(request);
-      return { result: job.result.finally(() => active -= cost), cancel: job.cancel };
+      return { result: job.result.finally(() => active--), cancel: job.cancel };
     },
     dispose() { local.dispose(); },
   };
   return values.unrestricted ? measured : queue.attach(measured);
 };
 const players = Array.from({ length: rooms }, host);
-const aiId = values.dual ? 'dual' : 'mcts';
-const settings = { iterations: 16384, budget: 'work', ...(values.dual ? { depth: 8, nodeLimit: 150000 } : {}) };
+const aiId = 'mcts';
+const settings = { iterations: 16384, budget: 'work' };
 const ruleSettings = game.defaults();
 try {
   await Promise.all(players.map(async (player, room) => {

@@ -88,10 +88,10 @@ export function reference(core, { plan, search } = {}) {
     if (key && openings.has(key)) return openings.get(key);
     let move;
     if (search) {
-      move = await search(oriented, engine, rng, depth, iterations, undefined, plan?.strategy);
+      move = await search(oriented, engine, rng, depth, iterations);
     } else {
       const ai = factories[engine].create({ budget: 'work', temperature: 0, exploration: plan?.exploration ?? 0.56,
-        depth, nodeLimit: 0, iterations, strategy: plan?.strategy }, undefined, rng);
+        depth, nodeLimit: 0, iterations }, undefined, rng);
       move = id(ai.selectMove(oriented, oriented.current));
     }
     if (key && openings.size < 16384) openings.set(key, move);

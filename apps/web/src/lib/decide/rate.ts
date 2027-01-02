@@ -4,8 +4,8 @@ import {
   type FairnessTally, type ModelPrediction, type Player, type WinRateBudget,
 } from '@uttt/core';
 import type { AnalysisSnapshot } from '../ai/fairness';
-import { tempoMark } from '../match/marks';
-import { MIN_OPENING_SAMPLES } from './opening';
+import { resultCodes, resultNames, tempoMark } from '../match/marks';
+import { MIN_OPENING_SAMPLES, openingMargin, openingResult } from './opening';
 import { distanceCode, distanceLabel, distanceNote, readDistance, separateLength, type DistanceView } from './distance';
 import { playerName } from '../settings/format';
 import { hasSteps } from '../ai/ratingSettings';
@@ -42,6 +42,7 @@ export interface WinRateView {
   /** 候选已落下以后仍需的步数，可为界限或不完整的保和集合。 */
   distance?: DistanceView;
   verdict?: string;
+  bound?: { player: Player; result: 'lower' | 'upper'; propagated?: boolean };
   /** 无可显示的胜率时，按先、后手保留已证结果或界限，不给图表填概率。 */
   proofOnly?: readonly [string, string];
   label: string;
@@ -55,6 +56,19 @@ export function rateUnderline(view: Partial<WinRateView> | null) {
 
 export function ratePct(view: WinRateView, player: Player): number | null {
   return view.ready ? (player === 0 ? view.p0 : view.p1) : null;
+}
+
+// 局面摘要注明棋手，棋谱的两列则各自按该方视角读界限。
+function boundFor(bound: NonNullable<WinRateView['bound']>, column: Player) {
+  if (column === bound.player) return bound.result;
+  return bound.result === 'lower' ? 'upper' : 'lower';
+}
+
+export function compactVerdict(view: Partial<WinRateView>, column?: Player) {
+  const { bound } = view;
+  if (!bound) return column === undefined ? view.verdict : view.proofOnly?.[column];
+  if (column === undefined) return playerName(bound.player) + ' ' + resultCodes[bound.result];
+  return resultCodes[boundFor(bound, column)];
 }
 
 function read([x, draw, o]: Probabilities) {
@@ -97,27 +111,30 @@ export function candidateRate(c: RatingCandidate | undefined, player: Player, se
   const proof = c.exact && c.low === c.high ? certain(c.low, player) : undefined;
   // 搜索开始时的基准只用于识别妙手，不能显示为最新估算。
   const ai = c.estimate === undefined && c.weak !== undefined ? undefined : c.rates;
+  const limit = proof ? undefined : c.low === .5 ? 'lower' : c.high === .5 ? 'upper' : undefined;
+  const bound: WinRateView['bound'] = limit && { player, result: limit, propagated: c.propagated };
   const verdict = proof ? proof[1] ? '必和' : proof[0] ? '先手必胜' : '后手必胜'
-    : c.low === .5 || c.high === .5 ? (player ? '后手' : '先手') + (c.low === .5 ? '至少和' : '至多和') : undefined;
-  const bound = !proof && verdict
+    : limit ? playerName(player) + resultNames[limit] : undefined;
+  const boundLabel = bound
     ? (c.propagated ? '反推已证' : '已证') + (opening === undefined ? ' · 此着' : opening ? ' · 开局' : ' · ') + verdict : '';
   if (!ai && bound) {
-    const firstSafe = (c.low === .5) === (player === 0);
-    return { ...empty(bound), source: 'bound', verdict, proofOnly: firstSafe ? ['至少和', '至多和'] : ['至多和', '至少和'] };
+    return { ...empty(boundLabel), source: 'bound', verdict, bound,
+      proofOnly: [resultNames[boundFor(bound, 0)], resultNames[boundFor(bound, 1)]] };
   }
   const remaining = proof && distances ? readDistance(c.steps, opening === undefined ? 1 : 0) : undefined;
   const distance = distanceLabel(remaining);
   const winner: Player | null = !proof || proof[1] ? null : proof[0] ? 0 : 1;
-  const code = distanceCode(winner === null ? .5 : 1, remaining);
-  // 仍有上下界时，保留胜率数字和详细说明。不能把区间标成唯一剩余步数。
-  const ending = code && distance && code.length <= 6 && remaining?.kind !== 'range'
+  const code = distanceCode(winner === null ? .5 : 1, remaining, 6);
+  // 区间和未查全的集合只写入详情，保留胜率数字。
+  const ending = code && distance && code.length <= 6 && remaining?.kind !== 'range' &&
+    (remaining?.kind !== 'draws' || remaining.complete)
     ? { winner, code, label: distance } : undefined;
   const proven = proof && (c.propagated ? '反推已证' : '已证') + ' · ' + verdict +
     (code ? ' ' + code : '') + (distance && (!code || remaining?.kind !== 'exact')
       ? ' · ' + (separateLength(remaining) ? distance : '还需 ' + distance) : '');
   const label = c.rawRates ? 'AI 估计（已校准）' : 'AI 估计';
   const prediction = ai && [opening, label + ' · ' + probabilityText(ai)].filter(Boolean).join('\n');
-  const evidence = [proven || bound, distanceNote(remaining)].filter(Boolean).join('\n');
+  const evidence = [proven || boundLabel, distanceNote(remaining)].filter(Boolean).join('\n');
   if (precise && proof && proven) {
     const { p0, p1, draws } = displayed(proof, split, player);
     return { ready: true, source: 'proved', label: proven, title: [evidence, prediction].filter(Boolean).join('\n'),
@@ -132,7 +149,7 @@ export function candidateRate(c: RatingCandidate | undefined, player: Player, se
   const summary = adjusted ? '按已证界限修正' : label;
   const title = [split && (adjusted ? summary + ' · ' : '') + '和棋平分 · 先手 ' + p0.toFixed(1) + '% · 后手 ' + p1.toFixed(1) + '%',
     prediction, evidence].filter(Boolean).join('\n');
-  return { ready: true, source: adjusted ? 'adjusted' : 'estimate', proof: proven || bound || undefined,
+  return { ready: true, source: adjusted ? 'adjusted' : 'estimate', proof: proven || boundLabel || undefined, bound,
     label: summary, title, p0, p1, draws, split, verdict, distance: remaining };
 }
 
@@ -254,14 +271,25 @@ export function precision(n: number, halfWidth: number) {
   return '近似 95% 抽样误差 ' + formatMargin(halfWidth);
 }
 
-function comparison({ wins, playouts }: FairnessTally) {
-  const difference = wins[0] - wins[1];
-  if (playouts < MIN_OPENING_SAMPLES) return { text: '样本较少，暂不比较双方。' };
-  if (!difference) return { text: '双方胜率持平。' };
-  const gap = percent1(Math.abs(difference) / playouts);
-  if (gap === 0) return { text: '双方胜率相差不到 0.1 个百分点。' };
-  const leader: Player = difference > 0 ? 0 : 1;
-  return { leader, text: `方胜率高 ${gap.toFixed(1)} 个百分点。` };
+// 均衡按预计得分偏离 50% 不超过 1 个百分点展示，不作为停止条件。
+export function openingVerdict(result: FairnessTally | ModelPrediction) {
+  const margin = openingMargin(result);
+  if (!('probabilities' in result)) {
+    if (result.playouts < MIN_OPENING_SAMPLES) return '评估中';
+    const { errors } = fairnessRates(result);
+    if (Math.abs(margin) <= errors[0] + errors[1] && Math.max(errors[0], errors[1]) > .01) return '暂难判断';
+  }
+  if (Math.abs(margin) <= .02 + 1e-10) return '接近均衡';
+  return margin > 0 ? '先手占优' : '后手占优';
+}
+
+function comparison(result: FairnessTally | ModelPrediction): { leader?: Player; text: string } {
+  if (!('probabilities' in result) && result.playouts < MIN_OPENING_SAMPLES) return { text: '样本较少' };
+  const difference = openingMargin(result);
+  if (!difference) return { text: '持平' };
+  const gap = percent1(Math.abs(difference));
+  if (!gap) return { text: '不到 0.1 个百分点' };
+  return { leader: difference > 0 ? 0 : 1, text: `高 ${gap.toFixed(1)} 个百分点` };
 }
 
 export function fairnessViewOf(snapshot: AnalysisSnapshot, budget?: WinRateBudget) {
@@ -271,28 +299,29 @@ export function fairnessViewOf(snapshot: AnalysisSnapshot, budget?: WinRateBudge
   const { playouts: n, wins, draws, plies, elapsedMs: busyMs } = tally;
   const verify = budget?.neural?.mode === 'verify';
   const duel = verify || !!budget?.movePlayouts;
-  const statusText = state === 'failed' ? '公平性评估失败。'
+  const statusText = state === 'failed' ? '评估失败'
+    : state === 'paused' ? '已暂停' : snapshot.waiting ? snapshot.waiting
     : budget?.neural && !point?.prediction ? '正在预测开局…'
     : n ? '' : duel ? '正在进行前两局…' : '正在模拟开局…';
-  if (!n) return { statusText, reading: null, rows: [] };
+  const result = openingResult(point);
+  const main = {
+    statusText, result, reading: result ? percentages(result) : null,
+    comparison: result && comparison(result),
+  };
+  if (!n) return { ...main, rows: [], countsText: '', precisionText: undefined, timing: '' };
 
   const rates = fairnessRates(tally);
-  const countsText = (duel ? `已对弈 ${formatCount(n)} 局` : `已模拟 ${formatCount(n)} 次`)
-    + ` · 共 ${formatCount(plies)} 步`;
-  const precisionText = `用时 ${formatElapsed(elapsedMs)} · ${precision(n, rates.halfWidth!)}`;
+  const countsText = duel ? `逐手对弈 ${formatCount(n)} 局` : `快速模拟 ${formatCount(n)} 次`;
   function row(player: Player | null, rate: number, count: number) {
-    const label = player === null ? '和棋' : playerName(player);
-    const text = formatPercent1(rate);
-    const pillTip = [
-      `${verify ? '神经网络' : 'MCTS'} ${duel ? '逐手对弈' : '快速模拟'} · ${countsText}`,
-      `${label}${player === null ? '' : '胜'} ${text}（${formatCount(count)}/${formatCount(n)}）`,
-      precision(n, rates.errors[player ?? 2]),
-      `用时 ${formatElapsed(elapsedMs)} · 累计计算 ${formatElapsed(busyMs)}`,
-    ].join('\n');
-    return { count: formatCount(count), pillTip };
+    return {
+      player, count: formatCount(count), rate: formatPercent1(rate),
+      error: n >= MIN_OPENING_SAMPLES ? formatMargin(rates.errors[player ?? 2]) : undefined,
+    };
   }
   return {
-    statusText, countsText, precisionText, reading: percentages(tally), comparison: comparison(tally),
+    ...main, countsText,
+    precisionText: n >= MIN_OPENING_SAMPLES ? precision(n, rates.halfWidth!) : undefined,
+    timing: `${formatCount(plies)} 步 · 用时 ${formatElapsed(elapsedMs)} · 计算 ${formatElapsed(busyMs)}`,
     rows: [
       row(0, rates.p0, wins[0]),
       row(null, rates.draw, draws),

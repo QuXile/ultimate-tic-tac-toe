@@ -40,6 +40,26 @@ it('直接选点屏蔽非法高分，PUCT 将对方的胜势视作本方的劣�
   expect(await choose('puct')).toEqual({ board: 0, cell: 1 });
 });
 
+it('零温搜索在热门着明显偏负时保和，仍保留未证局面的真实读数和有温度采样', async () => {
+  let s = rule.create({ ...scoring, cols: 2, rows: 2, k: 2, firstBoards: '*', firstCells: '*', ranking: 'score' });
+  for (const id of [8, 0, 2, 9, 6, 10, 11, 12, 3, 15]) s = rule.apply(s, s.grid, moveOf(id, 4));
+  const draw = moveOf(14, 4), other = moveOf(13, 4);
+  expect(rule.apply(s, s.grid, draw).settled?.kind).toBe('draw');
+  const search = (edge: number, temperature = 0) => {
+    const predict: Predictor = async ({ nodes, cells }) => ({
+      wdl: Float32Array.from(nodes[8 * GRAPH_WIDTH + 9] ? [edge, -12, 0] : [0, -12, edge]),
+      policy: Float32Array.from(cells, i => i === 14 ? .5 : 0),
+    });
+    return neuralSearch(rule, s, predict, {
+      mode: 'puct', limit: 4, timeLimitMs: 0, temperature, exploration: 1.5, rng: createRng(1),
+    });
+  };
+  const safe = await search(1.2), sample = await search(1.2, .01);
+  expect(safe).toMatchObject({ move: draw, visits: 4, proven: false });
+  expect(sample).toMatchObject({ move: other, visits: 4, proven: false, probabilities: safe.probabilities });
+  expect((await search(.9)).move).toEqual(other);
+});
+
 it('纯价值模型拒绝直接选点，搜索使用随机顺序和本方价值区分访问数相同的走法', async () => {
   const state = rule.create({ ...rule.defaults(), cols: 2, rows: 2, firstCells: '2x2:3,0,0,0' });
   const factory = rule.ais.find(a => a.id === 'gnn')!;
@@ -165,6 +185,10 @@ it('空盘只比较允许的首步，按胜一分和半分选择，保留该落�
   };
   const result = await evaluateNeural(rule, root, { neural, timeLimitMs: 0, playouts: 0 }, async () => predict);
   expect(result).toMatchObject({ opening: { board: 0, cell: 2 }, visits: 2, playouts: 0,
+    openings: { symmetric: false, choices: [
+      { move: { board: 0, cell: 0 }, probabilities: [.4, .1, .5].map(x => expect.closeTo(x, 6)) },
+      { move: { board: 0, cell: 2 }, probabilities: [.3, .6, .1].map(x => expect.closeTo(x, 6)) },
+    ] },
     probabilities: [.3, .6, .1].map(x => expect.closeTo(x, 6)) });
 });
 
@@ -225,7 +249,7 @@ it('首步仅复用保留规则的对称局面，策略分数变换回实际落�
   for (const opening of [{ firstBoards: 'center', firstCells: 'side' }, { firstBoards: '*', firstCells: '3x3:7,3,0,0,0,0,0,0,0' }]) {
     const state = rule.create({ ...rule.defaults(), ...opening });
     const search = (fn: Predictor) => neuralSearch(rule, state, fn, {
-      mode: 'puct', limit: 64, timeLimitMs: 0, temperature: 0, exploration: 1.5, rng: createRng(73),
+      mode: 'puct', limit: 640, timeLimitMs: 0, temperature: 0, exploration: 1.5, rng: createRng(73),
     });
     const full = await search((graph, output) => predict(graph, output));
     const cached = await search(Object.assign(predict, { symmetric: true }));

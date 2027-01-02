@@ -1,4 +1,3 @@
-import { specializedStrategy, searchProfile } from './strategy';
 import { expect, it } from 'vitest';
 import { createRng } from '../rng';
 import type { Settings } from '../types';
@@ -6,7 +5,6 @@ import { gameRule as rule } from '../rules';
 import { conquest, scoring, preset } from '../test/game';
 import { estimateWinRateMcts } from '../winRate';
 import { MCTS_TUNING_DEFAULTS, mctsSearch } from './mcts';
-import { minimaxSearch } from './minimax/search';
 import type { Position } from '../engine';
 import { Reply, search } from './wasm';
 import { searchControl } from './util';
@@ -26,11 +24,10 @@ function sample(settings: Settings) {
     const rng = createRng(132);
     const play = mctsSearch(rule, start, { ...MCTS_TUNING_DEFAULTS, rng, iterations: 512 });
     const rate = estimateWinRateMcts(rule, grid, state, { rng, budget: { playouts: 2048, timeLimitMs: 0 } });
-    const move = minimaxSearch(rule, state, state.current, { strategy: specializedStrategy(searchProfile(state), 'minimax')!.id, maxDepth: grid.cells > 9 ? 3 : 7, timeLimitMs: 0, temperature: 0 }, rng);
-    return { play: { ...play, elapsedMs: 0 }, rate: { ...rate, elapsedMs: 0 }, move, seed: rng.snapshot() };
+    return { play: { ...play, elapsedMs: 0 }, rate: { ...rate, elapsedMs: 0 }, seed: rng.snapshot() };
   };
   const reference = run();
-  search(rule.create({ ...rule.defaults(), cols: 4 }), 'minimax', 2, undefined, 0, 0, 0, undefined, 0, undefined, 'line');
+  search(rule.create({ ...rule.defaults(), cols: 4 }), 'mcts', 2, undefined, 0, .56, 0);
   expect(run()).toEqual(reference);
 }
 
@@ -53,24 +50,39 @@ it('玩法变化时不能误用专用内核', () => {
   expect(kernelFor(rule.create({ ...scoring, crossWeight: 1 }))).toBe(2);
 });
 
-it('双方成线禁落的经典模拟与逐手更新威胁的通用路径逐样本一致', () => {
+it('专用模拟与逐手更新威胁的通用路径逐样本一致', () => {
   const variants: Settings[] = [
     { rows: 5, cols: 5, k: 3 }, { rows: 4, cols: 5, k: 4, routing: 'flipX' },
     { rows: 5, cols: 5, k: 2, unavailable: 'end' }, { rows: 4, cols: 4, k: 3, ranking: 'territory' },
     { ...conquest, rows: 5, cols: 5, k: 0, ownership: 'first', banX: 'line', banO: 'line' },
   ];
-  for (const settings of variants) {
+  const presets = ['standard-default', 'standard-lead', 'scoring-cross-balanced', 'scoring-default'].map(preset);
+  for (const settings of [...variants, ...presets]) {
     const state = rule.create({ ...rule.defaults(), ...settings });
+    const strategy = variants.includes(settings) ? 'classic' : 'auto';
     const run = (maxPlies?: number) => {
       const rng = createRng(7201);
       const result = estimateWinRateMcts(rule, state.grid, state, {
-        budget: { strategy: 'classic', playouts: 512, timeLimitMs: 0 }, rng, maxPlies,
+        budget: { strategy, playouts: 512, timeLimitMs: 0 }, rng, maxPlies,
       });
       return { ...result, elapsedMs: 0, seed: rng.snapshot() };
     };
     // 设置无法触及的深度上限会保留逐手检查截断的通用实现。
     expect(run()).toEqual(run(state.cells.length + 1));
   }
+});
+
+it('限时模拟按批扩容后，与换过引擎再跑相同次数的样本和随机序列一致', () => {
+  const s = rule.create(scoring);
+  const reset = () => search(s, 'minimax', 2, createRng(7), 0, 0, 0);
+  reset();
+  let time = 0;
+  const timed = search(s, 'estimate', 8_000_000, createRng(7), 0, .56, 300, () => time++).slice();
+  expect(timed[Reply.TimedOut]).toBe(1);
+  expect(timed[Reply.Visits]).toBeGreaterThan(65_536);
+  reset();
+  const exact = search(s, 'estimate', timed[Reply.Visits]!, createRng(7), 0, .56, 0);
+  expect(timed.slice(0, Reply.TimedOut)).toEqual(exact.slice(0, Reply.TimedOut));
 });
 
 it('连续取消已经开始的搜索后，同一实例还能正常运行', () => {
@@ -90,7 +102,7 @@ it('连续取消已经开始的搜索后，同一实例还能正常运行', () =
 });
 
 it('节点额度耗尽时只采用上一次完整搜索，默认和通用棋盘仍使用各自内核', () => {
-  for (const base of [rule.defaults(), scoring, conquest]) {
+  for (const base of [rule.defaults(), scoring, preset('standard-lead'), preset('scoring-cross-balanced')]) {
     const s = rule.create({ ...base, firstBoards: '*', firstCells: '*' });
     const run = (depth: number, cap = 0) => search(s, 'minimax', depth, createRng(1), 0, 0, 0, undefined, cap).slice();
     const complete = run(3);
@@ -114,8 +126,8 @@ it('只有一组对称开局时棋手直接选代表，胜率评估仍跑满指�
 it('续搜复用实际两手经过的分支，累计搜索量守恒，回看和换配置时重建', () => {
   const s = rule.create(scoring), grid = s.grid;
   const cache = {};
-  const run = (state: typeof s, key = cache) => mctsSearch(rule, state,
-    { ...MCTS_TUNING_DEFAULTS, iterations: 8192, cache: key, rng: createRng(17) });
+  const run = (state: typeof s, key = cache, strategy = 'auto') => mctsSearch(rule, state,
+    { ...MCTS_TUNING_DEFAULTS, iterations: 8192, cache: key, strategy, rng: createRng(17) });
   const first = run(s);
   const child = rule.apply(s, grid, first.children[0]!.move);
   const next = rule.apply(child, grid, rule.legal(child, grid)[0]!);
@@ -124,5 +136,7 @@ it('续搜复用实际两手经过的分支，累计搜索量守恒，回看和�
   expect(result.children.reduce((n, c) => n + c.visits, 0)).toBe(8192);
   for (const child of result.children) expect(rule.legal(next, grid)).toContainEqual(child.move);
   expect(run(s).reused).toBe(0);
+  expect(run(next, cache, 'classic').reused).toBe(0);
+  run(s);
   expect(run(next, {}).reused).toBe(0);
 });

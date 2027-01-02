@@ -127,7 +127,7 @@ struct Root : Moves {
       count = n;
     }
     if (!simulation) return;
-    if (!request.classic()) tactics(*this, t, boards);
+    if (mctsFlags & FilterReplies) tactics(*this, t, boards);
     Rng rng{request.seed};
     for (int i = count - 1; i > 0; --i) {
       const int j = rng.sample(i + 1), m = items[i];
@@ -135,8 +135,7 @@ struct Root : Moves {
       items[j] = m;
     }
     request.seed = rng.seed;
-    if (request.classic()) return;
-    if (grid.k >= 4 || grid.n > (request.crossK ? 9 : 16))
+    if (mctsFlags & RootPrior)
       for (int i = 0; i < count; ++i) items[i] |= 1024 | (u32(rootPrior(items[i], t, boards)) << 11);
   }
 

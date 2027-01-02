@@ -38,7 +38,8 @@ it('未变的行与列表可复用，同一时间戳下有新进度也能识别�
   full = true;
   expect(() => sync.write(next)).toThrow('空间不足');
   expect(find(parseSaves(raw), 'a')?.turnElapsedMs).toBe(0);
-  expect(serializeSaves(next)).toBe(encoded);
+  expect(sync.unsaved(setActiveSave(next, 'b'))).toEqual(next.rows.filter(r => r.id === 'a'));
+  expect(sync.unsaved(put(next, 'b', { ...start, turnElapsedMs: 200 })).map(r => r.id)).toEqual(['b', 'a']);
   full = false;
   sync.write(next);
   expect(raw).toBe(encoded);

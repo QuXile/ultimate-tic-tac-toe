@@ -15,21 +15,25 @@ static bool representative(int mask, int b, int c) {
   return true;
 }
 
-struct Entry {
-  u64 hash;
-  int score;
-  int16_t move : 12;
-  uint16_t flag : 4;
-  uint16_t depth : 10, generation : 6;
+// 相邻两个表项共用一个下标。其余哈希逐位保留，下标占用的 9 至 17 位
+// 改存轮次、截断方向和深度。置换表只查第 2 层起，根节点也不入表。
+struct [[gnu::packed]] Entry {
+  u64 key;
+  int score : 21;
+  unsigned move : 10, exact : 1;
+  int generation() const { return (key >> 1) & 63; }
+  int depth(u32 mask) const { return generation() ? 2 + ((u32(key) & mask) >> 8) : 0; }
+  bool matches(u64 tag, u32 mask) const { return generation() && !((key ^ tag) & ~u64(mask)); }
+  bool cuts(int lower, int beta) const { return exact || (key & 128 ? score >= beta : score <= lower); }
 };
-static_assert(sizeof(Entry) == SLOT);
+static_assert(sizeof(Entry) == 12 && MATE < (1 << 20) && MOVES < 1024);
 static Entry *records;
 
 struct Candidate { int m, rank; };
-template<int N> struct SearchBase {
+struct SearchBase {
   u64 nodes, nodeLimit;
   bool selective;
-  int generation, tableMask, history[2][N], killer[N + 1];
+  int generation, tableMask, history[2][81], killer[82];
   bool visited(int n = 1) {
     nodes += n;
     if (__builtin_expect(nodes <= nodeLimit, 1)) return true;
@@ -40,7 +44,7 @@ template<int N> struct SearchBase {
   bool reset(int depth, bool bounded) {
     selective = bounded;
     int slots = 1 << (depth <= 5 ? 10 : depth <= 7 ? 12 : depth <= 13 ? 15 : 18);
-    if (!reserve(slots)) return false;
+    if (!reserve((slots * sizeof(Entry) + SLOT - 1) / SLOT)) return false;
     records = reinterpret_cast<Entry *>(storage);
     nodes = 0;
     nodeLimit = request.cap > 0 ? u64(request.cap) : ~u64(0);
@@ -62,14 +66,15 @@ template<int N> struct SearchBase {
 template<int N, class Engine, class Board>
 static int searchMoves(Engine &engine, const Board &s, int d, int lower, int beta) {
   Entry *pair = &records[s.hash & engine.tableMask];
+  const u32 mask = engine.tableMask;
   Entry *e = pair;
-  if (!e->depth || e->hash != s.hash) e++;
+  if (!e->matches(s.hash, mask)) e++;
   int hint = -1;
-  if (e->depth && e->hash == s.hash) {
-    if (e->depth >= d && (!e->flag || (e->flag == 1 ? e->score >= beta : e->score <= lower))) {
-      if (e->generation != engine.generation) {
+  if (e->matches(s.hash, mask)) {
+    if (e->depth(mask) >= d && e->cuts(lower, beta)) {
+      if (e->generation() != engine.generation) {
         ++reply.reused;
-        e->generation = engine.generation;
+        e->key = (e->key & ~u64(126)) | (engine.generation << 1);
       }
       return e->score;
     }
@@ -78,9 +83,7 @@ static int searchMoves(Engine &engine, const Board &s, int d, int lower, int bet
   int pick = hint, best = -INF;
   if (hint >= 0) best = engine.probe(s, hint, d, lower, beta, false);
   if (best < beta && !reply.timedOut) {
-    int local[N == MOVES ? 1 : N];
-    int *moves = local;
-    if constexpr (N == MOVES) moves = engine.pending + ((MOVES - s.ply) * (MOVES - s.ply - 1)) / 2;
+    int moves[N];
     const int count = engine.order(s, hint, moves);
     for (int i = 0; i < count && !reply.timedOut; i++) {
       int idx = i;
@@ -118,9 +121,11 @@ static int searchMoves(Engine &engine, const Board &s, int d, int lower, int bet
     int &h = engine.history[s.side][pick];
     h += bonus - ((h * bonus) >> 10);
   }
-  e = pair;
-  if ((e->hash != s.hash || !e->depth) && ((e[1].hash == s.hash && e[1].depth) || e->depth > e[1].depth)) e++;
-  if (d >= e->depth || e->generation != engine.generation)
-    *e = {s.hash, best, (int16_t)pick, (uint8_t)(best >= beta ? 1 : best > lower ? 0 : 2), (uint16_t)d, (uint16_t)engine.generation};
+  if (!pair->matches(s.hash, mask) &&
+      (pair[1].matches(s.hash, mask) || pair->depth(mask) > pair[1].depth(mask))) ++pair;
+  if (pick >= 0 && (d >= pair->depth(mask) || pair->generation() != engine.generation)) {
+    const u32 info = ((d - 2) << 8) | ((best >= beta) << 7) | (engine.generation << 1);
+    *pair = {(s.hash & ~u64(mask)) | info, best, u32(pick), best > lower && best < beta};
+  }
   return best;
 }

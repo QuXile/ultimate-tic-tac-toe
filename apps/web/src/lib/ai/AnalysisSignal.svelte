@@ -18,7 +18,7 @@
   }
   .waiting { background: transparent; border: 1.5px solid var(--fg-3); }
   .paused { background: transparent; border-inline: 2px solid var(--fg-3); border-radius: 0; }
-  .error { color: var(--danger); }
+  .error { color: var(--warn); }
   @keyframes signal-on {
     from { scale: .8; }
     45% { scale: 1.18; }

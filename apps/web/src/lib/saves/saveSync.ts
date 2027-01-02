@@ -89,10 +89,21 @@ export class SaveSync {
     throw new Error('其他标签页正在更新存档，请稍后重试。');
   }
 
+  #changes(local: SaveList) {
+    const previous = new Map(this.#base.rows.map(r => [r.id, r.archive]));
+    return new Set(local.rows.filter(r => !sameSaveVersion(previous.get(r.id), r.archive)).map(r => r.id));
+  }
+
+  // 写入失败后可能已经重置棋盘或切换了存档，不能只导出当前局。
+  unsaved(local: SaveList) {
+    const changed = this.#changes(local);
+    const current = local.activeId ?? this.#base.activeId;
+    return local.rows.filter(row => changed.size ? changed.has(row.id) : row.id === current);
+  }
+
   // 关闭页面不能等待锁。仅暂存本页改过的行和它们的原版本，恢复时仍检查并发冲突。
   pending(local: SaveList) {
-    const previous = new Map(this.#base.rows.map(r => [r.id, r.archive]));
-    const changed = new Set(local.rows.filter(r => !sameSaveVersion(previous.get(r.id), r.archive)).map(r => r.id));
+    const changed = this.#changes(local);
     if (!changed.size && local.activeId === this.#base.activeId) return;
     if (local.activeId) changed.add(local.activeId);
     if (this.#base.activeId) changed.add(this.#base.activeId);

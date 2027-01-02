@@ -66,9 +66,9 @@ export function nativeSearch(core, { binary, exploration }) {
   const { Reply } = core;
   const reply = new Int32Array(core.REPLY_WORDS);
   const output = new Uint8Array(reply.buffer);
-  async function search(s, engine, rng, depth, iterations, onChoices, strategy) {
+  async function search(s, engine, rng, depth, iterations, onChoices) {
     const job = engine ? onChoices ? 'label' : 'mcts' : 'minimax';
-    core.writeSearch(request, s, job, engine ? iterations : depth, rng.snapshot(), 0, strategy);
+    core.writeSearch(request, s, job, engine ? iterations : depth, rng.snapshot());
     child.stdin.write(bytes.subarray(0, 4 * (core.MARKS + s.cells.length)));
     let length = Reply.Header * 4;
     for (let offset = 0; offset < length;) {

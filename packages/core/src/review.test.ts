@@ -1,5 +1,7 @@
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { moveOf } from './engine';
+import { createRng } from './rng';
+import { PROOF_FEATURES, proofFeatures } from './mechanics/kernel';
 import { ANY_OPENING } from './mechanics/opening';
 import { presetSettings } from './presets';
 import { gameRule } from './rules';
@@ -123,6 +125,18 @@ it('同一父局面可以有两个胜着，剩余落点保和，截断不伪造�
   expect(assessMove(result, 20, policy)).toMatchObject({ exact: true, grade: 'blunder', loss: .5 });
 });
 
+it.each([
+  // 六宫五格保和。宫内余下 3、7、8，第三格能让双方封宫，先手填完 7、8 也必封宫。
+  { id: 49, min: 10, max: 27, moves: [36,8,77,46,16,69,58,43,71,79,65,18,2,21,31,37,15,59,50,48,27,6,55,17,76,40,68,45,0,5,53,75,35,74,24,56,23] },
+  // 一宫六格保和。先走指向开放宫的格，可以找到填完剩余 25 格的路线。
+  { id: 5, min: 8, max: 26, moves: [30,32,45,8,80,74,22,41,49,40,39,35,79,63,2,19,12,29,18,6,58,42,61,70,67,38,20,24,56,25,65,26,78,55,10,14,46,9,0] }
+])('查全保和步数，含本手从 $min 到 $max 手', ({ id, min, max, moves }) => {
+  const seed = { id, low: .5, high: .5, steps: undefined };
+  const result = prove(replay(moves), 6_000_000, 0, 'full', seed);
+  const draws = Array.from({ length: max - min + 1 }, (_, i) => min + i);
+  expect(result.bounds[id]).toEqual([.5, .5, { draws, complete: true }]);
+});
+
 it('宫内计分在最后一条应手中断时保留界限，交替续算可在无置换表时求出相同步数', () => {
   const s = replay([19,14,48,35,80,76,40,44,78,58,42,62,79,71,72,4,38,22,39,31,41,47,18,8,75,33,57,30,27,0,1,9,3,34,63,7,70,66,28,17,74,26,73,12,29,21,32,53,77,45,5,50,46,10,15,55,16,64,13,36,6,54,2,20,25,67,43], 'scoring-default');
   const ids = ratingIds(s);
@@ -152,6 +166,53 @@ it('步数包含所选着法，达到步数上限即结算，保和路线等长�
   const root = gameRule.create({ ...presetSettings('standard-default'), cols: 2, rows: 2, limit: 8 });
   const s = [7, 14, 11, 15, 1, 6].reduce((state, id) => gameRule.apply(state, state.grid, moveOf(id, 4)), root);
   expect(prove(s, 100).bounds[8]).toEqual([.5, .5, 2]);
+});
+
+it('连线争宫要区分提前连宫、填满比宫和保和，胜方也可能在对方的回合结束时获胜', () => {
+  const s = replay([55,15,58,41,47,25,69,56,21,28,10,13,44,78,62,72,2,23,48,30,27,4,39,35,77,53,75,31,40,36,3,33,61,64,9,6,54,7,66,32,45,8,73,17,79,65,24,60,59,46,16,63,5,52,70,68,50,49,42,57,29,18,0,1,12,34,71,74,20,26,76,38,19,14,51], 'standard-lead');
+  // 逐着展开最后六手。22 能提前连宫，11 和 43 只能在填满后比宫数取胜。
+  const ids = ratingIds(s);
+  const { bounds } = prove(s, 4096);
+  expect(ids.map(id => [id, ...bounds[id]!])).toEqual([
+    [11,1,1,6], [22,1,1,5], [37,.5,.5,6], [43,1,1,6], [67,.5,.5,6], [80,0,0,6],
+  ]);
+});
+
+it('宫内、宫间同一棋谱的结算不同，切换规则后不复用原证明', () => {
+  const path = [66,28,15,57,27,8,74,24,59,50,47,20,25,70,64,16,69,61,67,42,55,9,3,29,23,49,41,53,73,12,32,52,68,48,31,40,44,80,75,35,72,5,45,2,26,79,71,78,62,77,46,10,13,43,63,1,14,51,54,0,7,65,19,17,76,39,33,60,56,22,37,11];
+  const solve = (preset: string) => {
+    const { bounds } = prove(replay(path, preset), 8192, 0, 'full', undefined, true);
+    return [bounds[18], bounds[21]];
+  };
+  expect(solve('scoring-default')).toEqual([[0, 0, 7], [0, 0, 3]]);
+  expect(solve('scoring-cross-balanced')).toEqual([[0, 0, 8], [1, 1, 3]]);
+});
+
+it('大盘剩 32 个空格时开启置换表，换了起始占位要重新证明', () => {
+  const settings = { ...presetSettings('scoring-default'), ...ANY_OPENING, cols: 4, rows: 3, k: 3, unavailable: 'free' } as const;
+  const position = (seed: number) => {
+    const rng = createRng(seed);
+    let s = gameRule.create(settings);
+    while (s.ply < 130) {
+      const moves = gameRule.legal(s, s.grid);
+      s = gameRule.apply(s, s.grid, moves[rng.int(moves.length)]!);
+      if (s.ply === 111 || s.ply === 112)
+        expect(!!(proofFeatures(s, 4096) & PROOF_FEATURES.table)).toBe(s.ply === 112);
+    }
+    return s;
+  };
+  // 两盘的开放宫与指引相同，剩余 14 手。前一盘必负，后一盘必胜。
+  const a = position(53), b = position(55);
+  expect([a.open, a.nextBoard]).toEqual([b.open, b.nextBoard]);
+  const exact = [a, b].map(s => prove(s, 4095, 0, 'full').bounds);
+  for (const [i, s] of [a, b, a].entries()) {
+    const first = prove(s, 4096, 0, 'full', undefined, true);
+    const next = prove(s, 4096, 0, 'full', undefined, true);
+    expect(first.features).toBe(proofFeatures(s, 4096));
+    expect(first.bounds).toEqual(exact[i % 2]);
+    expect(next.bounds).toEqual(first.bounds);
+    expect(next.nodes).toBeLessThan(first.nodes);
+  }
 });
 
 it('宫间试采 414，后手两处都拿四分，结局却相反', () => {
@@ -233,6 +294,45 @@ it('反超基准首选后仍须领先其他候选至少 10 分，四组模拟还
   expect(rated(.6, [.9, .5, .5, .5])).toMatchObject({ brilliant: false, critical: true });
   expect(rated(.6, [.6, .6, .6])).toMatchObject({ brilliant: false, critical: true });
   expect(rated(.6, consistent, 382)).toMatchObject({ brilliant: false, critical: true });
+});
+
+it('陷阱初看距第一至多 5 分，同一 AI 首选须两次领先至少 10 分，不改求解或失误分档', () => {
+  const score = (weak: number, estimate: number, first = estimate) => ({ weak, estimate, first, second: estimate });
+  const leader = score(.6, .7), near = score(.55, .6);
+  const rate = (values: Estimates['values'], units = 64) =>
+    combineRatings(values.map((_, i) => i), undefined, { ...empty, units, values }, 0);
+  const raw = rate([leader, near, score(.6, .4), score(.5499, .4)]);
+  const proved = refineAnalysis(raw, { bounds: [[0,0],[1,1]], nodes: 1 });
+  expect(assessMove(proved, 1, policy)).toMatchObject({ trap: true, ai: { grade: 'mistake' }, grade: 'best', loss: 0 });
+  expect(assessMove(proved, 2, policy)).toMatchObject({ trap: true, ai: { grade: 'blunder' } });
+  expect(assessMove(proved, 3, policy).trap).toBe(false);
+  const trap = (values: Estimates['values'], units?: number) => assessMove(rate(values, units), 1, policy).trap;
+  expect(trap([leader, near], 0)).toBe(false);
+  expect(trap([leader, near, { ...near, weak: undefined }])).toBe(false);
+  expect(trap([leader, near, { ...near, second: undefined }])).toBe(false);
+  expect(trap([score(.8, .5), score(.75, .45)])).toBe(false);
+  expect(trap([leader, score(.6, .5, .6)])).toBe(false); // 两次都落后，但分差波动过大
+  expect(trap([score(.6, .7, .69), near, score(.5, .69, .7)])).toBe(false); // 两次首选不同
+  // 本着两轮都落后 20 分，最终首选自身却从落后 7 分变为第一。
+  const shaky = assessMoves(rate([score(.6, .7, .62), score(.6, .5, .49), score(.5, .69)]), policy);
+  expect(shaky[0]!.ai?.unstable).toBe(true);
+  expect(shaky[2]).toMatchObject({ ai: { unstable: false, grade: 'blunder' }, trap: false });
+});
+
+it('陷阱不能由单次初看异常拉高均值，四组模拟与复核量须足够', () => {
+  const rated = (impressions: number[], units = 384, rival = [.6,.6,.6,.6]) => {
+    const values = [
+      { weak: .6, impressions: [.6,.6,.6,.6], first: .7, second: .7, estimate: .7 },
+      { weak: .6, impressions, first: .5, second: .5, estimate: .5 },
+      { weak: .6, impressions: rival, first: .6, second: .6, estimate: .6 },
+    ];
+    return assessMove(combineRatings([0,1,2], undefined, { units, weakUnits: 128, values }, 0), 1, policy).trap;
+  };
+  expect(rated([.6,.6,.7,.5])).toBe(true);
+  expect(rated([.6,.6,.6,.6], 384, [.7,.5,.7,.5])).toBe(false); // 另有一着在两组初看中领先
+  expect(rated([.5,.5,.5,.9])).toBe(false);
+  expect(rated([.6,.6,.6])).toBe(false);
+  expect(rated([.6,.6,.6,.6], 382)).toBe(false);
 });
 
 it('限时只够初看时可暂选，不能计分、判妙手或推翻已证结果', () => {

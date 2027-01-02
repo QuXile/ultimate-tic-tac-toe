@@ -167,31 +167,25 @@ export class WorkerAIHost implements AIHost {
   request(request: SearchRequest): SearchHandle {
     this.cancelAll();
     const rule = ruleById(this.options.ruleId);
-    // 两个座位各自保留搜索树，混合决策再并行使用第二条通道。
-    let next = request.player * 2;
-    const send = (payload: SearchRequest) => (this.#lanes[next++] ??= new Lane(this.options)).send(payload);
     const factory = rule.ais.find(ai => ai.id === request.aiId);
-    const task = factory?.local ? this.#local(rule, request, send) : send(request);
+    const task = factory?.local ? this.#local(rule, request)
+      : (this.#lanes[request.player] ??= new Lane(this.options)).send(request);
     const handle: SearchHandle = {
       get note() { return task.note; },
       result: task.result.finally(() => {
-        if (this.#pending === handle) {
-          this.#pending = undefined;
-          for (const lane of this.#lanes) lane?.cancelAll();
-        }
+        if (this.#pending === handle) this.#pending = undefined;
       }),
       cancel: () => {
         if (this.#pending !== handle) return;
         this.#pending = undefined;
         task.cancel();
-        for (const lane of this.#lanes) lane?.cancelAll();
       },
     };
     this.#pending = handle;
     return handle;
   }
 
-  #local(rule: Rule, request: SearchRequest, send: (job: SearchRequest) => SearchHandle): SearchHandle {
+  #local(rule: Rule, request: SearchRequest): SearchHandle {
     let note: string | undefined;
     let cancel!: () => void;
     const result = new Promise<Move | null>((resolve, reject) => {
@@ -199,11 +193,6 @@ export class WorkerAIHost implements AIHost {
       cancel = () => { this.#turn++; resolve(null); };
       const move = chooseMove(rule, request, {
         note: text => { note = text; },
-        run: async job => {
-          const move = await send(job).result;
-          if (!move) throw new Error('搜索已取消');
-          return move;
-        },
       });
       if (move instanceof Promise) {
         move.then(resolve, reject);

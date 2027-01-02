@@ -8,6 +8,8 @@ from graph_spec import check_network
 MAX_ITERATIONS = 8_000_000
 MAX_PLAYOUTS = 4_000_000
 MAX_VISITS = 16_384
+# 单次 search_batch 的槽位上限。CUDA 自弈可以交错处理两批。
+SEARCH_BATCH = 512
 
 
 def integer(cfg, key, low=1, high=None):
@@ -71,6 +73,8 @@ def validate_search(task, cfg):
     if task == "label":
         integer(cfg, "visits", 1, MAX_PLAYOUTS if cfg["model"] == "mcts" else 4096)
         integer(cfg, "extra", 0, MAX_ITERATIONS)
+        if "search" in cfg and cfg["model"] == "mcts":
+            raise ValueError("复查旧搜索策略需要双头网络")
     if task == "solve":
         if cfg["split"] not in ("train", "val", "cal", "test"):
             raise ValueError("求解分区无效")
@@ -84,7 +88,8 @@ def validate_search(task, cfg):
             raise ValueError("只对训练集派生分支")
     if task in ("selfplay", "duel"):
         integer(cfg, "visits", 1, 2048 if task == "selfplay" else 4096)
-        integer(cfg, "batch", 1, 512)
+        pipelined = task == "selfplay" and cfg["device"] == "cuda"
+        integer(cfg, "batch", 1, SEARCH_BATCH * (2 if pipelined else 1))
         for key in ("cpuct", "opp_cpuct"):
             if key in cfg and not (number(cfg[key]) and 0 < cfg[key] <= 10):
                 raise ValueError(f"{key} 超出范围")
@@ -112,9 +117,9 @@ def validate_training(rule, cfg):
     check_network(rule, cfg)
     if "successorSamples" in cfg or "successorWeight" in cfg or "successors" in cfg:
         samples, weight = cfg.get("successorSamples", 1), cfg.get("successorWeight", 1)
-        if (not cfg.get("successors") or cfg.get("mix") or type(samples) is not int or samples < 1 or
+        if (not cfg.get("successors") or type(samples) is not int or samples < 1 or
                 not number(weight) or weight <= 0):
-            raise ValueError("successors 需要独立的价值标签、正整数采样量和正权重，不能与自弈分布混用")
+            raise ValueError("successors 需要独立的价值标签、正整数采样量和正权重")
     if "siblingWeight" in cfg:
         samples, weight, batch = cfg.get("successorSamples"), cfg["siblingWeight"], cfg["batch"]
         if (not cfg.get("successors") or not samples or samples % 2 or type(batch) is not int or

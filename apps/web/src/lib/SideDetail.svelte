@@ -30,14 +30,16 @@
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import { params, type Detail } from './params.svelte';
   import { sideHost, type LibraryHeader, type SideHost } from './sidePage';
+  import { panelAnchor, sideBounds, sideTop, watchPlacement, type SidePlacement } from './placement';
   import Icon from './Icon.svelte';
 
-  let { name, title, icon, width = 412, alignTop = false, scroll = true, clickOnly = false, library = false,
-    parent, trigger, children }: {
-    name: Detail; title: string; icon: ComponentProps<typeof Icon>['name']; width?: number; alignTop?: boolean; scroll?: boolean;
-    clickOnly?: boolean; library?: boolean; parent?: SideHost;
-    trigger: Snippet<[HTMLButtonAttributes, boolean]>; children: Snippet<[() => void]>;
-  } = $props();
+  let { name, title, icon, width = 412, placement = 'auto', scroll = true, clickOnly = false, library = false,
+    right = false, parent, trigger, anchor, children }: {
+    name: Detail; title: string; icon: ComponentProps<typeof Icon>['name']; width?: number; placement?: SidePlacement; scroll?: boolean;
+    clickOnly?: boolean; library?: boolean; right?: boolean; parent?: SideHost;
+    children: Snippet<[() => void]>;
+  } & ({ trigger: Snippet<[HTMLButtonAttributes, boolean, HTMLButtonAttributes]>; anchor?: never }
+    | { anchor: HTMLElement; trigger?: never }) = $props();
 
   const id = $props.id();
   const slot = $derived(parent ?? params);
@@ -93,12 +95,18 @@
   });
 
   function rail(source: HTMLElement) {
+    // 棋盘下方的入口向右展开，沿用同一套悬停路径和窄屏弹窗判断。
+    if (right) {
+      const box = (source.matches('button') ? source : button).getBoundingClientRect();
+      return { left: window.innerWidth - box.right, top: 8, bottom: box.bottom };
+    }
     const drawer = source.closest('.drawer');
     return (drawer && getComputedStyle(drawer).position === 'fixed' ? drawer : source.closest('aside')!).getBoundingClientRect();
   }
 
   // 预览不覆盖父面板。至少给子页留出 304px 正文宽度和两侧间距，窄屏点击后才叠放。
   function canPreview(source: HTMLElement) {
+    if (!source.closest('[data-top-panel]') && document.querySelector('[data-top-panel]')) return false;
     if (!('showPopover' in source) || rail(source).left < 356) return false;
     if (!parent) return true;
     const panel = source.closest('dialog[popover]');
@@ -151,6 +159,7 @@
   function preview(event: PointerEvent) {
     const source = event.currentTarget as HTMLButtonElement;
     if (restoring || event.pointerType !== 'mouse' || event.buttons) return;
+    if (event.type === 'pointermove' && expanded && !leaving && !crossing) return;
     if (source.disabled || !canPreview(source)) return;
     function show() {
       if (slot.detail?.pinned || held.get(slot)?.()) return;
@@ -208,9 +217,11 @@
       held.get(host)?.() || panel.contains(document.activeElement) &&
       document.activeElement?.matches('input[type=number], input[type=search], input[type=text], textarea'));
     held.set(slot, occupied);
-    const triggers = source.querySelectorAll<HTMLElement>('[aria-controls="' + id + '"]');
-    if (!button?.isConnected || !button.matches(':hover'))
-      button = [...triggers].find(node => node.matches(':focus-visible, :hover')) ?? triggers[0]!;
+    // 定位跟随主入口，悬停路径和键盘还焦跟随实际打开它的按钮。
+    const origin = anchor ?? panelAnchor(panel, source) ?? source;
+    if (anchor || !button?.isConnected) button = origin;
+    const area = source.closest<HTMLElement>('.drawer, aside') ?? source;
+    let target: DOMRect | undefined;
     function place() {
       const box = rail(source);
       modal = box.left < 356 || !panel.showPopover;
@@ -226,8 +237,12 @@
         }
       } else {
         if (panel.open) panel.close();
-        const top = Math.max(box.top, 8);
-        const bottom = Math.min(box.bottom, window.innerHeight - 8);
+        const viewport = window.visualViewport;
+        // 虚拟列表可能回收已滚出视口的步号，保留最后一次有效位置。
+        if (origin.isConnected || !target) target = origin.getBoundingClientRect();
+        const { top, bottom } = sideBounds(placement, target, box, {
+          top: viewport?.offsetTop ?? 0, bottom: viewport ? viewport.offsetTop + viewport.height : window.innerHeight,
+        });
         panel.style.setProperty('--edge', (stack ? box.left : edge) - 12 + 'px');
         panel.style.setProperty('--space', bottom - top + 'px');
         if (!panel.matches(':popover-open')) {
@@ -235,8 +250,7 @@
           panel.showPopover();
           panel.inert = false;
         }
-        const preferred = alignTop ? top : button.getBoundingClientRect().top - 6;
-        panel.style.setProperty('--top', Math.max(top, Math.min(bottom - panel.offsetHeight, preferred)) + 'px');
+        panel.style.setProperty('--top', sideTop(placement, target, { top, bottom }, panel.offsetHeight) + 'px');
       }
     }
     function follow(event: PointerEvent) {
@@ -264,21 +278,20 @@
     }
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || panel.open || child) return;
+      if (!panel.closest('[data-top-panel]') && document.querySelector('[data-top-panel]')) return;
       if ([...document.querySelectorAll('dialog[open]')].some(other => !other.contains(panel))) return;
       event.preventDefault();
       back();
     }
-    untrack(() => {
-      place();
+    const stop = untrack(() => {
+      const release = watchPlacement(panel, origin, place, area, source, ...(outer ? [outer] : []));
       if (pinned) {
-        if (workspace?.matches('.drawer') && !modal) button.scrollIntoView({ block: 'nearest' });
-        panel.querySelector<HTMLElement>('.return, .dismiss')!.focus({ preventScroll: true });
+        if (workspace?.matches('.drawer')) button.scrollIntoView({ block: 'nearest' });
+        // 打开即固定时优先聚焦返回或关闭，跳过固定开关和暂不可用的按钮。
+        panel.querySelector<HTMLButtonElement>('header button:enabled:not([aria-pressed])')?.focus({ preventScroll: true });
       }
+      return release;
     });
-    const observer = new ResizeObserver(place);
-    observer.observe(panel);
-    if (outer) observer.observe(outer);
-    window.addEventListener('resize', place);
     window.addEventListener('pointermove', follow, { passive: true });
     window.addEventListener('pointerdown', interact);
     window.addEventListener('pointerup', follow);
@@ -288,33 +301,37 @@
       if (held.get(slot) === occupied) held.delete(slot);
       host.detail = null;
       last = undefined;
-      observer.disconnect();
-      window.removeEventListener('resize', place);
+      stop();
       window.removeEventListener('pointermove', follow);
       window.removeEventListener('pointerdown', interact);
       window.removeEventListener('pointerup', follow);
       document.removeEventListener('keydown', escape);
     };
   }
+  const controls = $derived<HTMLButtonAttributes>({
+    'aria-haspopup': 'dialog', 'aria-controls': id, 'aria-expanded': expanded,
+    // 跳转到棋手设置时，按钮可能正好出现在指针下方。移动进入后再预览库。
+    onpointerenter: clickOnly || library ? undefined : preview,
+    onpointermove: library && !clickOnly ? preview : undefined,
+    onpointerleave: clickOnly ? undefined : leave,
+    onclick: toggle,
+  });
+  const main = $derived({ ...controls, 'aria-pressed': pinned, 'data-panel-anchor': '' });
 </script>
 
-{@render trigger({
-  'aria-haspopup': 'dialog', 'aria-controls': id, 'aria-expanded': expanded,
-  onpointerenter: clickOnly ? undefined : preview, onpointerleave: clickOnly ? undefined : leave,
-  onclick: toggle, 'aria-pressed': pinned,
-}, pinned)}
+{@render trigger?.(main, pinned, controls)}
 {#if expanded}
-  <dialog {id} class={{ alignTop, wide: library, covered }} {@attach position} popover="manual" aria-label={heading} style:--width="{pageWidth}px"
+  <dialog {id} class={{ workspace: placement === 'workspace', wide: library, covered, right }} {@attach position} popover="manual" aria-label={heading} style:--width="{pageWidth}px"
     onpointerenter={event => { last = event; stay(); }} onpointerleave={leave}
     oncancel={event => { event.preventDefault(); back(); }}>
     <div class={['sheet', { leaving }]}>
-      <header>
+      <header class="panel-head">
         {#if backLabel}
           <button type="button" class="minor return" disabled={header?.busy} aria-label={'返回' + backLabel} title={'返回' + backLabel} onclick={back}>
             <Icon name="chevronLeft" size={16}/><span class="truncate">{backLabel}</span>
           </button>
         {/if}
-        <h2 class="block-title">
+        <h2>
           {#if !backLabel}<Icon name={icon} size={17}/>{/if}
           <span class="truncate">{heading}</span>
         </h2>
@@ -325,7 +342,7 @@
             <Icon name="pin" size={15}/><span>{pinned ? '已固定' : '固定'}</span>
           </button>
         {/if}
-        <button type="button" class="minor dismiss" disabled={header?.busy} aria-label={'关闭' + heading} title="关闭" onclick={exit}>
+        <button type="button" class="minor panel-close" disabled={header?.busy} aria-label={'关闭' + heading} title="关闭" onclick={exit}>
           <Icon name="close" size={18}/>
         </button>
       </header>
@@ -349,12 +366,13 @@
   dialog.covered { visibility: hidden; }
   dialog.covered::backdrop { background: transparent; }
   dialog:popover-open { display: flex; flex-direction: column; }
+  dialog.right:popover-open { left: calc(100vw - var(--edge)); right: auto; }
   dialog:popover-open::backdrop { background: transparent; pointer-events: none; }
   dialog[open] {
     display: flex; flex-direction: column; inset: 0; margin: auto; --space: 94dvh;
     width: var(--width); max-height: min(94dvh, 100dvh - 24px);
   }
-  dialog[open].alignTop { margin-block: max(12px, 3dvh) auto; }
+  dialog[open].workspace { margin-block: max(12px, 3dvh) auto; }
   .sheet {
     display: flex; flex-direction: column; overflow: hidden; border-radius: inherit;
     border: 1px solid var(--line); background: var(--surface);
@@ -363,18 +381,15 @@
   }
   @starting-style {
     dialog:popover-open .sheet { opacity: 0; transform: translateX(12px); }
+    dialog.right:popover-open .sheet { transform: translateX(-12px); }
   }
   .sheet.leaving {
     pointer-events: none; opacity: 0; transform: translateX(7px);
-    transition-duration: 110ms; transition-timing-function: ease-out;
+    transition-duration: var(--quick); transition-timing-function: var(--ease);
   }
   dialog[open] .sheet.leaving { transform: translateY(-6px); }
-  header {
-    display: flex; align-items: center; gap: 8px; flex: none;
-    padding: 9px 12px 9px 18px; border-bottom: 1px solid var(--line);
-  }
-  h2 { min-width: 0; margin-right: auto; }
-  h2 :global(svg) { flex: none; }
+  dialog.right:popover-open .sheet.leaving { transform: translateX(-7px); }
+  h2 { margin-right: auto; }
   .return { min-width: 0; max-width: 40%; padding-right: 10px; border-right: 1px solid var(--line); border-radius: 0; }
   .return :global(svg) { flex: none; }
   .pin { justify-content: center; min-width: 76px; color: var(--fg-2); }
@@ -382,9 +397,8 @@
   .pin :global(svg) { transition: transform var(--reveal) var(--settle); }
   .pin:hover :global(svg) { transform: translateY(-1px) rotate(-12deg); }
   .pin[aria-pressed=true] :global(svg) { transform: translateY(1px) rotate(-45deg); }
-  .dismiss { color: var(--fg-2); height: 30px; width: 30px; justify-content: center; }
   .content { padding: 16px; overflow-anchor: none; }
-  dialog:not(.alignTop) .content { scrollbar-gutter: auto; }
+  dialog:not(.workspace) .content { scrollbar-gutter: auto; }
   @media (max-width: 740px), (max-height: 480px) {
     dialog[open].wide {
       inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none;

@@ -64,6 +64,11 @@
         </svg>
       {/if}
     </div>
+    {#if max && drag === null}
+      {#key value}
+        <span class="arrival" aria-hidden="true" style:--fraction={value / max}></span>
+      {/key}
+    {/if}
     <input type="range" min="0" max={Math.max(1, max)} step="1" value={shown} disabled={max <= 0}
       aria-label={label} aria-valuetext={text} onpointerdown={begin} oninput={e => slide(e.currentTarget)}
       onkeydown={e => {
@@ -111,9 +116,15 @@
     background: var(--track-bg); overflow: hidden; pointer-events: none;
   }
   .track svg {
-    position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--accent-strong); stroke-width: 3;
+    position: absolute; inset: 0; width: 100%; height: 100%; stroke: var(--cell-last-ring); stroke-width: 3;
     animation: appear var(--dur) var(--ease);
   }
+  .arrival {
+    position: absolute; pointer-events: none; width: 14px; height: 14px; left: calc((100% - 14px) * var(--fraction));
+    background: var(--track-dot); border-radius: 50%; opacity: 0;
+    animation: arrive var(--emphasis) var(--settle);
+  }
+  @keyframes arrive { from { opacity: .4; } to { scale: 2; } }
   .track-wrap input {
     position: relative; width: 100%; min-width: 0; height: 30px; margin: 0;
     appearance: none; background: transparent; cursor: pointer; touch-action: pan-y;

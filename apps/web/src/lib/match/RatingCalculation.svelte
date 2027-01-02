@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { calibrationFor, formatCount, formatElapsed, proofReached } from '@uttt/core';
-  import { choiceSummary } from '../ai/library';
+  import { searchPlan, formatCount, formatElapsed, proofReached } from '@uttt/core';
+  import SearchDetails from '../ai/SearchDetails.svelte';
   import { ratings } from '../ai/ratings.svelte';
   import type { Queue } from '../ai/idleAnalysis';
   import { phaseLabel, stepPhase } from '../ai/taskState';
-  import { distanceGoal, hasSteps, solver, solverInfo } from '../ai/ratingSettings';
+  import { distanceGoal, hasSteps, solver } from '../ai/ratingSettings';
   import { game } from '../game.svelte';
   import { params } from '../params.svelte';
   import { prefs } from '../prefs.svelte';
@@ -23,10 +23,9 @@
   const proofStop = { time: '到达时限', share: '用完求解份额', nodes: '到达节点上限' };
   const raw = $derived(prefs.rating);
   const neural = $derived(raw['engine'] === 'gnn');
-  const method = $derived(neural ? ratings.engine : choiceSummary('mcts', game.analysisModels, String(raw['mcts']), 'rating').name);
+  const plan = $derived(searchPlan(game.analysisModels.profile, 'mcts', raw['mcts'], true));
   const target = $derived(solver.options?.find(opt => opt.value === raw['goal'])?.label);
   const partial = $derived(entry?.analysis.choices.filter(c => !c.exact && (c.low > 0 || c.high < 1)).length);
-  const calibration = $derived(raw['engine'] === 'mcts' && calibrationFor(game.config, String(raw['mcts'])));
   const effort = $derived(ratings.effort(step));
   const goal = $derived(distanceGoal(raw));
   const achieved = $derived(entry?.analysis.choices.filter(c => proofReached(c, goal)).length);
@@ -37,7 +36,7 @@
   function phase(queue: Queue | undefined, ai = false) {
     return phaseLabel(stepPhase(queue, ai, needs, ratings.waiting(step), () => ratings.updatePhase(step, ai)));
   }
-  const features = $derived(solverInfo((entry?.analysis.features ?? 0) | (effort?.features ?? 0)).filter(f => f.active).map(f => f.name));
+  const features = $derived((entry?.analysis.features ?? 0) | (effort?.features ?? 0));
   const search = $derived.by(() => {
     const units = entry?.analysis.units;
     if (!neural) {
@@ -58,7 +57,7 @@
   {:else}
     <h3 class="move">开局</h3>
   {/if}
-  {#if notice}<p class="warning">{notice}</p>{/if}
+  {#if notice}<p class="tone-warning">{notice}</p>{/if}
   {#if entry}
     <section>
       <h3>
@@ -66,15 +65,16 @@
         <span>{phase(checks.ai, true)}</span>
       </h3>
       <dl>
-        <dt>{neural ? '神经网络' : 'MCTS 策略'}</dt><dd>{method}</dd>
+        <dt>评估方法</dt><dd>{neural ? ratings.engine : 'MCTS'}</dd>
         <dt>初评估算</dt><dd>{entry.analysis.estimateMs !== undefined ? formatElapsed(entry.analysis.estimateMs) : '暂无估算'}
           {entry.analysis.estimateStop ? ' · ' + estimateStop[entry.analysis.estimateStop] : ''}</dd>
         <dt>{search && entry.analysis.units ? '每个落点' : '最新估算'}</dt><dd>{search || '未完成一轮'}</dd>
         {#if !neural && entry.analysis.estimateMs !== undefined}
-          <dt>概率校准</dt><dd>{calibrationText(entry.analysis, step, calibration)}</dd>
+          <dt>概率校准</dt><dd>{calibrationText(entry.analysis, step, plan.calibration)}</dd>
         {/if}
         {#if effort?.aiMs}<dt>追加复查</dt><dd>{effort.rounds ?? 0} 轮 · {formatElapsed(effort.aiMs)}</dd>{/if}
       </dl>
+      {#if !neural && entry.analysis.estimateMs !== undefined}<SearchDetails {plan}/>{/if}
     </section>
     <section>
       <h3>
@@ -86,7 +86,7 @@
         <div>结果已证<b>{entry.analysis.proved}<small> / {entry.choices.length}</small></b></div>
         {#if hasSteps(raw)}<div>步数达标<b>{achieved}<small> / {entry.choices.length}</small></b></div>{/if}
       </div>
-      {#if entry.analysis.choices.some(c => c.propagated)}<p>以上落点包含本分支的反推证明。</p>{/if}
+      {#if entry.analysis.choices.some(c => c.propagated)}<p>含本分支反推证明。</p>{/if}
       <dl>
         {#if ratings.solving}<dt>求解目标</dt><dd>{target}</dd>{/if}
         <dt>初评求解</dt>
@@ -96,18 +96,16 @@
           {#if entry.analysis.proofStop}<span class="stop"> · {proofStop[entry.analysis.proofStop]}</span>{/if}
         </dd>
         {#if effort?.ms}<dt>追加求解</dt><dd>{@render nodes(effort.nodes, effort.ms)}</dd>{/if}
-        {#if entry.analysis.nodes || effort?.nodes}
-          <dt>启用优化</dt><dd>α–β 剪枝{features.length ? ' · ' + features.join(' · ') : ''}</dd>
-          {#if entry.analysis.searched && entry.analysis.searched < entry.choices.length}
-            <dt>对称合并</dt><dd>实际搜索 {entry.analysis.searched} 个落点</dd>
-          {/if}
+        {#if entry.analysis.searched && entry.analysis.searched < entry.choices.length}
+          <dt>对称合并</dt><dd>实际搜索 {entry.analysis.searched} 个落点</dd>
         {/if}
       </dl>
+      {#if entry.analysis.nodes || effort?.nodes}<SearchDetails {features}/>{/if}
     </section>
   {:else if step}
     <p>{ratings.waiting(step) ? '等待本步初评。' : '本步尚未分析。'}</p>
   {:else}
-    <p>从棋谱选择着法可查看计算详情。</p>
+    <p>请先选择着法。</p>
   {/if}
   {#if record?.timing}
     {const timing = $derived(record.timing)}
@@ -146,7 +144,6 @@
 <style>
   .information { display: flex; flex: 1; flex-direction: column; min-width: 0; font-size: var(--fs-xs); color: var(--fg-2); }
   p { margin: 0 0 10px; }
-  .warning { color: var(--warn); overflow-wrap: anywhere; }
   section + section { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
   h3 { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 5px;
     color: var(--fg); font-size: var(--fs-sm); font-weight: 650; margin: 0 0 6px; }

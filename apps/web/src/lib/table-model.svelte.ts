@@ -48,18 +48,20 @@ export class TableModel {
   cells = $derived.by(() => boardCells(this.projection, this.controls(this.projection.current)));
 
   #hoverStep = $state<number | null>(null);
-  locatorStep = $state<number | null>(null);
+  locatorPreview = $state.raw<{ step: number; id?: number } | null>(null);
   dragStep = $state<number | null>(null);
   hoverStep(step: number | null): void {
     this.#hoverStep = step;
   }
   clearBoardPreview(): void {
-    this.#hoverStep = this.locatorStep = this.dragStep = null;
+    this.#hoverStep = this.dragStep = null;
+    this.locatorPreview = null;
   }
   readonly previewStep = $derived.by(() => {
-    const step = this.dragStep ?? this.locatorStep ?? (prefs.options.hoverBoardPreview ? this.#hoverStep : null);
-    if (step === null || step === this.projection.archive.cursor) return null;
+    const step = this.dragStep ?? this.locatorPreview?.step ?? (prefs.options.hoverBoardPreview ? this.#hoverStep : null);
+    if (step === null || step === this.projection.archive.cursor && this.previewCandidate === undefined) return null;
     return step >= 0 && step <= branchLength(this.projection.archive) ? step : null;
   });
+  readonly previewCandidate = $derived(this.dragStep === null ? this.locatorPreview?.id : undefined);
   readonly previewBoard = $derived(this.previewStep === null ? null : boardAt(this.projection, this.previewStep, 'preview'));
 }

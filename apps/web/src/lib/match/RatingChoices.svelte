@@ -130,7 +130,7 @@
         <button class={['minor verdict', { sorted: sort === 'proof' }]} aria-pressed={sort === 'proof'}
           title="按求解下界、上界排序，再点恢复建议顺序" onclick={() => toggleOrder('proof')}>{paired ? '估计 / 求解' : '评价'}{sort === 'proof' ? ' ↓' : ''}</button>
         <button class={['minor', { sorted: sort === 'estimate' }]} aria-pressed={sort === 'estimate'} onclick={() => toggleOrder('estimate')}
-          title="落子方的 AI 预测胜率加一半和率，满分 100。求解结果不改写估分。点线表示本轮复核有波动。点击按估分排序，再点恢复建议顺序。">AI 估分{sort === 'estimate' ? '↓' : ''}</button>
+          title="胜率加一半和率。点线表示复核有波动。按估分排序，再点恢复建议顺序。">AI 估分{sort === 'estimate' ? '↓' : ''}</button>
         {#if showRates}
           <button class={['minor', { sorted: sort === 'rate' }]} aria-pressed={sort === 'rate'} onclick={() => toggleOrder('rate')}
             title="按落子方胜率排序，再点恢复建议顺序">{player ? '后手' : '先手'}胜率{sort === 'rate' ? '↓' : ''}</button>
@@ -147,12 +147,12 @@
         {const groupSize = $derived(result.count.get(c.id) ?? 1)}
         {const advice = $derived(picked && uniqueSave(rate, entry.analysis) ? consequence(rate, entry.analysis) :
           played && tied ? '并列' : played && picked && !rate.tempo && rate.grade !== 'forced' ? pickLabel(rate, prefs.rating) : '')}
-        {const proof = $derived(resultReading(c, true, view.distances))}
+        {const proof = $derived(resultReading(c, true, view.distances, compact ? 7 : 9))}
         {const text = $derived([advice, gradeText(rate, prefs.rating),
-          proof.code && view.distances && !proof.distance && '步数尚未确定（含本手）'].filter(Boolean).join(' · '))}
+          proof.code.endsWith('?') && '步数尚未确定（含本手）'].filter(Boolean).join(' · '))}
         {const value = $derived(showRates && view.rateAt(c.id))}
         {const pct = $derived(value ? ratePct(value, player) : null)}
-        <button class={['line option move-row', { active: c.id === view.focus, played }]}
+        <button class={['line option move-row', { active: c.id === view.focus, played, picked }]}
           title={view.label(c.id) + ' · ' + text + (value ? '\n' + value.title : '')} aria-pressed={view.chosen === c.id} tabindex={tabStop === c.id ? 0 : -1}
           data-candidate={c.id} style:--skip={item.step - (visible[index - 1]?.step ?? 0) - 1}
           onkeydown={e => moveFocus(e, item.step - 1)}
@@ -173,7 +173,7 @@
           </span>
           <span class={['verdict', { won: proof.result === 'win', lost: proof.result === 'loss', distance: !!proof.code }]} aria-hidden="true">
             <MoveMarks entry={rate} step={view.step} available={markSpace}/>
-            <span>{proof.result ? proof.text : aiReading(rate)}</span>
+            <span>{proof.result ? proof.text : aiReading(rate, prefs.rating)}</span>
           </span>
           <span class={['score', { unstable: rate.ai?.unstable }]} aria-hidden="true">{points(c.estimate)}</span>
           {#if showRates}
@@ -199,18 +199,21 @@
   .labels button { gap: 2px; padding: 0; font-size: inherit; color: var(--fg-2); justify-content: end; min-height: 25px; }
   .labels select { padding: 0; border: 0; background-color: transparent; height: 26px; min-width: 0; width: auto; font-size: inherit; color: var(--fg-2); }
   .line .verdict { display: flex; white-space: nowrap; justify-content: flex-start; gap: 6px; align-items: center; }
-  .verdict.distance { font-weight: 650; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .verdict.distance { font-weight: 650; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
   .won { color: var(--accent-strong); }
   .lost { color: var(--danger); }
   .score { color: var(--fg); }
   .unstable, .adjusted { text-decoration: underline dotted var(--warn); text-underline-offset: 3px; }
   .labels .sorted, .labels .filtered { color: var(--accent-strong); font-weight: 650; }
   .move small.actual { color: var(--warn); }
-  .option.played:not([aria-pressed=true]) { box-shadow: inset 3px 0 var(--cell-last-ring); }
+  .option.picked:not(.played) .move { color: var(--accent-strong); font-weight: 600; }
+  .option.played[aria-pressed] { box-shadow: inset 3px 0 var(--cell-last-ring); }
+  .option.played[aria-pressed=true] { background: var(--warn-soft); }
+  .option.played[aria-pressed=true] .move { color: var(--fg); }
   .move { min-width: 0; white-space: nowrap; }
   .badges { display: grid; line-height: 1.13; }
   .rows { display: flow-root; padding-bottom: calc(var(--pitch) * var(--tail)); }
-  .option { height: var(--pitch); margin-top: calc(var(--pitch) * var(--skip)); font-size: 13px; }
+  .option { height: var(--pitch); margin-top: calc(var(--pitch) * var(--skip)); font-size: var(--fs-sm); }
   .fits .option { height: min(var(--pitch), var(--row-height)); }
   .option.active:not([aria-pressed=true]) { background: var(--surface-2); }
   .move small { font-size: var(--fs-xs); font-weight: 600; color: var(--accent-strong); white-space: nowrap; }
@@ -220,11 +223,11 @@
       --rate: 58px; padding-inline: 9px; gap: 4px;
     }
     .line .verdict { gap: 4px; }
-    .labels button { font-size: 11px; }
-    .option .move { font-size: 12px; gap: 3px; }
-    .option .verdict { font-size: 12px; }
-    .option .verdict.distance { font-size: 13px; }
-    .move small { font-size: 11px; }
+    .labels button { font-size: var(--fs-dense); }
+    .option .move { font-size: var(--fs-xs); gap: 3px; }
+    .option .verdict { font-size: var(--fs-xs); }
+    .option .verdict.distance { font-size: var(--fs-sm); }
+    .move small { font-size: var(--fs-dense); }
   }
   @container (max-width: 350px) {
     .line {
@@ -232,8 +235,8 @@
       --rate: 51px; padding-inline: 6px; gap: 3px;
     }
     .labels button { font-size: 10px; }
-    .labels select { font-size: 11px; }
-    .option .move { font-size: 11px; gap: 2px; }
+    .labels select { font-size: var(--fs-dense); }
+    .option .move { font-size: var(--fs-dense); gap: 2px; }
     .move small { font-size: 10px; }
   }
   @container (max-width: 309px) {
@@ -241,7 +244,7 @@
       --cols: minmax(62px, 1fr) minmax(100px, 1.45fr) 40px;
       --rate: 47px; padding-inline: 5px; gap: 2px;
     }
-    .option, .option .verdict.distance { font-size: 12px; }
+    .option, .option .verdict.distance { font-size: var(--fs-xs); }
     .labels select { font-size: 10px; }
   }
   @container (height < 335px) {

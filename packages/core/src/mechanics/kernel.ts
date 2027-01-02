@@ -8,6 +8,7 @@ interface Rules {
   output(): number;
   profile(): number;
   kernel(): number;
+  mctsFeatures(estimate: number): number;
   proofFeatures(nodes: number): number;
   start(n: number): number;
   legal(): number;

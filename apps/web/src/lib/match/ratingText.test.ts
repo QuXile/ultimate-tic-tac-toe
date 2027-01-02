@@ -1,10 +1,56 @@
 import { expect, it } from 'vitest';
 import { assessMoves, type RatingCandidate } from '@uttt/core';
 import { rawAnalysis } from '../test/analysis';
-import { aiReading, assessmentLoss, calibrationText, checkText, conflict, consequence, explanation, gradeText, lossSummary, lossText, stepEvidence, takeaway, uniqueSave } from './ratingText';
+import { aiReading, assessmentLoss, calibrationText, checkText, conflict, consequence, explanation, gradeText, lossSummary, lossText, specialEvidence, stepEvidence, takeaway, uniqueSave } from './ratingText';
 
 const policy = { reversal: 0, tolerance: .06 };
 const draw: RatingCandidate = { id: 0, low: .5, high: .5, exact: true, score: .5, estimate: .34 };
+
+it('妙手被标为盲点时能追溯初看和两次复核，已证损失只用可靠下界', () => {
+  const raw = rawAnalysis([
+    { id: 0, weak: .6, first: .63, second: .62, estimate: .62, low: 0, high: 1, exact: false },
+    { id: 1, weak: .4, first: .8, second: .82, estimate: .82, low: 0, high: .5, exact: false },
+    { id: 2, weak: .7, first: .57, second: .65, estimate: .65, low: 1, high: 1, exact: true },
+  ], 64);
+  const choices = assessMoves(raw, { ...policy, reversal: .10 });
+  const move = choices[1]!;
+  const label = (id: number) => ['甲', '乙', '丙'][id]!;
+  const evidence = specialEvidence(move, choices, label);
+  expect(evidence?.title).toBe('AI 盲点 · 原判妙手（首选）');
+  expect(evidence?.rows.map(r => [r.value, r.detail])).toEqual([
+    ['40.0', '落后丙 30.0 分'], ['80.0', '领先甲 17.0 分'], ['82.0', '领先丙 17.0 分'],
+    ['82.0', '领先丙 17.0 分'], ['至多和', '丙必胜，损失 ≥50 分'],
+  ]);
+  expect(gradeText(move)).toContain('初看 40.0 · 复核一 80.0 · 复核二 82.0');
+  expect(specialEvidence(move, choices, label, { showBlindSpots: false })?.title).toBe('妙手 · 计入首选');
+  const critical = assessMoves(raw, policy);
+  expect(specialEvidence(critical[1]!, critical, label)?.title).toBe('AI 盲点 · 原判关键着（首选）');
+});
+
+it('并列首选仅说明已证有损失的落点，直接预测不补造初看或复核', () => {
+  const choices = assessMoves(rawAnalysis([
+    { ...draw, estimate: .7 }, { ...draw, id: 1, estimate: .7, low: 0, high: 0, score: 0 },
+    { ...draw, id: 2, estimate: .6 },
+  ]), policy);
+  expect(specialEvidence(choices[0]!, choices, String)).toBeUndefined();
+  const blind = choices[1]!;
+  expect(specialEvidence(blind, choices, String)?.rows.map(row => row.stage)).toEqual(['本轮', '已证']);
+  expect(specialEvidence(blind, choices, String)?.rows[0]?.detail).toContain('并列最高');
+  expect(specialEvidence(blind, choices, String, { showBlindSpots: false })).toBeUndefined();
+  expect(gradeText(blind)).not.toMatch(/初看|复核/);
+});
+
+it('陷阱复核与本轮同一首选比较，初看则对照当时最高分', () => {
+  const choices = assessMoves(rawAnalysis([
+    [.56, .8, .8, .8], [.6, .82, .76, .79], [.58, .69, .69, .69], [.6, .6, .6, .6],
+  ].map(([weak, first, second, estimate], id) => ({
+    id, weak, first, second, estimate, low: 0, high: 1, exact: false,
+  })), 128), policy);
+  const evidence = specialEvidence(choices[2]!, choices, id => ['甲', '乙', '丙', '丁'][id]!);
+  expect(evidence?.title).toBe('陷阱 · 计入失误');
+  expect(evidence?.rows.map(r => r.detail)).toEqual(['落后乙 2.0 分', '落后甲 11.0 分', '落后甲 11.0 分', '落后甲 11.0 分']);
+  expect(specialEvidence(choices[3]!, choices, String)?.title).toBe('严重陷阱 · 计入严重失误');
+});
 
 it('唯一合法着和两路零损失不重复提示，双标时保留两路分歧', () => {
   const lost = { id: 1, exact: true, low: 0, high: 0, score: 0, estimate: .9 };
@@ -105,15 +151,15 @@ it('保和着的最佳评级仍是估计，必负着已证严重失误但不能�
   expect(assessmentLoss(entries[0]!)).toBe('—');
   expect(gradeText(entries[2]!)).toContain('AI 严重失误');
   expect(gradeText(entries[2]!)).toContain('求解损失 ≥50 分');
-  expect(explanation(entries[2]!, analysis)).toContain('若存在必胜着');
-  expect(stepEvidence(entries[2]!.actual, true, true)).toContain('18～34 步');
+  expect(explanation(entries[2]!)).toContain('若存在必胜着');
+  expect(stepEvidence(entries[2]!.actual, true)).toContain('18～34 步');
 });
 
 it('区分未求、尚未求得、部分和完整的保和长度，不把未知步数排除在外', () => {
-  expect(stepEvidence(draw, false, true)).toContain('不追查步数');
-  expect(stepEvidence(draw, true, true)).toContain('未判明步数是否唯一');
+  expect(stepEvidence(draw, false)).toContain('已关闭');
+  expect(stepEvidence(draw, true)).toContain('未判明步数是否唯一');
   const draws = [19, 20, 22];
-  const describe = (complete: boolean) => stepEvidence({ ...draw, steps: { draws, complete } }, true, true);
+  const describe = (complete: boolean) => stepEvidence({ ...draw, steps: { draws, complete } }, true);
   expect(describe(false)).toContain('19～20、22 步，可能还有其他长度');
   expect(describe(true)).toContain('全部保和步数为 19～20、22 步');
 });

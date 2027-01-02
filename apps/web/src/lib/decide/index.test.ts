@@ -6,7 +6,7 @@ import { chartReading, chartView } from '../chart/view';
 import { chartSvg } from '../chart/export';
 import { ratingSummary } from '../ai/ratingSummary';
 import { boardAt, boardCells, fairnessViewOf, historyRows, primaryAction, statusLine, undoPlan, type Snap } from './index';
-import { branchRates, candidateRate, pickLabel, positionRate, ratePct, rateSeries, recommendation, sharesPick } from './rate';
+import { branchRates, candidateRate, compactVerdict, openingVerdict, pickLabel, positionRate, ratePct, rateSeries, recommendation, sharesPick } from './rate';
 import { resultReading, resultText } from '../match/ratingText';
 import { logText } from './actions';
 import { tableFrame } from '../table';
@@ -179,6 +179,8 @@ it('仅有保和界限时对局栏和导出保留证明，胜率曲线留空', (
   const rates = rateSeries(s, moves, incomplete, null, {});
   expect(rates.map(r => [r.source, r.proofOnly, ratePct(r, 0)])).toEqual(Array(3).fill(['bound', ['至少和', '至多和'], null]));
   expect(rates[0]!.label).toContain('开局先手至少和');
+  expect(rates.map(r => [compactVerdict(r, 0), compactVerdict(r, 1)])).toEqual(Array(3).fill(['W/D', 'D/L']));
+  expect(compactVerdict(rates[2]!)).toBe('后手 D/L');
   const text = logText(s, rates);
   expect(text).toContain('此着后手至多和');
   expect(text).not.toContain('0.0%');
@@ -393,6 +395,29 @@ it('未计时的一方不画零线，已记录的零毫秒与缺失用时分开�
   expect(historyRows(partial).map(r => r.thinkingMs)).toEqual([null, 0, null, null]);
 });
 
+it('当前评估按主读数比较胜率，少量对局不冒充模型预测的精度', () => {
+  const prediction = {
+    engine: 'value', model: 'test', probabilities: [.43, .22, .35], visits: 1,
+    proven: false, elapsedMs: 1, decided: false, playouts: 0,
+  } as const;
+  const tally = { playouts: 8, wins: [1, 5] as const, draws: 2, plies: 72, elapsedMs: 1 };
+  const sample = { tally, checks: [], tolerance: Infinity };
+  const snapshot = { groups: [[0]], symmetry: [], covered: 1, settled: 0, state: 'running' as const, elapsedMs: 2, error: null };
+  const predicted = fairnessViewOf({ ...snapshot, points: [{ ...sample, prediction }] });
+  expect(predicted.reading).toEqual({ p0: 43, draws: 22, p1: 35 });
+  expect(predicted.comparison).toEqual({ leader: 0, text: '高 8.0 个百分点' });
+  expect(predicted.precisionText).toBeUndefined();
+  expect(openingVerdict(prediction)).toBe('先手占优');
+  expect(openingVerdict({ ...prediction, probabilities: [.34, .3, .36] })).toBe('接近均衡');
+  expect(openingVerdict(tally)).toBe('评估中');
+  expect(openingVerdict({ ...tally, playouts: 100, wins: [49, 51], draws: 0 })).toBe('暂难判断');
+  expect(openingVerdict({ ...tally, playouts: 100, wins: [15, 85], draws: 0 })).toBe('后手占优');
+  expect(predicted.rows.map(row => row.count)).toEqual(['1', '2', '5']);
+  const early = fairnessViewOf({ ...snapshot, points: [sample] });
+  expect(early.comparison).toEqual({ text: '样本较少' });
+  expect(early.rows.every(row => !row.error)).toBe(true);
+});
+
 it('同一批样本在图表、棋谱提示和公平性评估中按同一精度舍入', () => {
   const s = game(1).snap();
   const sample = { playouts: 2000, wins: [3, 5] as const, draws: 1992, plies: 10000,
@@ -438,8 +463,9 @@ it('紧凑列只用问号表示步数证据不足，隐藏步数时只读结果'
     [1, { lower: 5, upper: 9 }, 'W5~9'], [0, { lower: 33, upper: 48 }, 'L33~48'],
     [.5, { draws: [4, 8], complete: true }, 'D4/8'],
     [.5, { draws: [4], complete: false }, 'D?'],
-    [.5, { draws: [4, 8], complete: false }, 'D·多种'],
-    [.5, { draws: [101, 105, 117], complete: true }, 'D·3种'],
+    [.5, { draws: [4, 8], complete: false }, 'D×n'],
+    [.5, { draws: [101, 105, 117], complete: true }, 'D×3'],
+    [.5, { draws: [2, 4, 6, 8], complete: true }, 'D×4'],
   ] satisfies [number, RatingCandidate['steps'], string][]) {
     expect(resultText(proved(score, steps), true)).toBe(code);
   }
@@ -447,8 +473,18 @@ it('紧凑列只用问号表示步数证据不足，隐藏步数时只读结果'
     expect(resultText(proved(score, 5), true, false)).toBe(letter);
     expect(resultText(proved(score), true)).toBe(letter + '?');
   }
-  expect([move, { ...move, low: .5 }, { ...move, high: .5 }].map(c => resultText(c, true)))
-    .toEqual(['—', '至少和', '至多和']);
+  const draw = proved(.5, { draws: [4, 8], complete: true });
+  expect(resultReading(draw, true, true, 3).code).toBe('D×2');
+  expect(resultReading(draw, true, false, 3).code).toBe('D');
+  expect(resultText(move, true)).toBe('—');
+  for (const [candidate, code, name] of [
+    [{ ...move, low: .5 }, 'W/D', '至少和'],
+    [{ ...move, high: .5 }, 'D/L', '至多和'],
+  ] as const) {
+    expect(resultReading(candidate, true)).toMatchObject({ text: code, code, distance: undefined });
+    expect(resultText(candidate, true, false)).toBe(code);
+    expect(resultText(candidate)).toBe(name);
+  }
 });
 
 it('候选包含本手，剩余距离两端和每一种保和步数各减一，部分证明不冒充确证', () => {
@@ -463,7 +499,9 @@ it('候选包含本手，剩余距离两端和每一种保和步数各减一，�
   expect(candidateRate(loss, 1, { goal: 'steps' }).distance).toEqual({ kind: 'range', lower: 32, upper: 47 });
   expect(resultText(draw)).toBe('4 或 8 步和');
   const longDraw = proved(.5, { draws: [101, 105, 117], complete: true });
-  expect(candidateRate(longDraw, 1, { goal: 'full' }).title).toContain('100、104、116 步');
+  const remaining = candidateRate(longDraw, 1, { goal: 'full' });
+  expect(remaining.ending?.code).toBe('D×3');
+  expect(remaining.title).toContain('100、104、116 步');
   const incomplete = proved(.5, { draws: [4, 8], complete: false });
   expect(candidateRate(incomplete, 1, { goal: 'full' }).distance).toEqual({ kind: 'draws', complete: false, draws: [3, 7] });
   expect(candidateRate(incomplete, 1, { goal: 'full' }).ending).toBeUndefined();
@@ -477,6 +515,8 @@ it('候选包含本手，剩余距离两端和每一种保和步数各减一，�
   expect(chartView(s, rule, rates, []).blocks[0]?.endings).toContainEqual({ step: 2, player: null, text: 'D3/7' });
   expect(logText(s, rates)).toContain('必和 D3/7');
   const bounded = rateSeries(s, [{ ...move, low: .5 }, { ...move, high: .5 }], opening, null, {});
+  expect(compactVerdict(bounded[1]!)).toBe('先手 W/D');
+  expect(compactVerdict(bounded[2]!)).toBe('后手 D/L');
   expect(bounded[1]?.title).toContain('先手至少和');
   expect(bounded[2]).toMatchObject({ title: expect.stringContaining('后手至多和'), source: 'estimate' });
 });

@@ -2,6 +2,8 @@
   import { BUILTIN_PRESETS, gameRule, goalsOf, openingLabel, presetSettings } from '@uttt/core';
   import { game } from '../game.svelte';
   import Icon from '../Icon.svelte';
+  import { errorHint } from '../uiText';
+  import PanelState from '../PanelState.svelte';
   import Mark from '../Mark.svelte';
   import { playerName, saveResultLabel, victorySummary } from '../settings/format';
   import { params } from '../params.svelte';
@@ -56,7 +58,7 @@
       exampleId = id;
       clearFilters();
     } catch (error) {
-      params.error('无法导入复盘示例。', String(error));
+      params.warn('复盘示例导入失败', errorHint(error, '请检查连接后重试。'));
     }
   }
 
@@ -76,7 +78,7 @@
       await saves.importJson(text);
       if (count > before) clearFilters();
     } catch (error) {
-      params.error('导入失败。', error instanceof Error ? error.message : String(error));
+      params.warn('存档导入失败', errorHint(error, '请使用完整的 JSON 存档。'));
     } finally {
       input.value = '';
     }
@@ -94,9 +96,10 @@
   {#snippet toolbar()}
     <div class="library">
       {#if saves.writeError}
-        <div class="warning tone-error" role="alert">
-          <span title={saves.writeError}>有未保存的进度，请在关闭页面前导出。</span>
-          <button onclick={() => saves.retry()}>重试保存</button>
+        <div class="warning tone-error">
+          <span title={saves.writeError}>进度未保存，关闭前请导出。</span>
+          <button disabled={saves.retrying} onclick={() => saves.retry()}>{saves.retryLabel}</button>
+          {#if count}<button onclick={() => saves.exportUnsaved()}>导出存档</button>{/if}
         </div>
       {/if}
       {#if count}
@@ -150,17 +153,11 @@
   {/snippet}
 
   {#if !count}
-    <div class="empty">
-      <span><Icon name="save" size={30}/></span>
-      <strong>还没有存档</strong>
-      <p>开局后自动保存在此浏览器。</p>
-    </div>
+    <PanelState icon="save" title="还没有存档" detail="开局后自动保存到本机。"/>
   {:else if !visible.length}
-    <div class="empty">
-      <span><Icon name="search" size={28}/></span>
-      <strong>没有匹配的存档</strong>
+    <PanelState icon="search" title="没有匹配的存档">
       <button onclick={clearFilters}>清空筛选</button>
-    </div>
+    </PanelState>
   {:else}
     <ul class="save-list">
       {#each visible as meta (meta.id)}
@@ -190,12 +187,12 @@
           <div class="ops">
             <time class="num" title={rowTitle(meta)}>{date}</time>
             {#if current}
-              <button class="read" title="复制当前进度，后续落子仍会更新原存档"
+              <button class="read" title="继续落子会更新原档"
                 onclick={() => saves.saveCopy(game.liveArchive, game.rule)}>
                 <Icon name="copy" size={14}/>创建副本
               </button>
             {:else if !supported}
-              <span class="tone-note" title="请导出存档，使用对应版本的游戏打开。">版本不符</span>
+              <span class="tone-note" title="导出后用对应版本打开">版本不符</span>
             {:else}
               <button class="read" disabled={game.room.locked} onclick={() => game.loadSave(meta.id)}>
                 <Icon name="play" size={13}/>{game.shared ? '载入副本' : '读档'}
@@ -218,16 +215,16 @@
     {#if game.shared}
       <footer class="page-actions tone-note">
         <Icon name="seats" size={16}/>
-        仅房主保存。载入副本会向全员公开所有分支和备注。
+        载入副本会向全员公开所有分支和备注。
       </footer>
     {:else}
       <footer class="page-actions tone-note example">
         {#if example && example.id !== saves.activeId}
-          <span>第 41 步，哪一格能保和？</span>
+          <span>第 41 步 · 保和</span>
           <button onclick={openExample} disabled={!!saves.writeError}>读档并分析</button>
         {:else}
-          <span>{count ? '读档后继续落子会更新原档。' : '比较两条分支，找出唯一能保和的落点。'}</span>
-          <button onclick={addExample} title="新增一份标准规则棋谱，保留当前对局">导入复盘示例</button>
+          {#if count}<span>读档后继续落子会更新原档。</span>{/if}
+          <button onclick={addExample} title="新增存档，保留当前对局">导入复盘示例</button>
         {/if}
       </footer>
     {/if}
@@ -235,7 +232,7 @@
 </SidePanel>
 
 <style>
-  .library, .save-list, .empty { font-size: var(--fs-sm); }
+  .library, .save-list { font-size: var(--fs-sm); }
   .library {
     padding: var(--panel-y) var(--panel-x) 0; display: grid; align-items: center;
     grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
@@ -252,8 +249,9 @@
   .file:hover { border-color: var(--accent); }
   .file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
   .file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-  .warning { justify-content: space-between; }
-  .warning button { color: var(--danger); padding: 6px; border-color: currentColor; }
+  .warning { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .warning span { margin-right: auto; }
+  .warning button { color: var(--danger); padding: 6px; border: 1px solid currentColor; }
   .filters { gap: 8px; }
   .search { flex: 1; position: relative; min-width: 0; color: var(--fg-3); transition: color var(--dur); }
   .search > :global(svg), .search button { position: absolute; top: 50%; transform: translateY(-50%); }
@@ -271,7 +269,7 @@
     background: var(--surface-2); border-block: 1px solid var(--line); color: var(--fg-2);
   }
   .selection.picking { background: var(--accent-soft); color: var(--accent-strong); }
-  .selection > :is(button, span), .empty { animation: appear var(--dur) var(--ease); }
+  .selection > :is(button, span) { animation: appear var(--dur) var(--ease); }
   .search button, .active { animation: icon-in var(--dur) var(--settle); }
   .selection label { margin-right: auto; min-height: 32px; }
   .selection label, .meta { cursor: pointer; }
@@ -288,8 +286,8 @@
     .meta:hover strong { color: var(--accent-strong); }
   }
   li.selected { background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface)); }
-  .meta strong { font-size: 15px; font-weight: 650; transition: color var(--dur); }
-  .active { white-space: nowrap; background: var(--accent-soft); color: var(--accent-strong); padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+  .meta strong { font-size: var(--fs-title); font-weight: 650; transition: color var(--dur); }
+  .active { white-space: nowrap; background: var(--accent-soft); color: var(--accent-strong); padding: 1px 6px; border-radius: 4px; font-size: var(--fs-xs); }
   .result { margin-left: auto; gap: 3px; white-space: nowrap; color: var(--fg-2); }
   .moves { border-left: 1px solid var(--line-strong); margin-left: 6px; padding-left: 9px; line-height: 1; }
   .stone { display: flex; width: 17px; height: 17px; }
@@ -306,17 +304,10 @@
   .selection button:hover:not(:disabled) { background: var(--surface); }
   button.danger:hover:not(:disabled), .selection .danger { color: var(--danger); }
   button.danger:hover:not(:disabled) { background: var(--danger-soft); }
-  .empty {
-    display: grid; place-content: center; justify-items: center; text-align: center;
-    color: var(--fg-3); gap: 10px; padding: 18px; min-height: 80%; margin-left: 6px;
-  }
-  .empty span { display: grid; place-items: center; width: 60px; height: 60px; background: var(--surface-2); border-radius: 50%; }
-  .empty strong { color: var(--fg); font-size: 16px; }
-  .empty p { margin: 0; line-height: 1.8; }
-  .empty button { padding-inline: 12px; background: var(--accent-soft); color: var(--accent-strong); }
   footer { align-items: flex-start; color: var(--fg-2); }
   footer :global(svg) { margin-top: 1px; color: var(--fg-3); }
-  .example { align-items: center; justify-content: space-between; }
+  .example { align-items: center; justify-content: flex-end; }
+  .example span { margin-right: auto; }
   .example button { background: var(--accent-soft); color: var(--accent-strong); min-height: var(--control-h); padding-inline: 10px; }
   @container (max-width: 386px) {
     .ops .read :global(svg), .file :global(svg) { display: none; }
@@ -329,7 +320,7 @@
   }
   @container (max-width: 348px) {
     .ops { padding-left: 0; }
-    .filters input, .selection button { font-size: 12px; }
+    .filters input, .selection button { font-size: var(--fs-xs); }
     .filters input { padding-left: 27px; padding-right: 2px; }
     .search > :global(svg) { left: 7px; }
     .selection button { padding-inline: 5px; }

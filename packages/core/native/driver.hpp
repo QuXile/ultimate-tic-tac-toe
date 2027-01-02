@@ -36,7 +36,8 @@ static int selectChild(int unit, double temperature, Rng &rng) {
 
 template<class State, bool general = false>
 static bool simulate(double exploration, int batch, double temperature) {
-  if (!grow(1 + rootMoves.count)) return false;
+  // 限时搜索配置的是访问上限，按批扩展查表区，避免短时任务先留足几百万次访问的空间。
+  if (!startTree(batch ? min(request.work, 16384) : request.work, continuation ? previousEnd : 0)) return false;
   SearchTree<State, general> tree(request);
   int remaining = request.work - reply.reused;
   do {
@@ -77,22 +78,22 @@ template<class Engine, class Board>
 static bool minimax(int batch, double temperature, bool deadline) {
   const int margin = temperature == 0 ? 0 : 1 + int(__builtin_ceil(40 * temperature));
   Engine &engine = minimaxEngine<Engine>();
-  Board root;
-  root.init();
-  const int n = rootMoves.count, limit = min(request.work, grid.n * grid.n - request.ply);
+  const int n = rootMoves.count, limit = min(request.work, 81 - request.ply);
   const bool timed = batch != 0;
   interval = countdown = min(256, batch);
-  const int checkMask = n > 4 * grid.n ? 3 : 31;
+  const int checkMask = n > 36 ? 3 : 31;
   if (!engine.reset(limit, (request.cap > 0 || deadline) && limit >= 14)) return false;
-  Candidate moves[MOVES];
-  int ranks[MOVES];
+  Board root;
+  root.init();
+  Candidate moves[81];
+  int ranks[81];
   engine.order(root, -1, ranks, true);
   for (int i = 0; i < n; ++i) {
     const int m = rootMoves.items[i];
     insert(moves, i, m, ranks[m]);
   }
   reply.pick = moves[0].m;
-  double scores[MOVES];
+  double scores[81];
   reply.visits = 0;
   for (int d = min(2, limit); d <= limit; ++d) {
     if (timed && checkTime()) { reply.timedOut = 1; break; }
@@ -152,9 +153,13 @@ static int run(double exploration, int batch, double temperature, bool timed) {
   if (!request.valid()) return -1;
   grid.configure();
   if (!request.classic() && request.strategy != grid.profile) return -1;
+  if (request.job == Minimax && !request.supportsMinimax(grid.profile)) return -2;
+  mctsFlags = request.job == Minimax || request.job == Random || request.classic() ? 0
+    : request.mctsFeatures(grid.profile, request.job == Estimate, request.cap != 0);
   __builtin_memset(&reply, 0, __builtin_offsetof(Reply, children));
   reply.seed = request.seed;
-  reply.kernel = request.classic() || (request.cap && request.job != Minimax) ? General : request.kernel(grid.profile);
+  reply.kernel = request.job == Minimax ? request.kernel(grid.profile)
+    : mctsFlags & StandardRollout ? Standard : mctsFlags & PointRollout ? Scoring : General;
   if (request.job == Random) {
     Turn t;
     t.load();
@@ -180,22 +185,20 @@ static int run(double exploration, int batch, double temperature, bool timed) {
   }
   // 仅选点时唯一候选只需走一次。标注策略和评估仍按完整预算采样。
   if (rootMoves.count == 1 && (request.job == Mcts || request.job == Minimax)) request.work = 1;
-  if (reply.kernel == Scoring || (request.job == Minimax && !grid.scoring && grid.small())) {
-    prepareSmall(grid.scoring);
-    if (grid.lead) prepareLead();
-    if (request.job == Minimax) prepareBounds(grid.scoring);
-  }
   if (request.job == Minimax) {
     switch (reply.kernel) {
-      case Standard:
-        prepareMacro();
-        return minimax<standard::Engine, standard::Board>(batch, temperature, timed);
+      case Standard: return minimax<standard::Engine, standard::Board>(batch, temperature, timed);
       case Scoring: return minimax<points::Engine, points::Board>(batch, temperature, timed);
-      default: return minimax<general::Engine, general::Board>(batch, temperature, timed);
+      default: return minimax<leadCross::Engine, leadCross::Board>(batch, temperature, timed);
     }
   }
+  const bool lead = (mctsFlags & LeadPlay) && !request.cap;
+  if (reply.kernel != General || lead) prepareSmall(Rollout);
+  if (lead) return simulate<standard::State<true>, true>(exploration, batch, temperature);
+  if (mctsFlags & CrossRollout)
+    return simulate<points::CrossState>(exploration, batch, temperature);
   switch (reply.kernel) {
-    case Standard: return simulate<standard::State>(exploration, batch, temperature);
+    case Standard: return simulate<standard::State<false>>(exploration, batch, temperature);
     case Scoring: return simulate<points::State>(exploration, batch, temperature);
     default: return simulate<general::State, true>(exploration, batch, temperature);
   }

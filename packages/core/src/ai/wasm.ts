@@ -2,10 +2,11 @@ import { interval, drawLengths } from '../distance';
 import { MAX_MOVES } from '../grid/marks';
 import { compile, moveOf, outcomes, REQUEST_WORDS, writePosition, Field, type Position } from '../engine';
 import type { ProofGoal, ProofSeed } from '../review';
-import type { Rng } from '../types';
+import type { Move, Rng } from '../types';
 import { randomUint32 } from '../rng';
 import { commonRules } from '../mechanics/moves';
-import { nativeStrategy, resolveStrategy, searchProfile } from './strategy';
+import { MINIMAX_UNAVAILABLE } from './strategy';
+import { rulesKernel } from '../mechanics/kernel';
 import { searchControl } from './util';
 
 declare const __UTTT_SEARCH__: string;
@@ -67,17 +68,19 @@ export async function withSearchEngine<T>(run: (engine: Engine) => Promise<T>) {
   finally { current ??= engine; }
 }
 
+export type BranchState = Position | { parent: BranchState; move: Move };
+
 // 每个搜索实例只有一块树存储。仅同一座位、同一配置的真实续局可沿用，评估始终独立。
 interface Root {
   key: object;
   job: SearchJob | 'puct';
   position: Position;
-  states?: Position[];
-  strategy?: unknown;
+  states?: BranchState[];
+  strategy?: number;
 }
 const roots = new WeakMap<Engine, Root>();
 
-export function continuation(engine: Engine, s: Position, job: Root['job'], key?: object, states?: Position[], strategy?: unknown) {
+export function continuation(engine: Engine, s: Position, job: Root['job'], key?: object, states?: BranchState[], strategy?: number) {
   const old = roots.get(engine);
   if (!key) { roots.delete(engine); return 0; }
   roots.set(engine, { key, job, position: s, states, strategy });
@@ -109,7 +112,9 @@ function prepare(s: Position, engine = kernel()) {
 }
 
 export function evaluateLeaf(s: Position) {
-  return prepare(s).evaluate();
+  const score = prepare(s).evaluate();
+  if (score === -2_000_000) throw Error(MINIMAX_UNAVAILABLE);
+  return score;
 }
 
 export function neuralCandidates(engine: Engine, s: Position, prior: boolean) {
@@ -132,9 +137,7 @@ export function writeSearch(input: Int32Array, s: Position, job: SearchJob, work
   input[Field.Work] = work;
   input[Field.Seed] = seed;
   input[Field.Cap] = cap;
-  const key = resolveStrategy(searchProfile(s), job === 'minimax' ? 'minimax' : 'mcts', strategy, job === 'estimate' ? 'rating' : 'seat');
-  if (!key) throw Error('当前规则没有匹配的搜索策略，请在 AI 设置中选择适用的策略。');
-  input[Field.Strategy] = nativeStrategy(key);
+  input[Field.Strategy] = job !== 'minimax' && strategy === 'classic' ? 0 : rulesKernel(s).engine.profile();
 }
 
 export function search(s: Position, job: SearchJob, work: number, rng: Rng | undefined,
@@ -147,9 +150,10 @@ export function search(s: Position, job: SearchJob, work: number, rng: Rng | und
   clock = time;
   deadline = limit;
   const batch = limit ? (limit - time() < 20 ? 16 : 256) : searchControl.stop ? 2048 : 0;
-  const path = continuation(engine, s, job, cache, undefined, strategy);
+  const path = continuation(engine, s, job, cache, undefined, input[Field.Strategy]);
   const status = engine.search(exploration, batch, temperature, +!!limit, path);
   searchControl.check();
+  if (status === -2) throw Error(MINIMAX_UNAVAILABLE);
   if (status < 0) throw new Error('无合法走法，无法搜索。');
   if (!status) throw new Error('搜索内存不足，请降低搜索上限。');
   const data = new Int32Array(engine.memory.buffer, engine.output(), REPLY_WORDS);
@@ -169,20 +173,12 @@ export function readDistance(engine: Engine, index = 0) {
   return drawLengths(lengths, !!view[2]);
 }
 
-// 置换表只在同一实例、同一套生效规则下复用。每个表项还要逐格核对局面。
-let tableRules = '';
-let tableEngine: Engine | undefined;
-
 export function reviewSearch(s: Position, work: number, limit: number, goal: ProofGoal, seed?: ProofSeed, reuse = false) {
   searchControl.check();
   const engine = kernel();
   roots.delete(engine);
   const input = new Int32Array(engine.memory.buffer, engine.input(), REQUEST_WORDS);
   writePosition(input, s);
-  const rules = reuse || seed ? input.subarray(0, Field.Ply).join() + '/' + s.routes.join() : '';
-  const warm = !!rules && tableRules === rules && tableEngine === engine;
-  tableRules = rules;
-  tableEngine = rules ? engine : undefined;
   if (seed) {
     if (seed.trail) new Uint8Array(engine.memory.buffer, engine.frontier(), seed.trail.length).set(seed.trail);
     else new Int32Array(engine.memory.buffer, engine.frontier(), 2).fill(0);
@@ -192,7 +188,7 @@ export function reviewSearch(s: Position, work: number, limit: number, goal: Pro
   deadline = limit;
   const d = seed?.steps;
   const span = typeof d === 'object' && 'lower' in d ? d : undefined;
-  const status = engine.analyze(goal === 'full' ? 2 : goal === 'steps' ? 1 : 0, +warm,
+  const status = engine.analyze(goal === 'full' ? 2 : goal === 'steps' ? 1 : 0, +(reuse || !!seed),
     seed?.id ?? -1, 2 * (seed?.low ?? 0) - 1, 2 * (seed?.high ?? 1) - 1, span?.lower ?? 0, span?.upper ?? 0);
   searchControl.check();
   if (status < 0) throw Error('当前局面无法分析。');

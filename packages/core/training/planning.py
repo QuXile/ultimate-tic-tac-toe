@@ -178,6 +178,10 @@ def validate_sources(task, cfg, explicit, assets):
         excluded = assets[cfg["successors"]]["config"].get("exclude", [])
         if any(key not in excluded for key in branches):
             raise ValueError("子局面标签需先排除混用的扩展分支")
+        if "mix" in cfg:
+            batches = assets[cfg["mix"]]["config"].get("batches")
+            if not batches or not set(batches).issubset(excluded):
+                raise ValueError("子局面标签需先排除混用的全部自弈批次")
     if task == "train" and "parent" in cfg:
         net = assets[cfg["parent"]].get("network", {})
         if any(net.get(name) != cfg[name] for name in ("width", "depth", "arch")):

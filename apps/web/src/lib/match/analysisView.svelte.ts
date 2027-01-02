@@ -3,11 +3,10 @@ import { ratings } from '../ai/ratings.svelte';
 import { previewMove } from '../board/preview';
 import { boardAt, ctxOf } from '../decide/snap';
 import { alternativeBranches } from '../decide/review';
-import { candidateRate, recommendation, sharesPick } from '../decide/rate';
+import { candidateRate, hintReading, sharesPick } from '../decide/rate';
 import { game } from '../game.svelte';
 import { params } from '../params.svelte';
 import { prefs } from '../prefs.svelte';
-import { tempoMark } from './marks';
 import { hasSteps } from '../ai/ratingSettings';
 
 // 棋谱悬停只给棋盘临时换步。右侧的候选、对照、统计和计算任务始终跟随确认的光标。
@@ -34,11 +33,12 @@ class AnalysisView {
     const choices = this.boardStep <= ratings.limit && ratings.entries[this.boardStep - 1]?.choices;
     return choices ? new Map(choices.map(c => [c.actual.id, c])) : undefined;
   });
-  readonly pick = $derived(recommendation(this.ranked));
-  readonly best = $derived(this.pick && (this.pick.grade !== 'equal' || tempoMark(this.pick, prefs.rating)) ? this.pick.actual.id : undefined);
+  // entries 已按可见步数过滤。并列时和对局共用同一代表，候选列表仍标出所有并列着。
+  readonly hint = $derived(hintReading(this.entry?.choices, true));
+  readonly pick = $derived(this.hint.pick);
+  readonly best = $derived(this.hint.id);
   readonly ties = $derived(this.best === undefined ? 0 : this.ranked.filter(c => sharesPick(c, this.pick)).length);
-  // 棋盘和图例只突出唯一建议，临时预览其他步时不沿用当前步的落点。
-  readonly boardSuggestion = $derived(game.previewStep === null && this.ties === 1 ? this.best : undefined);
+  readonly boardSuggestion = $derived(game.previewStep === null ? this.best : undefined);
   readonly solving = $derived(ratings.solving);
   readonly distances = $derived(hasSteps(prefs.rating));
   #pinned = $state<number>();
@@ -51,6 +51,10 @@ class AnalysisView {
   });
   readonly selected = $derived(this.byId.get(this.focus));
   readonly comparing = $derived(this.focus !== this.played);
+  // 面板和详情共用同一组对照。实着本身是并列建议时，不再挑另一着。
+  readonly alternate = $derived(this.comparing ? this.selected :
+    this.entry && this.best !== undefined && !sharesPick(this.entry, this.pick) ? this.pick : undefined);
+  readonly alternateLabel = $derived(this.comparing ? '对照' : this.ties > 1 ? '并列建议' : '建议');
   // 实着沿用同一手的棋谱读数，保留终局和下一手全部应手共同给出的界限。
   readonly prior = $derived(ratings.rates[this.step - 1]);
   readonly projected = $derived(this.rateAt(this.focus));

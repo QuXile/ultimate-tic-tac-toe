@@ -18,4 +18,4 @@
 </script>
 
 <SideDetail name={`page:${key}`} {title} {icon} {width} {trigger} {children} {parent}
-  {clickOnly} alignTop={library} scroll={!library} {library}/>
+  {clickOnly} placement={library ? 'workspace' : 'auto'} scroll={!library} {library}/>

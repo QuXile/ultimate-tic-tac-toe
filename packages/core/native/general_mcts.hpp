@@ -35,22 +35,10 @@ struct State : Turn {
     return nth(mask, rng.sample(pop(mask)));
   }
 
+  int leadMovesAt(int b, int p) const { return leadMoves(boards[b], p); }
   int expand(Move m, int &prior) {
-    if (grid.lead && !request.classic()) {
-      const int b = m.board, bit = 1 << m.cell, p = side;
-      const int block = !!(leadMoves(boards[b], p ^ 1) & bit);
-      const int before = p ? -diff : diff;
-      const int result = play(m);
-      if (!result) {
-        const int gain = (p ? -diff : diff) - before;
-        const int danger = next == 9 ? 120 : leadMoves(boards[next], side) ? 160 : 0;
-        prior = 150 * gain + 90 * block + 16 * (grid.through[m.cell].size - 2) - danger;
-      }
-      return result;
-    }
-    const bool valueClaim = request.target || (grid.combined && (request.macroWin ||
-      (request.boardWeight && (request.goalScore || (request.ranking & 15) == Score))));
-    if (!valueClaim || request.classic()) return play(m);
+    if (mctsFlags & LeadPlay) return expandLead(*this, m, prior);
+    if (!(mctsFlags & ClaimPrior)) return play(m);
     const int b = m.board, c = m.cell, bit = 1 << c;
     int v = 0;
     if (request.owner != First || !((own[0] | own[1]) & (1 << b))) {
@@ -129,14 +117,14 @@ struct State : Turn {
       const int before = l.marks[side], mark = l.marks[side] = before | (1 << m.cell);
       const bool made = grid.n <= 16 ? grid.scores[mark] != 0 :
         grid.k == 2 ? (grid.neighbors[m.cell] & before) != 0 : grid.complete(mark) != 0;
-      const int result = advance<Standard>(l, m.board, m.cell, made);
+      const int result = advance<Standard, false, true>(l, m.board, m.cell, made);
       if (result) return result > 0 ? result : settle();
     }
   }
 
   template<bool Solve> int simulate(Rng &rng, int &choices, u32 &steps) {
+    const bool guide = mctsFlags & LocalTactics;
     if (!request.cap && grid.scoring && request.both(Never)) {
-      const bool guide = !request.classic() && (!request.crossK || grid.k < max(grid.rows, grid.cols));
       return request.end ? unrestrictedScore<Solve, true>(rng, choices, steps, guide)
                          : unrestrictedScore<Solve, false>(rng, choices, steps, guide);
     }
@@ -151,9 +139,7 @@ struct State : Turn {
         if (const int result = play(at(rng.sample(n)))) return result;
       }
     }
-    const bool guide = request.macroWin || request.target || !request.crossK || grid.k < max(grid.rows, grid.cols);
     if (request.cap) return rollout<Solve, General, true>(rng, choices, steps, guide);
-    if (grid.lead) return rollout<Solve, LeadRollout>(rng, choices, steps, true);
     if (!grid.scoring && !grid.combined && request.owner == First &&
         request.ban[0] == request.ban[1] && request.ban[0] <= BothStuck)
       return rollout<Solve, Standard>(rng, choices, steps, true);
@@ -172,14 +158,14 @@ struct State : Turn {
         const int mask = l.empty();
         if constexpr (Solve) choices |= !!(mask & (mask - 1)) << side;
         int preferred = 0;
-        if (Mode == LeadRollout || (guide && (request.owner != First || !((own[0] | own[1]) & (1 << b))))) {
+        if (guide && (request.owner != First || !((own[0] | own[1]) & (1 << b)))) {
           win = preferred = l.wins(side);
           if (!preferred) preferred = l.wins(side ^ 1);
         }
         if (!preferred) preferred = mask;
         c = pick(rng, preferred);
       } else {
-        const int take = Mode != General || request.macroWin || request.target ? freeClaim() : 0;
+        const int take = mctsFlags & FreeClaim ? freeClaim() : 0;
         if constexpr (Solve) {
           const int mask = boards[first(open[side])].empty();
           choices |= !!((open[side] & (open[side] - 1)) | (mask & (mask - 1))) << side;
@@ -206,7 +192,7 @@ struct State : Turn {
     }
   }
   int reward(int result, int player) const {
-    if (grid.scoring && !request.classic()) return scoreReward(result, player, diff);
+    if (mctsFlags & ScoreMargin) return scoreReward(result, player, diff);
     return result == 3 ? unit / 2 : result == 1 + player ? unit : 0;
   }
 };

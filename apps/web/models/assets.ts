@@ -5,6 +5,14 @@ import type { Model } from './catalog';
 
 export const runtimeDir = resolve('node_modules/onnxruntime-web/dist');
 
+// 构建和离线评测只注入本次清单中模型的加速索引。
+export function modelDefines(models: readonly Model[], layouts: Record<string, unknown>) {
+  return {
+    __UTTT_MODELS__: JSON.stringify(models),
+    __UTTT_MODEL_LAYOUTS__: JSON.stringify(Object.fromEntries(models.map(({ id }) => [id, layouts[id]]))),
+  };
+}
+
 export function modelFiles(models: readonly Model[], source?: string) {
   const files = new Map<string, string>();
   const dir = source ?? 'dist/models';

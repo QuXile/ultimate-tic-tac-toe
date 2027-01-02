@@ -1,11 +1,13 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { BUILTIN_PRESETS, PRESET_NAME_MAX, gameRule, presetNameError, presetSettings, validateConfig, type NamedPreset, type Settings } from '@uttt/core';
-  import { prefs } from '../prefs.svelte';
+  import { prefs, presetError } from '../prefs.svelte';
   import { params } from '../params.svelte';
   import { newId } from '../storage';
   import { settingsEqual } from '../settings/format';
   import Icon from '../Icon.svelte';
+  import { sentence } from '../uiText';
+  import PanelState from '../PanelState.svelte';
   import Library from '../Library.svelte';
   import RulePreview from './RulePreview.svelte';
 
@@ -68,7 +70,7 @@
 
   function store(next: readonly NamedPreset[], notice: string) {
     if (!prefs.setPresets('rules', next)) {
-      error = '预设未能保存。请检查浏览器是否允许保存数据，或释放空间后重试。';
+      error = presetError;
       return false;
     }
     params.notice(notice);
@@ -78,7 +80,7 @@
   function save() {
     if (!canSubmit) return;
     error = presetNameError(name, library, original?.id) ?? '';
-    if (!error && assigned.some(t => t === '全部' || t === '我的')) error = '「全部」和「我的」用于筛选来源，请换个标签。';
+    if (!error && assigned.some(t => t === '全部' || t === '我的')) error = '不能用「全部」或「我的」作标签。';
     if (!error && assigned.length > 6) error = '最多可添加 6 个标签。';
     if (!error && assigned.some(t => t.length > 12)) error = '每个标签最多 12 个字。';
     if (error) return;
@@ -127,7 +129,7 @@
 </script>
 
 <Library title={editing ? original ? '编辑预设资料' : '保存当前规则' : '规则预设库'} compact={editing}
-  subtitle={editing ? original ? '仅修改名称、标签和说明。' : '仅在本机保存规则，不含棋手和进度。'
+  subtitle={editing ? original ? '规则内容不变。' : '仅在本机保存规则，不含棋手和进度。'
     : '共 ' + library.length + ' 套预设'}
   selected={item?.id} close={dismiss} confirming={!!confirm} backLabel={editing && !creating ? '规则预设库' : undefined}>
   {#snippet tools()}
@@ -166,10 +168,9 @@
       {/if}
     {/each}
     {#if !visible.length}
-      <div class="empty">
-        没有匹配的预设
+      <PanelState icon="search" title="没有匹配的预设" compact>
         <button onclick={() => { query = ''; filter = ''; }}>查看全部</button>
-      </div>
+      </PanelState>
     {/if}
   {/snippet}
 
@@ -188,11 +189,11 @@
       <label>玩法说明<textarea maxlength="160" placeholder="可选" rows="3" bind:value={description}></textarea></label>
       {#if !original && changed}
         <div class="changed" role="status">
-          <span>{canSave ? '规则已修改，请确认新草稿。' : '当前规则已保存或仍需修正。'}</span>
+          <span>{canSave ? '规则已修改。' : '当前规则已保存或仍需修正。'}</span>
           {#if canSave}<button type="button" class="minor" onclick={() => source = changes}>使用新草稿</button>{/if}
         </div>
       {/if}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if error}<p class="tone-error" role="alert">{sentence(error)}</p>{/if}
     </form>
   {:else if item}
     {#key item.id}
@@ -211,7 +212,7 @@
         {#if detail?.config}
           <RulePreview settings={detail.config.settings}/>
         {:else}
-          <p class="error" role="alert">{detail?.error}</p>
+          <p class="tone-error" role="alert">{sentence(detail?.error)}</p>
         {/if}
       </div>
     {/key}
@@ -221,14 +222,14 @@
     {#if editing}
       <span class="fine">{assigned.length} / 6 个标签</span>
       <button onclick={dismiss}>取消</button>
-      <button class="primary" type="submit" form={formId} disabled={!name.trim() || !canSubmit}>保存</button>
+      <button class="accent" type="submit" form={formId} disabled={!name.trim() || !canSubmit}>保存</button>
     {:else if confirm}
       {const remove = $derived(confirm.action === 'remove')}
       {const stale = $derived(!custom || item !== confirm.preset || !remove && (changed || !canSave))}
-      <span class={{ error: !!error || stale }}>{stale ? '规则或预设已变动，请取消后重新确认。' : error ||
+      <span class={{ error: !!error || stale }}>{stale ? '内容已变，请取消后重试。' : error ||
         (remove ? '删除「' + confirm.preset.name + '」？当前规则将保留。' : '用当前规则覆盖「' + confirm.preset.name + '」？原参数无法恢复。')}</span>
       <button onclick={dismiss}>取消</button>
-      <button disabled={stale} class={remove ? 'danger' : 'primary'} onclick={commit}>{remove ? '确认删除' : '确认更新'}</button>
+      <button disabled={stale} class={remove ? 'danger' : 'accent'} onclick={commit}>{remove ? '确认删除' : '确认更新'}</button>
     {:else}
       {#if custom && canSave}
         <button class="minor" onclick={() => ask('update')}><Icon name="save" size={15}/>用当前规则更新</button>
@@ -237,7 +238,7 @@
       {#if reading || active || !item}
         <button onclick={close}>{active && !reading ? '完成' : '关闭'}</button>
       {:else}
-        <button class="primary" onclick={usePreset} disabled={!detail?.config}>{live ? '用于新局草稿' : '应用到棋盘'}</button>
+        <button class="accent" onclick={usePreset} disabled={!detail?.config}>{live ? '用于新局草稿' : '应用到棋盘'}</button>
       {/if}
     {/if}
   {/snippet}
@@ -245,38 +246,36 @@
 
 <style>
   .search { display: block; position: relative; width: min(250px, 46cqi); }
-  .search input { width: 100%; padding-left: 32px; font-size: 13px; min-height: 34px; }
+  .search input { width: 100%; padding-left: 32px; font-size: var(--fs-sm); min-height: 34px; }
   .search :global(svg) { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--fg-3); }
-  .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+  .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--fs-xs); }
   .tags button, .detail-tags span {
     padding: 4px 10px; background: var(--surface-2); color: var(--fg-2); border-radius: var(--r-sm);
     border: 1px solid transparent; overflow-wrap: anywhere;
   }
   .tags button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
   .filter { border-bottom: 1px solid var(--line); padding: 0 16px 10px; max-height: 104px; overflow-y: auto; }
-  .filter button { font-size: 13px; }
+  .filter button { font-size: var(--fs-sm); }
   .detail-tags { margin-top: 6px; }
   .detail-tags span { padding: 1px 7px; background: var(--surface-3); }
   .suggestions { margin-top: 8px; max-height: 132px; overflow-y: auto; }
   .name, .changed { display: flex; align-items: center; gap: 5px; }
   .name h3 { margin-right: auto; min-width: 0; }
-  .changed { margin-top: 12px; justify-content: space-between; font-size: 13px; color: var(--warn); }
-  .minor { flex: none; font-size: 13px; color: var(--accent-strong); }
-  .empty { color: var(--fg-2); text-align: center; padding: 26px 8px; font-size: 13px; }
-  .empty button { margin: 18px auto; }
-  .fine { color: var(--fg-2); font-size: 12px; }
+  .changed { margin-top: 12px; justify-content: space-between; font-size: var(--fs-sm); color: var(--warn); }
+  .minor { flex: none; font-size: var(--fs-sm); color: var(--accent-strong); }
+  .fine { color: var(--fg-2); font-size: var(--fs-xs); }
   b { font-weight: 500; color: var(--accent-strong); flex: none; }
-  small { font-size: 12px; }
-  form label { display: grid; gap: 6px; font-size: 13px; margin-top: 18px; font-weight: 600; }
+  small { font-size: var(--fs-xs); }
+  form label { display: grid; gap: 6px; font-size: var(--fs-sm); margin-top: 18px; font-weight: 600; }
   form label:first-child { margin-top: 0; }
-  label input, textarea { min-width: 0; font-size: 14px; font-weight: 400; }
+  label input, textarea { min-width: 0; font-size: var(--fs-md); font-weight: 400; }
   textarea { resize: vertical; font-family: inherit; }
-  .error, .remove { color: var(--danger); overflow-wrap: anywhere; }
+  .remove { color: var(--danger); overflow-wrap: anywhere; }
   @container (max-width: 619px) {
     .filter { max-height: 80px; gap: 5px; padding: 0 12px 8px; }
-    .filter button { padding: 3px 8px; font-size: 12px; }
-    .search input { min-height: 31px; font-size: 12px; }
-    .minor { padding: 4px; font-size: 12px; }
+    .filter button { padding: 3px 8px; font-size: var(--fs-xs); }
+    .search input { min-height: 31px; font-size: var(--fs-xs); }
+    .minor { padding: 4px; font-size: var(--fs-xs); }
   }
   @container (max-width: 315px) {
     .name { flex-wrap: wrap; }

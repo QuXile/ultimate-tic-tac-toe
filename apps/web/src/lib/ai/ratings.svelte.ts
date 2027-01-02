@@ -1,5 +1,5 @@
+import { errorHint } from '../uiText';
 import { untrack } from 'svelte';
-import { fromStore } from 'svelte/store';
 import { gameRule, position } from '@uttt/core';
 import { game } from '../game.svelte';
 import { createRatingHost } from '../host';
@@ -10,13 +10,11 @@ import { RatedBranch } from './ratedBranch.svelte';
 import { AnalysisQueue, type Job } from './analysisQueue.svelte';
 import { RatingWorker } from './ratingWorker';
 import { phaseLabel, queueLabel, taskNames, type Activity, type TaskPhase } from './taskState';
-import { fairness, heatmap } from './fairness';
 import { nextProof, nextRecheck, proofBalance, queueResult, type IdleJob, type IdleRow } from './idleAnalysis';
 import { enqueue, pathChange, type AnalysisPath, type QueuedStep } from './initialAnalysis';
 import { finishFirst, initialWait, MAX_YIELD_MS } from './pageSchedule';
 import { canDeepen, canRecheck, distanceGoal } from './ratingSettings';
 
-const opening = fromStore(fairness), heat = fromStore(heatmap);
 const REVIEW_SETTLE_MS = 160;
 
 class MoveAnalysis extends RatedBranch {
@@ -85,7 +83,7 @@ class MoveAnalysis extends RatedBranch {
   readonly #block = $derived.by((): TaskPhase | undefined => {
     if (this.#hold) return this.#hold;
     if (this.foreground || this.pending && !this.#insert) return 'initial';
-    if (opening.current.state === 'running' || heat.current.state === 'running') return 'opening';
+    if (params.openingBusy) return 'opening';
     return;
   });
   readonly #wholeBranch = $derived(this.idleEnabled && !this.manualStep);
@@ -223,7 +221,7 @@ class MoveAnalysis extends RatedBranch {
       if (this.cache.extend(row.prefix, row.raw, result.raw, result.effort, ai))
         this.#proofDue = both ? proofBalance(this.#proofDue, ai, result.cost) : 20;
     } catch (e) {
-      if (valid()) this.idleError = e instanceof Error ? e.message : '深入未完成，请重试。';
+      if (valid()) this.idleError = errorHint(e, '深入未完成，请重试。');
     }
   }
 
@@ -467,7 +465,7 @@ class MoveAnalysis extends RatedBranch {
       if (!job.hint && this.manualStep) this.#interleave = true;
     } catch (e) {
       if (!valid()) return;
-      const message = e instanceof Error ? e.message : '本次分析未完成，请重试。';
+      const message = errorHint(e, '本次分析未完成，请重试。');
       if (this.#requested) {
         this.dismiss();
         params.warn(message);

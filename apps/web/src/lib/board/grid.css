@@ -4,7 +4,7 @@
   grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
   position: relative;
   --corner: clamp(2px, calc(var(--cell) * .085), 6px);
-  --rim: clamp(1.5px, calc(var(--cell) * .045), 3px);
+  --rim: clamp(1.5px, calc(var(--cell) * .038), 3px);
   gap: var(--outer);
   padding: var(--outer);
   border-radius: calc(var(--corner) + var(--outer));
@@ -37,8 +37,8 @@
   z-index: 1;
 }
 .board-grid.targeted {
-  --paper: color-mix(in srgb, var(--turn) 13%, var(--surface));
-  --divider: color-mix(in srgb, var(--turn) 38%, var(--surface));
+  --paper: color-mix(in srgb, var(--turn) 6%, var(--surface));
+  --divider: color-mix(in srgb, var(--turn) 19%, var(--surface));
 }
 .board-grid.targeted::before {
   content: '';
@@ -58,6 +58,6 @@
 .board-grid > .cell.bottomLeft { border-bottom-left-radius: var(--corner); }
 .board-grid > .cell:last-of-type { border-bottom-right-radius: var(--corner); }
 .board-grid > .cell:is(.ghost, .played) {
-  background: color-mix(in srgb, var(--turn) 23%, var(--surface));
+  background: color-mix(in srgb, var(--turn) 12%, var(--surface));
   box-shadow: inset 0 0 0 var(--rim) var(--turn);
 }

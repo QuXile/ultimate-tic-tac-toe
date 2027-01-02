@@ -101,7 +101,7 @@ export class Talk {
       if (this.voice === voice && !this.#send({ type: 'voice', mode: 'listen' })) this.endVoice();
     } catch {
       this.endVoice();
-      this.notice = '无法播放语音，请检查浏览器的声音权限。';
+      this.notice = '语音播放失败，请检查声音权限。';
     }
   }
 
@@ -121,12 +121,12 @@ export class Talk {
       }, () => {
         voice.stopMic();
         this.#send({ type: 'voice', mode: 'listen' });
-        this.notice = '麦克风已断开，可以重新开麦。';
+        this.notice = '麦克风已断开，请重新开麦。';
       });
       if (started && !this.#send({ type: 'voice', mode: 'speak' })) voice.stopMic();
     } catch (error) {
       this.notice = error instanceof DOMException && error.name === 'NotAllowedError'
-        ? '未获麦克风权限，可在浏览器中允许后重试。' : '无法使用麦克风，请检查设备和浏览器权限。';
+        ? '请允许浏览器使用麦克风。' : '请检查麦克风和浏览器权限。';
     }
   }
 

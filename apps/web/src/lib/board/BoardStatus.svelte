@@ -12,6 +12,8 @@
   import { playerName, targetText } from '../settings/format';
   import Icon from '../Icon.svelte';
   import Mark from '../Mark.svelte';
+  import SideDetail from '../SideDetail.svelte';
+  import HintDetail from './HintDetail.svelte';
   import type { BoardNote } from './Board.svelte';
 
   let { note, showTargets = $bindable() }: { note: BoardNote | null; showTargets: boolean } = $props();
@@ -34,7 +36,7 @@
     const result = solved(actual) && resultText(actual, true, analysis.distances);
     const verdict = analysis.entry && consequence(analysis.selected, analysis.entry.analysis);
     if (verdict || result) return [verdict, result].filter(Boolean).join(' · ');
-    const grade = aiReading(analysis.selected);
+    const grade = aiReading(analysis.selected, prefs.rating);
     return estimate || grade ? ['AI', estimate, grade].filter(Boolean).join(' ') : '';
   });
   const view = $derived(preview?.view ?? snap.view);
@@ -43,25 +45,28 @@
   const owner = $derived(single === undefined ? null : view.boardOwners[single] ?? null);
   const mapping = $derived(routingName(snap.archive.config.settings['routing']));
   const restricted = $derived(snap.legal.length < snap.grid.cells * snap.grid.boards);
+  const unavailable = $derived(room.offline || room.hostAway || !!game.aiBlock || !!snap.error);
   const message = $derived.by(() => {
-    if (room.offline) return '正在重连';
-    if (room.hostAway) return '等待房主重连';
     if (preview || note) return '';
     if (ratings.asking) {
       if (!ratings.hint.ready) return ratings.engine + ' 正在分析落点…';
-      if (ratings.hint.id === undefined) return '暂时无法比较，可增加计算量后重试';
+      if (ratings.hint.id === undefined) return '无法比较，可增加计算量后重试';
     }
-    if (review || snap.displayOutcome) return '';
+    if (review || snap.displayOutcome || unavailable) return '';
     if (!game.liveTrial) {
-      if (room.vacancy.length) return '座位空缺，请在观战席入座';
-      if (room.waiting) return '等待棋手重连';
-      if (game.aiBlock) return (room.guest ? '等待房主调整' : '请调整') + playerName(game.aiBlock.player) + '设置';
+      const empty = room.vacancy[0];
+      if (empty !== undefined) {
+        if (!room.spectator) return '等待' + playerName(empty) + '入座';
+        if (!room.sitDisabled) return '点棋手栏空位' + room.sitLabel;
+        return '';
+      }
+      if (room.seatAway) return '';
     }
     if (snap.run === 'idle') {
       if (room.guest) return '等待房主开始对局';
       if (game.aiTurn) return '开始后 AI 先落子';
       if (!room.controls(snap.current)) return '开始后等待先手落子';
-      return restricted ? '首步可选 ' + snap.legal.length + ' 格，点击圆点开局' : '点击空格开局，或先开始计时';
+      return restricted ? '首步可选 ' + snap.legal.length + ' 格，点击圆点开局' : '点空格开局';
     }
     return '';
   });
@@ -70,7 +75,8 @@
     if (snap.displayOutcome) return view.endReason || (game.liveTrial ? '推演结束' : '本局结束');
     if (review) return game.otherBranch ? '分支 ' + game.branchName : '';
     if (game.liveTrial && !room.mayPropose) return '共同推演';
-    if (game.aiTurn && room.canSubstitute) return '点击可选格代下';
+    if (snap.run !== 'idle' && game.aiTurn && room.canSubstitute) return '点击可选格代下';
+    if (unavailable || room.waiting) return '';
     if (snap.run === 'paused' && room.controls(snap.current)) return '点击可选格继续';
     if (owner !== null) return '本宫归' + playerName(owner) + '，仍可落子';
     if (touch.current && room.controls(snap.current)) return '长按预览去向';
@@ -82,7 +88,19 @@
 
 <div class="board-status">
   <div class="readout" role="status" aria-atomic="true">
-    {#if analyzing}
+    {#if game.boardFeedback}
+      <Icon name="info" size={16}/>
+      <span class="truncate" title={game.boardFeedback}>{game.boardFeedback}</span>
+    {:else if game.previewCandidate !== undefined}
+      <span class="label highlight">预览候选</span>
+      <div class="reading">
+        <span class="path">
+          <Mark player={preview?.current ?? analysis.board.current} inline/>
+          <strong>{analysis.label(game.previewCandidate)}</strong>
+        </span>
+        <span class="extra truncate">{previewHint}</span>
+      </div>
+    {:else if analyzing}
       {#if last}
         <span class={['label', { highlight: comparing }]}>{previewing ? '预览' : comparing ? '对照' : '实着'}</span>
         <div class="reading">
@@ -99,15 +117,15 @@
           </span>
           {#if reading && analysis.selected}
             {const detail = $derived([analysis.route?.effects, reading].filter(Boolean).join(' · '))}
-            <span class="extra truncate" title={detail + ' · ' + gradeText(analysis.selected, prefs.rating)}>{detail}</span>
+            {const description = $derived(gradeText(analysis.selected, prefs.rating))}
+            <span class="extra truncate" title={detail + ' · ' + description} aria-hidden="true">{detail}</span>
+            <span class="sr-only">{[analysis.route?.effects, description].filter(Boolean).join(' · ')}</span>
           {:else if game.previewStep !== null}
             <span class="extra truncate">{previewHint}</span>
           {/if}
         </div>
       {:else if game.previewStep === 0}
         <span class="label">预览开局</span><span>{previewHint}</span>
-      {:else}
-        <span class="truncate">{game.track.max ? '从棋谱选择要分析的落子' : '在「对局」落子后可回看分析'}</span>
       {/if}
     {:else if message}
       <Icon name={ratings.asking ? 'hint' : 'info'} size={16}/>
@@ -139,7 +157,7 @@
           {/if}
           {#if destinations.length}
             {#if last}<Icon name="arrow" size={15}/>{/if}
-            <Mark player={preview?.current ?? snap.current} inline/><strong>{target}</strong>
+            <Mark player={preview?.current ?? snap.current} inline/><strong title={preview ? undefined : game.status.placementTitle}>{target}</strong>
           {/if}
         </span>
         {#if detail}<span class="extra truncate" title={detail}>{detail}</span>{/if}
@@ -166,6 +184,18 @@
       title={mapping + ' · 在可选格中显示对方下一手的目标宫号'} onclick={() => showTargets = !showTargets}>
       <Icon name="board" size={15}/><span>目标宫号</span>
     </button>
+  {/if}
+  {#if !analyzing && !preview && room.ratesAllowed && ratings.hint.choices?.length && ratings.hint.pick}
+    <SideDetail name="page:hint" title="落子建议" icon="hint" right width={396}>
+      {#snippet trigger(props)}
+        <button {...props} aria-label="查看落子建议详情" title="查看落子建议详情">
+          <Icon name="hint" size={16}/><span>查看详情</span>
+        </button>
+      {/snippet}
+      {#key game.turnKey}
+        <HintDetail choices={ratings.hint.choices} pick={ratings.hint.pick}/>
+      {/key}
+    </SideDetail>
   {/if}
 </div>
 
@@ -194,12 +224,14 @@
     .label, button { opacity: .5; }
   }
   button[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); }
-  button:hover:not(:disabled) { color: var(--accent-strong); background: var(--surface); border-color: var(--line); }
+  @media (hover: hover) {
+    button:enabled:not([aria-pressed=true]):hover { color: var(--accent-strong); background: var(--surface); border-color: var(--line); }
+  }
   .latest { width: 30px; padding: 0; }
   @container (max-width: 512px) {
     .readout, .path, button { font-size: var(--fs-xs); gap: 4px; }
     .reading { flex-direction: column; align-items: flex-start; gap: 0; }
-    .extra { margin-left: 0; padding-left: 0; border: 0; font-size: 11px; max-width: 100%; }
+    .extra { margin-left: 0; padding-left: 0; border: 0; font-size: var(--fs-dense); max-width: 100%; }
     .label { min-width: 54px; }
     button { padding: 0 6px; }
   }
@@ -211,8 +243,8 @@
     .destination { gap: 2px; }
   }
   @container (max-width: 325px) {
-    .label { min-width: 46px; padding-inline: 3px; font-size: 11px; }
-    .path { gap: 3px; font-size: 11px; }
+    .label { min-width: 46px; padding-inline: 3px; font-size: var(--fs-dense); }
+    .path { gap: 3px; font-size: var(--fs-dense); }
     .path :global(svg) { width: 12px; }
   }
 </style>

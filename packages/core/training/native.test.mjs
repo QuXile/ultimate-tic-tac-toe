@@ -42,7 +42,7 @@ function checkSolver(core, plan, games) {
   assert(solved > 0);
 }
 
-test('连线数领先采集跟随预设，旧首步组只可完整重放', async () => {
+test('连线争宫采集跟随预设，旧首步组只可完整重放', async () => {
   const source = coreModule(), core = await import(source);
   const teacher = teachers['line-lead'];
   const plan = teacher.configuration(source, core, 'wasm');
@@ -90,7 +90,7 @@ test('同一本机程序切换规则、尺寸与算法，选点及采集棋谱�
     const forced = [0, 1, 4, 2, 8, 6].reduce(tiny.advance, tiny.initial);
     let visits;
     const labels = rows => { visits = rows; };
-    assert.equal(await search(forced, 1, core.createRng(1), 0, 512, labels, 'line'), 11);
+    assert.equal(await search(forced, 1, core.createRng(1), 0, 512, labels), 11);
     assert.deepEqual(visits, [], '标注时，战术筛选后唯一的应手不产生搜索分布');
     await search(tiny.initial, 1, core.createRng(1), 0, 512, labels);
     assert(visits.length > 1);
@@ -103,13 +103,13 @@ test('同一本机程序切换规则、尺寸与算法，选点及采集棋谱�
       ...core.BUILTIN_PRESETS.map(p => [p.id, {}]),
     ]) {
       const s = rule.create({ ...core.presetSettings(preset), ...settings, ...core.ANY_OPENING });
-      const profile = core.searchProfile(s);
       for (const [engine, name] of ['minimax', 'mcts'].entries()) {
-        const strategy = core.specializedStrategy(profile, name).id;
-        const budget = { strategy, budget: 'work', depth: 3, iterations: 512, temperature: 0 };
+        // 自定义组合只提供 MCTS，五套正式预设都要核对 Minimax。
+        if (name === 'minimax' && Object.keys(settings).length) continue;
+        const budget = { budget: 'work', depth: 3, iterations: 512, temperature: 0 };
         const ai = rule.ais.find(a => a.id === name).create(budget, undefined, core.createRng(89));
         const m = ai.selectMove(s, s.current);
-        assert.equal(await search(s, engine, core.createRng(89), 3, 512, undefined, strategy), m.board * s.grid.cells + m.cell, preset + ' ' + name);
+        assert.equal(await search(s, engine, core.createRng(89), 3, 512), m.board * s.grid.cells + m.cell, preset + ' ' + name);
       }
     }
   } finally { await search.close(); }

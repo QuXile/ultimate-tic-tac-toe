@@ -128,7 +128,7 @@
   nav { padding: 10px 4px 10px 10px; scroll-padding: 10px; background: var(--surface-2); border-right: 1px solid var(--line); }
   nav :global(section) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
   nav :global(section + section) { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
-  nav :global(h3) { display: flex; align-items: center; gap: 6px; margin: 2px 9px 5px; font-size: 13px; font-weight: 600; color: var(--fg-2); }
+  nav :global(h3) { display: flex; align-items: center; gap: 6px; margin: 2px 9px 5px; font-size: var(--fs-sm); font-weight: 600; color: var(--fg-2); }
   nav :global(h3 span) { color: var(--fg-3); font-weight: 400; }
   nav :global(.entry) {
     display: block; min-width: 0; padding: 9px; text-align: left; border: 0;
@@ -136,7 +136,7 @@
   }
   nav :global(.entry[aria-pressed=false]:hover:enabled) { background: var(--surface); }
   nav :global(.entry strong) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
-  nav :global(.entry span) { justify-content: space-between; color: var(--fg-2); font-size: 12px; margin-top: 5px; }
+  nav :global(.entry span) { justify-content: space-between; color: var(--fg-2); font-size: var(--fs-xs); margin-top: 5px; }
   nav :global(.entry[aria-pressed=true]) {
     background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); color: var(--accent-strong);
   }
@@ -153,14 +153,14 @@
   @container (max-width: 619px) {
     .columns { grid-template-columns: min(170px, 36%) minmax(0, 1fr); }
     .tools, footer, article { padding: 10px 12px; }
-    .tools, footer, nav :global(.entry) { font-size: 12px; }
+    .tools, footer, nav :global(.entry) { font-size: var(--fs-xs); }
     nav { padding: 7px; scrollbar-gutter: auto; }
     nav :global(.entry) { padding: 8px; }
     nav :global(.entry span) { gap: 4px; }
     footer :global(button) { padding-inline: 8px; }
   }
   @container (max-width: 360px) {
-    article :global(dl) { gap: 7px 10px; font-size: 12px; }
+    article :global(dl) { gap: 7px 10px; font-size: var(--fs-xs); }
     footer > :global(span:not(:empty)) { flex-basis: 100%; }
   }
   @media (max-width: 740px), (max-height: 480px) {

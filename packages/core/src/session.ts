@@ -645,7 +645,7 @@ export class Session {
       },
       (error: unknown) => {
         this.#settle(generation, () => {
-          this.#stopSearch(`AI 思考中断。${error instanceof Error ? error.message : String(error)}`);
+          this.#stopSearch(messageOf(error) || 'AI 未能完成搜索，请重试。');
         });
       },
     );

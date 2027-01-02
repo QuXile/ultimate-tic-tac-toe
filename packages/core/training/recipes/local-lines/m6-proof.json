@@ -1,0 +1,32 @@
+{
+  "task": "train",
+  "title": "宫内连线 · 从原版 M6 复习已证分支",
+  "dataset": "local-lines/datasets/sampled-001",
+  "played": "local-lines/labels/played-001",
+  "arch": "local-routes-v1",
+  "width": 64,
+  "depth": 5,
+  "heads": "dual",
+  "seed": 105604003,
+  "batch": 384,
+  "epochs": 3,
+  "weight": 0.6,
+  "valueWeight": 1.1,
+  "rates": [
+    0.000115,
+    0.000045
+  ],
+  "parent": "local-lines/models/scoring-dual-m6",
+  "role": "last",
+  "solved": [
+    "local-lines/labels/solved-train",
+    "local-lines/labels/solved-unique"
+  ],
+  "search": "local-lines/labels/search-midgame",
+  "patience": 3,
+  "amp": true,
+  "capture": true,
+  "branches": 750000,
+  "optimalWeight": 0.65,
+  "saveDrawWeight": 2
+}

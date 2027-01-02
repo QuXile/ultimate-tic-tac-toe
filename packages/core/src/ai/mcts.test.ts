@@ -1,4 +1,3 @@
-import { specializedStrategy, searchProfile } from './strategy';
 import { expect, it } from 'vitest';
 import { encodeMove } from '../grid';
 import { createRng } from '../rng';
@@ -32,7 +31,7 @@ it('只有一次模拟时也不漏直接胜局，不把能避开的胜局送给�
             .some(m => wins(rule.apply(child, grid, m), 1 - player));
           return [encodeMove(move), wins(child, player) ? 1 : loss ? -1 : 0];
         }));
-        const { move } = mctsSearch(rule, state, { ...options, strategy: specializedStrategy(searchProfile(state), 'mcts')!.id, iterations: 1, rng });
+        const { move } = mctsSearch(rule, state, { ...options, iterations: 1, rng });
         expect(ranks.get(encodeMove(move)), rule.meta.name).toBe(Math.max(...ranks.values()));
         state = rule.apply(state, grid, moves[rng.int(moves.length)]!);
       }
@@ -46,7 +45,7 @@ it('积分残局中能区分必胜与和棋，确认胜局后提前结束', () =
     const move = rule.legal(state, state.grid).find(m => m.board * 4 + m.cell === at)!;
     state = rule.apply(state, state.grid, move);
   }
-  const result = mctsSearch(rule, state, { ...options, strategy: 'points', rng: createRng(74) });
+  const result = mctsSearch(rule, state, { ...options, rng: createRng(74) });
   expect(result.proof).toEqual({ kind: 'win', winner: 0 });
   expect(encodeMove(result.move)).toBe('3-1');
   expect(result.iterations).toBeLessThan(options.iterations);
